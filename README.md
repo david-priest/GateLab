@@ -4,7 +4,7 @@
 
 <p align="center"><b>Gate flow and mass cytometry data in your browser.</b></p>
 
-<p align="center">Open FCS files or a FlowJo workspace, draw gates on one population tree, and export counts, figures and gated events. Cell images from the BD FACSDiscover S8 are decoded in the browser too: hover a dot to see its cell, build an image wall, and gate on what the images measure. The files stay on your computer.</p>
+<p align="center">Open FCS files or a FlowJo workspace, draw gates on a population tree that every file follows, and export counts, figures and gated events. Cell images from the BD FACSDiscover S8 are decoded in the browser too: hover a dot to see its cell, build an image wall, and gate on what the images measure. The files stay on your computer.</p>
 
 <p align="center">
   <a href="https://doi.org/10.5281/zenodo.22787965"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.22787965.svg" alt="DOI"></a>
@@ -27,7 +27,7 @@ GateLab is a manual gating application for flow cytometry, mass cytometry (CyTOF
 
 Files and gating strategies open from the formats they are already in. FCS files are read in the browser, with the compensation matrix they carry. A FlowJo workspace (`.wsp`), a Gating-ML 2.0 file or a BD FACSDiva or FACSChorus experiment imports with its gates and populations. After a FlowJo import, a report sets the event count FlowJo recorded for each population beside GateLab's own.
 
-Gates are drawn on one population tree that every file in the workspace follows. Rectangle, polygon, ellipse and quadrant gates go on any pair of channels, and populations are built from them. A file, or a named group of files, can keep its own coordinates for a gate while the structure of the tree stays the same for all. Compensation is applied in the app, by matrix inverse for fluorescence and by non-negative least squares for mass cytometry.
+Gates are drawn on a population tree that every file in the workspace follows; a workspace can hold several trees, and one is current. Rectangle, polygon, ellipse and quadrant gates go on any pair of channels, and populations are built from them. A file, or a named group of files, can keep its own coordinates for a gate while the structure of the tree stays the same for all. Compensation is applied in the app, by matrix inverse for fluorescence and by non-negative least squares for mass cytometry.
 
 Figures are drawn from the live gates. The Strategy tab traces the gating path to a population, Illustration arranges plots across files, populations and channels, Plotting charts population composition by file or by metadata, and Layout places any of these, and walls of cell images, on a page. Figures export as SVG, PDF or PNG, and statistics as CSV.
 
@@ -116,10 +116,11 @@ agent itself reads: the data it sees, the commands it can send, and the rules it
 
 ## Features
 
-- Multi-sample workspace with one population tree that every file follows, with overlay /
-  comparison across samples. A file, or a named group of files, can tailor a gate's
-  coordinates and keep them until reverted or applied back to the tree; the structure stays
-  the same for every file. See "One tree per workspace" below.
+- Multi-sample workspace in which every file is gated with the same population tree, the
+  current tree, with overlay / comparison across samples. A workspace can hold several trees
+  and one is current. A file, or a named group of files, can tailor a gate's coordinates and
+  keep them until reverted or applied back to the tree; the structure stays the same for
+  every file. See "Trees in a workspace" below.
 - Interactive gating: rectangle / polygon / ellipse / quadrant gates, drag-to-edit, positive
   AND population hierarchies, and a population tree with counts / %parent / %total. A quadrant
   can be curly, as in FlowJo: beyond the crosshair its arms bend toward the upper right, and a
@@ -248,19 +249,25 @@ every population follows. A second scheme for the same run goes into a second wo
 first as its scheme table and template, and import the second against that template, so
 both start from identical barcode gates.
 
-### One tree per workspace
+### Trees in a workspace
 
-A workspace holds one population tree, and every file follows it, so the structure is the
-same for every file. A file can tailor a gate's coordinates: choose "{file} only" as the edit
+A workspace can hold several population trees. One is the current tree, and every file is
+gated with it at the same time, so the structure is the same for every file. The tree's name
+in the Populations header opens the tree manager, which lists the trees, each with its number
+of populations and of files that tailor it, and makes one current, adds an empty one, or
+duplicates, renames, deletes, exports or imports one. Making another tree current can be
+undone, and a tree keeps its gates and each file's tailoring of them while it is not current.
+
+A file can tailor a gate's coordinates: choose "{file} only" as the edit
 target above the gate list, move the gate, and that file keeps its own coordinates for that
 gate until it is reverted. The file's row shows how many gates it tailors, and on the tree a
 gate reads "tailored in N files". A named group of files (the Groups menu in the file list)
 holds coordinates of its own between the tree and its files, which is FlowJo's group level.
 Apply to tree and Use for the tree push a file's or a group's coordinates into the tree;
 Revert gate, Revert this file, Revert selected and Revert all take them back. A strategy whose
-structure differs belongs in a different workspace. A FlowJo workspace with a tree per sample
-imports as one tree tailored per file, and files whose structure differs are reported by
-name. Workspaces saved with several trees still open; Delete brings them down to one.
+structure differs goes in as another tree. A FlowJo workspace with a tree per sample imports
+as one tree tailored per file, and files whose structure differs are reported by name. A
+workspace saved with several trees opens with its trees listed in the tree manager.
 
 ## How GateLab compares with other tools
 
