@@ -16,7 +16,7 @@ import { StatisticChart, statisticChartFrame } from "../StatisticChart";
 import { CellValuesChart, cellPanels, cellReplicateFrame } from "../CellValuesChart";
 import { plottingDataTableCsv, statisticDataTable } from "../plottingData";
 import { testSentence } from "../layoutSources";
-import { bracketLevels, bracketRowHeight, comparisonDescription, panelTests, shownComparisons, type PanelComparison } from "./chartComparisons";
+import { bracketLevels, bracketRowHeight, comparisonDescription, comparisonTooltip, pairsAdjustedOver, panelTests, shownComparisons, type PanelComparison } from "./chartComparisons";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -158,6 +158,25 @@ describe("Brackets", () => {
 
 describe("What is tested", () => {
   const base: ProportionsSettings = { ...BASE_PROPORTIONS_SETTINGS, valueKind: "statistic", plotType: "box", xAxis: "groups", test: true, unitSel: PROPORTIONS_SAMPLE_FACTOR };
+
+  it("says how many pairs Holm adjusted over, leaving out a pair that could not be tested", () => {
+    // Three groups; "top" has one unit, so its two pairs are not tested and Holm adjusts over one.
+    const slot = (label: string, values: number[]) => ({ label, values: values.map((value, i) => ({ unit: `D${i + 1}`, value })) });
+    const short = panelTests([slot("control", [1, 2, 3]), slot("low", [4, 5, 6]), slot("top", [9])], { comparisons: "pairwise", comparisonsShow: "all", paired: false });
+    const full = panelTests([slot("control", [1, 2, 3]), slot("low", [4, 5, 6]), slot("top", [7, 8, 9])], { comparisons: "pairwise", comparisonsShow: "all", paired: false });
+    const tested = short.pairs.filter((pair) => pair.p !== null);
+    expect(tested).toHaveLength(1);
+    expect(tested[0].pAdjusted).toBe(tested[0].p);
+    expect(comparisonTooltip(tested[0], "the files' medians")).toContain("Holm-adjusted over 1 pair p");
+    expect(comparisonTooltip(full.pairs[0], "the files' medians")).toContain("Holm-adjusted over 3 pairs p");
+    const pairwise = { ...base, comparisons: "pairwise" as const };
+    expect(comparisonDescription(pairwise, 3, pairsAdjustedOver([short.pairs]))).toBe(
+      "Kruskal–Wallis test across the groups, and Wilcoxon rank-sum test of each pair, on the files' medians, Holm-adjusted over 1 pair",
+    );
+    expect(comparisonDescription(pairwise, 3, pairsAdjustedOver([short.pairs, full.pairs]))).toBe(
+      "Kruskal–Wallis test across the groups, and Wilcoxon rank-sum test of each pair, on the files' medians, Holm-adjusted over the pairs tested in each panel (1 to 3 pairs)",
+    );
+  });
 
   it("says the test, what it is on and the adjustment", () => {
     expect(comparisonDescription(base, 2)).toBe("Wilcoxon rank-sum test on the files' medians");

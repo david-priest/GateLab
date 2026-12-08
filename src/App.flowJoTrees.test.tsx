@@ -139,7 +139,7 @@ describe("opening a FlowJo workspace whose sample holds several trees", () => {
     await importNow();
     expect(dialog()).toBeNull();
     expect(host.textContent).toContain("CD4_negative");
-    expect(host.textContent).toContain('tree "CD4_negative", 2 of 3; not imported, one tree per workspace: "CD4_positive", "Unreadable"');
+    expect(host.textContent).toContain('tree "CD4_negative", 2 of 3; not imported, one tree per import: "CD4_positive", "Unreadable"');
     // The complement reads the current gate, and the stale copy it carries is reported. The
     // warning used to be cleared as soon as the import was staged.
     expect(errorText()).toMatch(/"CD4_negative" is the complement of "CD4_positive".*differs from the current one/);
@@ -148,7 +148,7 @@ describe("opening a FlowJo workspace whose sample holds several trees", () => {
   it("imports the first tree by default, and a tree it cannot read does not fail the open", async () => {
     await openWorkspace();
     await importNow();
-    expect(host.textContent).toContain('tree "CD4_positive", 1 of 3; not imported, one tree per workspace: "CD4_negative", "Unreadable"');
+    expect(host.textContent).toContain('tree "CD4_positive", 1 of 3; not imported, one tree per import: "CD4_negative", "Unreadable"');
     expect(errorText()).toBe("");
   });
 
@@ -157,7 +157,7 @@ describe("opening a FlowJo workspace whose sample holds several trees", () => {
     await chooseTree(2);
     await importNow();
     expect(errorText()).toMatch(/The tree "Broken" could not be imported: .*names no population.*Choose another of the sample's 3 trees/);
-    expect(host.textContent).not.toContain("not imported, one tree per workspace");
+    expect(host.textContent).not.toContain("not imported, one tree per import");
   });
 
   // The error said to choose another tree, but the open dialog had closed and the workspace was
@@ -177,7 +177,7 @@ describe("opening a FlowJo workspace whose sample holds several trees", () => {
     for (let i = 0; i < 6; i++) await settle();
     expect(treePicker()).toBeNull();
     // The tree that failed is said to have failed, not listed with the trees left out by the rule.
-    expect(host.textContent).toContain('tree "CD4_negative", 2 of 3; not imported, one tree per workspace: "CD4_positive"; could not be imported: "Broken"');
+    expect(host.textContent).toContain('tree "CD4_negative", 2 of 3; not imported, one tree per import: "CD4_positive"; could not be imported: "Broken"');
     expect(errorText()).toMatch(/"CD4_negative" is the complement of "CD4_positive"/);
     expect(host.textContent).toContain("D1.fcs");
   });
@@ -300,7 +300,7 @@ describe("opening a FlowJo workspace whose sample holds several trees", () => {
     expect(treeSelect()!.value).toBe("1");
     await importNow();
     expect(treePicker()).toBeNull();
-    expect(host.textContent).toContain('tree "CD4_positive", 2 of 2; not imported, one tree per workspace: "Unreadable"');
+    expect(host.textContent).toContain('tree "CD4_positive", 2 of 2; not imported, one tree per import: "Unreadable"');
   });
 
   // FR-FCM-Z2TL holds 71 trees, and the result line named all 70 not imported: 2,225 characters.
@@ -308,7 +308,7 @@ describe("opening a FlowJo workspace whose sample holds several trees", () => {
     const trees = Array.from({ length: 9 }, (_, i) => `<Population name="Tree_${i + 1}" count="2"><Gate>${rect(`t${i}`, 25)}</Gate></Population>`).join("");
     await openWorkspace(WSP.replace(/<Subpopulations>[\s\S]*<\/Subpopulations>/, `<Subpopulations>${trees}</Subpopulations>`));
     await importNow();
-    expect(host.textContent).toContain('tree "Tree_1", 1 of 9; not imported, one tree per workspace: "Tree_2", "Tree_3", "Tree_4", "Tree_5", "Tree_6" and 3 more');
+    expect(host.textContent).toContain('tree "Tree_1", 1 of 9; not imported, one tree per import: "Tree_2", "Tree_3", "Tree_4", "Tree_5", "Tree_6" and 3 more');
     expect(host.textContent).not.toContain('"Tree_7"');
   });
 
@@ -354,7 +354,7 @@ describe("opening a FlowJo workspace whose sample holds a small tree before its 
     expect(list.compareDocumentPosition(select) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(select.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await importNow();
-    expect(host.textContent).toContain('tree "Lymphocytes", 2 of 2; not imported, one tree per workspace: "beads"');
+    expect(host.textContent).toContain('tree "Lymphocytes", 2 of 2; not imported, one tree per import: "beads"');
   });
 });
 

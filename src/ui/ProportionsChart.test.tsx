@@ -50,6 +50,106 @@ describe("Proportions legend interaction", () => {
     expect(top("T cells")).toBeLessThan(top("B cells"));
   });
 
+  it("stacks the first category on top when asked, and the legend then reads in category order", () => {
+    act(() => root.render(
+      <ProportionsChart
+        plotType="stacked"
+        model={{
+          catLevels: ["Category 1", "Category 2", "Category 3"],
+          perSample: [{ unit: "sample.fcs", group: "sample.fcs", facet: null, catCounts: [20, 30, 50] }],
+          hasFacet: false,
+        }}
+        catColors={["#2f80ed", "#e15759", "#59a14f"]}
+        palette="paired"
+        averagePerUnit
+        populations={{}}
+        fonts={{ tick: 9, axis: 10, legend: 11 }}
+        stackFirstOnTop
+      />,
+    ));
+    expect([...host.querySelectorAll(".gl-prop-legend-item")].map((item) => item.textContent)).toEqual(["Category 1", "Category 2", "Category 3"]);
+    const rects = [...host.querySelectorAll<SVGRectElement>("rect.gl-prop-mark")];
+    const top = (name: string) => Number(rects.find((rect) => rect.querySelector("title")?.textContent?.startsWith(`${name}:`))!.getAttribute("y"));
+    expect(top("Category 1")).toBeLessThan(top("Category 2"));
+    expect(top("Category 2")).toBeLessThan(top("Category 3"));
+    // The bar still fills the axis: the bottom category ends on the plot's floor.
+    const bottom = rects.find((rect) => rect.querySelector("title")?.textContent?.startsWith("Category 3:"))!;
+    const ends = (rect: SVGRectElement) => Number(rect.getAttribute("y")) + Number(rect.getAttribute("height"));
+    expect(Math.max(...rects.map(ends))).toBeCloseTo(ends(bottom), 6);
+  });
+
+  it("lays a long legend out down each column, each column as wide as its entries", () => {
+    const names = Array.from({ length: 25 }, (_, i) => `Category ${i + 1}`);
+    act(() => root.render(
+      <ProportionsChart
+        plotType="stacked"
+        model={{
+          catLevels: names,
+          perSample: [{ unit: "sample.fcs", group: "sample.fcs", facet: null, catCounts: names.map(() => 4) }],
+          hasFacet: false,
+        }}
+        catColors={names.map(() => "#2f80ed")}
+        palette="paired"
+        averagePerUnit
+        populations={{}}
+        fonts={{ tick: 9, axis: 10, legend: 11 }}
+        stackFirstOnTop
+      />,
+    ));
+    const legend = host.querySelector<HTMLElement>(".gl-prop-legend")!;
+    expect(legend.style.gridTemplateColumns).toBe("repeat(3, minmax(0, max-content))");
+    expect(legend.style.gridTemplateRows).toBe("repeat(9, auto)");
+    expect(legend.style.gridAutoFlow).toBe("column");
+    // The export without a live layout places the entries the same way: Category 10 heads column 2.
+    const composed = composeProportionsChartSvg("gl-prop-svg")!;
+    const swatchX = (label: string) =>
+      [...composed.root.querySelectorAll(".gl-prop-export-legend-item")].find((item) => item.textContent === label)!.querySelector("rect")!.getAttribute("x");
+    expect(swatchX("Category 2")).toBe(swatchX("Category 1"));
+    expect(Number(swatchX("Category 10"))).toBeGreaterThan(Number(swatchX("Category 9")));
+  });
+
+  it("draws wrapped rows panel against panel, so a wide panel leaves no gap beside the narrower ones above it", () => {
+    const sample = (unit: string, group: string, facet: string) => ({ unit, group, facet, catCounts: [60, 40] });
+    act(() => root.render(
+      <ProportionsChart
+        plotType="stacked"
+        model={{
+          catLevels: ["B cells", "T cells"],
+          perSample: [
+            sample("a.fcs", "a", "F1"),
+            sample("b.fcs", "b", "F2"),
+            ...["c", "d", "e", "f", "g", "h", "i"].map((g) => sample(`${g}.fcs`, g, "F3")),
+          ],
+          hasFacet: true,
+        }}
+        catColors={["#2f80ed", "#e15759"]}
+        palette="paired"
+        averagePerUnit
+        populations={{}}
+        fonts={{ tick: 9, axis: 10, legend: 11 }}
+        arrangement={{ panelColumns: "", panelsPerRow: 2, panelWidth: 0 }}
+      />,
+    ));
+    const panels = host.querySelector<HTMLElement>(".gl-prop-panels")!;
+    expect(panels.style.gridTemplateColumns).toBe("max-content");
+    const rows = [...panels.querySelectorAll(":scope > .gl-prop-panel-row")];
+    expect(rows.map((row) => row.querySelectorAll("svg.gl-prop-panel").length)).toEqual([2, 1]);
+    // One row alone stays a plain grid of panels.
+    act(() => root.render(
+      <ProportionsChart
+        plotType="stacked"
+        model={{ catLevels: ["B cells", "T cells"], perSample: [sample("a.fcs", "a", "F1"), sample("b.fcs", "b", "F2")], hasFacet: true }}
+        catColors={["#2f80ed", "#e15759"]}
+        palette="paired"
+        averagePerUnit
+        populations={{}}
+        fonts={{ tick: 9, axis: 10, legend: 11 }}
+      />,
+    ));
+    expect(host.querySelector<HTMLElement>(".gl-prop-panels")!.style.gridTemplateColumns).toBe("repeat(2, max-content)");
+    expect(host.querySelector(".gl-prop-panel-row")).toBeNull();
+  });
+
   it("includes the HTML legend in a self-contained export SVG", () => {
     const composed = composeProportionsChartSvg("gl-prop-svg");
 

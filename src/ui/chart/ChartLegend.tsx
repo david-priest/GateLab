@@ -9,6 +9,17 @@ export function chartLegendColumns(entries: number): number {
   return Math.min(4, Math.max(1, Math.ceil(entries / 10)));
 }
 
+/**
+ * A legend's grid: the entries read down each column and then across, as many rows as the columns
+ * need, under the title where there is one (CSS puts it on the first row), each column as wide as
+ * its longest entry. Columns of a share of the card's width spread a long legend across the whole
+ * chart, with the highlight box of an entry as wide as a third of it.
+ */
+export function chartLegendGridStyle(entries: number, columns: number, titled: boolean): { gridTemplateColumns: string; gridTemplateRows: string; gridAutoFlow: "column" } {
+  const rows = Math.max(1, Math.ceil(entries / Math.max(1, columns))) + (titled ? 1 : 0);
+  return { gridTemplateColumns: `repeat(${columns}, minmax(0, max-content))`, gridTemplateRows: `repeat(${rows}, auto)`, gridAutoFlow: "column" };
+}
+
 /** A legend line's height over its font size on a Layout page, which the page's CSS sets (`.gl-layout-proportions-host .gl-prop-legend`) so that a block's frame can count it. */
 export const CHART_LEGEND_LINE = 1.4;
 /** The card's gap between the panels and the legend under them. */
@@ -71,7 +82,7 @@ export function ChartLegend({ entries, title, highlighted, pinned, setHovered, s
   const { t } = useI18n();
   if (!interactive) {
     return (
-      <div className="gl-prop-legend" hidden={hidden} aria-label={ariaLabel} style={{ fontSize, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+      <div className="gl-prop-legend" hidden={hidden} aria-label={ariaLabel} style={{ fontSize, ...chartLegendGridStyle(entries.length, columns, !!title) }}>
         {title && <span className="gl-prop-legend-title">{title}</span>}
         {entries.map(({ index, label, color }) => <ChartLegendKey key={index} label={label} color={color} />)}
       </div>
@@ -83,7 +94,7 @@ export function ChartLegend({ entries, title, highlighted, pinned, setHovered, s
       onPointerLeave={() => setHovered(null)}
       hidden={hidden}
       aria-label={ariaLabel}
-      style={{ fontSize, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+      style={{ fontSize, ...chartLegendGridStyle(entries.length, columns, !!title) }}
     >
       {title && <span className="gl-prop-legend-title">{title}</span>}
       {entries.map(({ index, label, color }) => (

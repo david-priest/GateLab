@@ -218,18 +218,22 @@ export const arcsinhInverse = (y: number, cofactor: number): number => cofactor 
 // Quantiles (R type-7 == numpy 'linear'), for W/T estimation
 // ---------------------------------------------------------------------------
 
-function sortedFinite(vals: ArrayLike<number>): number[] {
-  const out: number[] = [];
+// A Float64Array holds every finite value exactly, and its sort without a comparator is numeric
+// and several times faster than sorting an array of numbers with one. The order differs only in
+// placing -0 before +0, which the comparator treats as equal; the two are equal in every
+// quantile and comparison below, so T and W are the same.
+function sortedFinite(vals: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(vals.length);
+  let n = 0;
   for (let i = 0; i < vals.length; i++) {
     const v = vals[i];
-    if (Number.isFinite(v)) out.push(v);
+    if (Number.isFinite(v)) out[n++] = v;
   }
-  out.sort((p, q) => p - q);
-  return out;
+  return out.subarray(0, n).sort();
 }
 
 /** R quantile type 7 (default) on an ascending, finite-only array. */
-export function quantileType7(sortedAsc: number[], p: number): number {
+export function quantileType7(sortedAsc: ArrayLike<number>, p: number): number {
   const n = sortedAsc.length;
   if (n === 0) return NaN;
   if (n === 1) return sortedAsc[0];

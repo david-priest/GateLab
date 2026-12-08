@@ -13,6 +13,9 @@ import { CellValuesChart, cellPlotType, type CellChannelPart } from "../CellValu
 import { StatisticChart } from "../StatisticChart";
 import { valueAxisOptions, type ChartAxisFrame } from "./valueAxis";
 import { formatLinearTick } from "./chartFormat";
+import { chartChangeOf } from "./chartComparisons";
+import type { UnitShapes } from "./pointShapes";
+import { isCompositionChart } from "./compositionChart";
 
 /** A per-cell chart's value-axis options: each panel fits its own only when the axis is fitted to the cells, not the Gating tab's. */
 export function cellAxisOptions(settings: ProportionsSettings) {
@@ -52,6 +55,11 @@ export function PlottingChartView({
   containerId,
   only,
   page,
+  unitShapes,
+  groupBlocks,
+  valueTitle,
+  stackFirstOnTop,
+  categoryKeys,
 }: Readonly<{
   settings: ProportionsSettings;
   /** The proportion model; empty while the chart draws cells. */
@@ -78,6 +86,16 @@ export function PlottingChartView({
   groupTitle?: string | null;
   formatTick?: (value: number) => string;
   containerId: string;
+  /** A proportion chart's points in a shape per unit's value of `settings.shapeSel`. */
+  unitShapes?: UnitShapes;
+  /** A proportion chart's groups' values of `settings.groupBlockSel`, a dashed line between blocks. */
+  groupBlocks?: ReadonlyMap<string, string>;
+  /** A proportion chart's value axis title in place of its settings', for categories from a source (categorySources.ts). */
+  valueTitle?: string;
+  /** A stacked bar's categories in their own order, the first at the top. */
+  stackFirstOnTop?: boolean;
+  /** Each category's other names, as a table of tests may name it. */
+  categoryKeys?: string[][];
   only?: LayoutProportionsPanel;
   page?: string;
 }>) {
@@ -156,7 +174,7 @@ export function PlottingChartView({
   return (
     <ProportionsChart
       containerId={containerId}
-      plotType={settings.plotType === "bar" ? "bar" : settings.plotType === "dots" ? "dots" : settings.plotType === "stacked" ? "stacked" : "box"}
+      plotType={settings.plotType === "bar" ? "bar" : settings.plotType === "dots" ? "dots" : settings.plotType === "lines" ? "lines" : settings.plotType === "stacked" ? "stacked" : settings.plotType === "donut" ? "donut" : "box"}
       proportionValue={settings.proportionValue}
       errorBar={settings.errorBar}
       test={settings.test}
@@ -170,7 +188,7 @@ export function PlottingChartView({
       facetLevels={facetLevels}
       averagePerUnit={settings.averagePerUnit}
       populations={populations}
-      valueTitle={proportionsValueTitle(settings.categoryKind, settings.categoryKind === "division" ? divisionWithinName(model.divisionWithin) : populations[settings.parent]?.parent_id ? populations[settings.parent].name : null, settings.includeUngated, settings.plotType === "stacked" ? "parent" : settings.proportionValue)}
+      valueTitle={valueTitle ?? proportionsValueTitle(settings.categoryKind, settings.categoryKind === "division" ? divisionWithinName(model.divisionWithin) : populations[settings.parent]?.parent_id ? populations[settings.parent].name : null, settings.includeUngated, isCompositionChart(settings.plotType) ? "parent" : settings.proportionValue)}
       groupTitle={groupTitle}
       facetTitle={proportionsFactorTitle(settings.facetSel)}
       fonts={fonts}
@@ -188,6 +206,19 @@ export function PlottingChartView({
       staticLegend
       page={page}
       axisOptions={valueAxisOptions(settings)}
+      pAdjust={settings.pAdjust}
+      importedTests={settings.importedTests}
+      referenceGroups={settings.referenceGroups}
+      summaryMark={settings.summaryMark}
+      baselineGroup={chartChangeOf(settings) && model.perSample.some((row) => row.group === settings.baselineGroup) ? settings.baselineGroup : undefined}
+      changeKind={settings.changeKind}
+      unitShapes={unitShapes}
+      groupBlocks={groupBlocks}
+      stackFirstOnTop={stackFirstOnTop}
+      categoryKeys={categoryKeys}
+      barCounts={isCompositionChart(settings.plotType) && !!settings.barCounts}
+      countFloor={settings.countFloor}
+      unitTitle={proportionsFactorTitle(settings.unitSel)}
     />
   );
 }

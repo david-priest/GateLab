@@ -10,7 +10,7 @@ import { Sample } from "./sample";
 import type { FcsFile } from "./fcs";
 import { isFigureSpec } from "./figureSchema";
 import { figureHierarchies, layoutFigure, migrateFigure, prepareFigureSource, type FigurePopulation, type FigureSample, type FigureSpec } from "./figure";
-import { BASE_PROPORTIONS_SETTINGS, FIGURE_CHART_SETTING_KEYS, figureChartOwnSettings, type ProportionsSettings } from "./proportionsSettings";
+import { BASE_PROPORTIONS_SETTINGS, CHART_OPTION_KEYS, FIGURE_CHART_SETTING_KEYS, figureChartOwnSettings, type ProportionsSettings } from "./proportionsSettings";
 import { packWorkspaceReference, readWorkspaceBytes, type WorkspaceFile } from "./workspace";
 
 // Each event is [FITC-A (CD4), PE-A (CD8), FSC-A]; the quadrant's centre is at 1000, 1000.
@@ -158,6 +158,8 @@ describe("A figure's chart plot holding Plotting settings", () => {
       "panelRows", "pageBy", "panelsPerRow", "panelWidth", "height", "cellRange", "fontTick", "fontAxis", "fontLegend", "followFigureStyle",
       // A figure's summary heatmap takes these from the figure's own Style settings.
       "heatmapScale", "heatmapPalette", "heatmapClusterRows", "heatmapClusterColumns", "heatmapShowValues", "heatmapCellSize",
+      // Plotting-tab chart options a figure's chart plot does not carry: it draws without them.
+      ...CHART_OPTION_KEYS,
     ] as const;
     // A setting added to ProportionsSettings without a group fails to compile here.
     type Unclassified = Exclude<keyof ProportionsSettings, (typeof shared)[number] | (typeof decided)[number] | (typeof FIGURE_CHART_SETTING_KEYS)[number]>;
@@ -166,7 +168,7 @@ describe("A figure's chart plot holding Plotting settings", () => {
     const groups = [...shared, ...decided, ...FIGURE_CHART_SETTING_KEYS];
     expect(new Set(groups).size).toBe(groups.length);
     // The optional settings are absent from the defaults; every other one is there.
-    const keys = new Set([...Object.keys(BASE_PROPORTIONS_SETTINGS), "colourByPopulation", "populationsTogether", "followFigureStyle", "ridgeline"]);
+    const keys = new Set([...Object.keys(BASE_PROPORTIONS_SETTINGS), "colourByPopulation", "populationsTogether", "followFigureStyle", "ridgeline", ...CHART_OPTION_KEYS]);
     expect([...keys].sort()).toEqual([...groups].sort());
   });
 

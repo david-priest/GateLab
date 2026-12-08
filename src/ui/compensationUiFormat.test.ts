@@ -38,7 +38,7 @@ describe("compensation UI formatting", () => {
 
 describe("a mass-cytometry channel with a marker name", () => {
   it("is named when its name says more than its isotope", () => {
-    for (const [name, pnn] of [["141Pr_CCR6", "Pr141Di"], ["103Rh_DNA", "Rh103Di"], ["CD45", "Y89Di"], ["Pr141_CCR6", "Pr141Di"], ["191Ir DNA1", "Ir191Di"]]) {
+    for (const [name, pnn] of [["141Pr_CCR6", "Pr141Di"], ["103Rh_DNA", "Rh103Di"], ["CD45", "Y89Di"], ["Pr141_CCR6", "Pr141Di"], ["191Ir DNA1", "Ir191Di"], ["Ki67", "Er168Di"], ["168Er_Ki67", "Er168Di"], ["Er168_Ki67", "Er168Di"], ["Ox40", "Nd150Di"]]) {
       expect(isMarkerNamedChannel(name, pnn), name).toBe(true);
     }
   });

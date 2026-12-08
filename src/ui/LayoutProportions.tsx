@@ -27,7 +27,7 @@ import { chartXAxis } from "./chart/chartXAxis";
 import { arrangedSize, arrangePanels, chartChannels, chartPageDimension, chartPanelDimensions, isPageSelector, onlyPanelText, pagePanels, panelDimensionText, selectorPage } from "./panelArrangement";
 import { onlyPanelMatches } from "./plottingPanels";
 import { arrangeStatisticPanels, statisticChannelsFrame, statisticChartFrame, type StatisticChannelPart } from "./StatisticChart";
-import { plottingDivisionLevels, plottingFacetLevels, plottingFactorLevels, plottingGroupLevels } from "./plottingColours";
+import { plottingColumnBy, plottingDivisionLevels, plottingFacetLevels, plottingFactorLevels, plottingGroupLevels } from "./plottingColours";
 import { useI18n } from "./i18n";
 import { useFigureStyle } from "./figureStyle";
 import { inlineZoom, settleNaturalSize, type NaturalSize } from "./layout/naturalSize";
@@ -35,10 +35,12 @@ import { CHART_LEGEND_GAP, chartLegendColumns, chartLegendHeight, chartLegendWid
 import { nLineHeight, withNRows } from "./chart/chartLayout";
 import { nLines, nRowSize } from "./chart/chartN";
 import { formatLinearTick } from "./chart/chartFormat";
-import { comparisonPaired, comparisonSpace, withBracketRows } from "./chart/chartComparisons";
-import { proportionPanelTests } from "./ProportionsChart";
+import { comparisonOptionsOf, comparisonPaired, comparisonSpace, withBracketRows } from "./chart/chartComparisons";
+import { donutPlotHeight, proportionPanelTests } from "./ProportionsChart";
 import { PlottingHeatmap } from "./PlottingHeatmap";
 import { cellAxisOptions, PlottingChartView } from "./chart/PlottingChartView";
+import { isCompositionChart } from "./chart/compositionChart";
+import { categorySourceChart, categorySourcesRevision, useCategorySourcesRevision, type CategorySourceChart } from "./chart/categorySources";
 
 /** The proportion model while a block draws cells: nothing is counted for a chart not shown. */
 const EMPTY_MODEL: ProportionsModel = { catLevels: [], perSample: [], hasFacet: false, excluded: [] };
@@ -96,8 +98,8 @@ export function proportionsBlockFrame(
 ): { width: number; height: number } {
   const box = contentBox(sheet);
   const groups = [...new Set(model.perSample.map((row) => row.group))];
-  // A stacked bar is a panel per facet; a boxplot a panel per facet and category, a box per group.
-  const plotType = settings.plotType === "stacked" ? "stacked" : "box";
+  // A stacked bar or a donut is a panel per facet; a boxplot a panel per facet and category, a box per group.
+  const plotType = isCompositionChart(settings.plotType) ? "stacked" : "box";
   const facets = model.hasFacet ? [...new Set(model.perSample.map((row) => row.facet ?? ""))] : [""];
   const panelList = plotType === "box"
     ? facets.flatMap((facet) => model.catLevels.map((cat, i) => ({ facet, cat: model.levels?.[i]?.popId ?? cat, name: cat })))
@@ -118,19 +120,21 @@ export function proportionsBlockFrame(
   const nSize = nRowSize(settings.showN && (plotType === "box" || settings.averagePerUnit) ? [nLines(model.perSample.length)] : [], settings.fontTick);
   // The room above the plots the chart's tests take: its line and its brackets.
   const tested = plotType === "box" && settings.test;
-  const options = { comparisons: settings.comparisons, comparisonsShow: settings.comparisonsShow, paired: comparisonPaired(settings) };
+  const options = comparisonOptionsOf(settings, comparisonPaired(settings));
   const space = tested ? comparisonSpace(proportionPanelTests(model, facets, groups, settings.proportionValue, options).values(), options) : { testLine: false, brackets: 0 };
-  const panel = withNRows(withBracketRows(proportionPanelLayout(plotType, groups, Math.max(1, groups.length), settings.fontTick, settings.panelWidth, tested && space.testLine, nSize.width), settings.fontTick, space.brackets), settings.fontTick, nSize.rows);
+  const panel = withNRows(withBracketRows(proportionPanelLayout(plotType, groups, Math.max(1, groups.length), settings.fontTick, settings.panelWidth, (tested && space.testLine) || (plotType === "stacked" && !!settings.barCounts), nSize.width), settings.fontTick, space.brackets), settings.fontTick, nSize.rows);
   // A stacked bar's group title under its labels can reach below the panel's margin, as the chart draws it.
   const below = plotType === "stacked" && proportionsFactorTitle(settings.groupSel)
     ? Math.max(0, (panel.rotateLabels ? panel.margin.bottom + settings.fontAxis : 18 + settings.fontTick + settings.fontAxis + nSize.rows * nLineHeight(settings.fontTick)) + 6 - panel.margin.bottom)
     : 0;
-  const panels = arrangedSize(placed, panel.width, panel.height - 240 + settings.height + below, settings.fontAxis);
+  // A donut's plot is no taller than a ring's slot is wide, as the chart draws it.
+  const plotHeight = settings.plotType === "donut" ? donutPlotHeight(settings.height, panel.width - panel.margin.left - panel.margin.right, groups.length) : settings.height;
+  const panels = arrangedSize(placed, panel.width, panel.height - 240 + plotHeight + below, settings.fontAxis);
   // A stacked bar's legend names its categories; a boxplot's its groups, under what the groups are.
   const legend = plotType === "stacked"
     ? legendSize(model.catLevels, undefined, settings)
     : legendSize(groups, proportionsFactorTitle(settings.groupSel), settings);
-  if (only && !isPageSelector(only)) return onePanelFrame(only, panel.width, panel.height - 240 + settings.height + below, legend, box);
+  if (only && !isPageSelector(only)) return onePanelFrame(only, panel.width, panel.height - 240 + plotHeight + below, legend, box);
   const width = Math.max(360, legend.width, panels.width) + 24;
   const height = panels.height + (settings.legend ? legend.height : 0) + 24;
   return { width: Math.round(Math.min(width, box.width)), height: Math.round(Math.min(height, box.height)) };
@@ -366,6 +370,7 @@ export function plottingModelKey(
     settings.categoryKind === "division" ? divisionProfiles : null,
     dataRevision,
     ...(filePopulations ? [filePopulations] : []),
+    ...(settings.valueKind === "proportion" && settings.categorySource ? [settings.categorySource, categorySourcesRevision()] : []),
   ]);
 }
 
@@ -376,6 +381,8 @@ interface PlottingModels {
   unitModel: CellValuesModel | null;
   /** A chart of several channels: each channel's cells and units, the first channel's those above; empty otherwise. */
   channels: { key: string; label: string; model: CellValuesModel; unitModel: CellValuesModel | null }[];
+  /** A proportion chart of a category source's categories: what its provider gives, null when none holds it; absent without a source. */
+  source?: CategorySourceChart | null;
 }
 
 /** The models last built for the sheets' blocks, by key, the most recently used last. */
@@ -408,8 +415,11 @@ export function plottingBlockModels(
   const cellModel = channel ? channelModel(settings, files, state, metadataById, filePopulations) : null;
   const unitModel = replicateUnitModel(settings, files, state, metadataById, filePopulations);
   const keys = channel ? chartChannels(settings) : [];
+  // Categories from a source other than the tree, as its provider gives them.
+  const source = channel ? undefined : categorySourceChart(settings, files, metadataById);
   const built: PlottingModels = {
-    model: channel ? EMPTY_MODEL : buildProportionsModel(settings, files, state, metadataById, divisionProfiles, { filePopulations }),
+    model: channel ? EMPTY_MODEL : source !== undefined ? source?.model ?? EMPTY_MODEL : buildProportionsModel(settings, files, state, metadataById, divisionProfiles, { filePopulations }),
+    ...(source !== undefined ? { source } : {}),
     cellModel,
     unitModel,
     channels: cellModel && keys.length > 1
@@ -606,8 +616,10 @@ function LayoutChartSurface({
   );
   const cells = settings.valueKind === "cells";
   const stat = settings.valueKind === "statistic";
-  // Every block of the chart draws from one build, kept while its inputs are unchanged.
-  const { model, cellModel, unitModel, channels: channelModels } = plottingBlockModels(settings, samples, state, metadataById, divisionProfiles, dataRevision);
+  // Every block of the chart draws from one build, kept while its inputs are unchanged; drawn
+  // again when what a category source's provider holds changes.
+  useCategorySourcesRevision();
+  const { model, cellModel, unitModel, channels: channelModels, source } = plottingBlockModels(settings, samples, state, metadataById, divisionProfiles, dataRevision);
   const matches = useMemo(() => onlyPanelMatches(settings, cellModel ? null : model, cellModel, recipe.panel, channelModels), [settings, model, cellModel, recipe.panel, channelModels]);
   // A block of a page draws that page's panels as the chart arranges them, with its legend; a block of one panel, that panel.
   const page = selectorPage(recipe.panel);
@@ -618,19 +630,23 @@ function LayoutChartSurface({
   );
   const populations = useMemo(() => proportionsPopulations(settings, state), [settings, state]);
   const catColors = useMemo(
-    () => (cellModel ? proportionsCategoryColors(cellModel, { ...settings, includeUngated: false }, populations) : proportionsCategoryColors(model, settings, populations)),
-    [cellModel, model, settings, populations],
+    () => (cellModel ? proportionsCategoryColors(cellModel, { ...settings, includeUngated: false }, populations) : source?.colours ?? proportionsCategoryColors(model, settings, populations)),
+    [cellModel, model, settings, populations, source],
   );
   const allFiles = chartFiles ?? settings.files;
   // The groups, facets and units in the chart's order over all its files, so a block under an
   // iteration draws and colours them as the whole chart does.
-  const { groupLevels, facetLevels, unitLevels } = useMemo(() => {
+  const { groupLevels, facetLevels, unitLevels, unitShapes, groupBlocks } = useMemo(() => {
     const whole = { ...settings, files: [...allFiles] };
     const refs = proportionsSampleRefs(samples);
+    // A column's value for each unit (its points' shape) and each group (blocks along x), over all the chart's files.
+    const shapes = settings.shapeSel ? plottingColumnBy(whole, "unit", settings.shapeSel, refs, metadataById, metadataLevels) : null;
     return {
       groupLevels: plottingGroupLevels(whole, refs, metadataById, metadataLevels),
       facetLevels: plottingFacetLevels(whole, refs, metadataById, metadataLevels),
       unitLevels: plottingFactorLevels(whole, settings.unitSel, refs, metadataById, metadataLevels),
+      unitShapes: shapes && settings.shapeSel ? { title: settings.shapeSel, levels: shapes.levels, byUnit: shapes.byKey } : undefined,
+      groupBlocks: settings.groupBlockSel ? plottingColumnBy(whole, "group", settings.groupBlockSel, refs, metadataById, metadataLevels).byKey : undefined,
     };
   }, [settings, allFiles, samples, metadataById, metadataLevels]);
   // A chart of several channels: each on its own value axis, within the channel.
@@ -734,6 +750,9 @@ function LayoutChartSurface({
       containerId={containerId}
       only={only}
       page={page}
+      unitShapes={unitShapes}
+      groupBlocks={groupBlocks}
+      {...(source ? { valueTitle: source.valueTitle, stackFirstOnTop: source.stackFirstOnTop, categoryKeys: source.categoryKeys } : {})}
     />
   );
 
@@ -781,9 +800,11 @@ function LayoutChartSurface({
   if (!model.catLevels.length || !model.perSample.length) {
     return (
       <div className="gl-layout-plot-host gl-layout-proportions-host is-missing">
-        {settings.files.length && (settings.categoryKind === "division" || settings.selectedPops.length)
-          ? "The chart's files or populations are not in this workspace."
-          : "The chart has no files or populations."}
+        {source === null
+          ? "The chart's categories are not in this workspace."
+          : settings.files.length && (settings.categoryKind === "division" || settings.selectedPops.length || source)
+            ? "The chart's files or populations are not in this workspace."
+            : "The chart has no files or populations."}
       </div>
     );
   }

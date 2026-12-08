@@ -19,7 +19,7 @@ import { holmAdjust, pairwiseWilcoxon, wilcoxonSignedRank } from "../../engine/r
 import type { ProportionsSettings } from "../../engine/proportionsSettings";
 import { ProportionsChart } from "../ProportionsChart";
 import { plottingDataTableCsv, proportionsDataTable } from "../plottingData";
-import { comparisonDescription } from "./chartComparisons";
+import { bhAdjust, comparisonDescription } from "./chartComparisons";
 
 // Gate A holds FSC below 55, in raw units.
 function tree() {
@@ -111,6 +111,8 @@ function draw(model: ReturnType<typeof fixture>["model"], settings: ProportionsS
       <ProportionsChart
         plotType="box"
         test
+        pAdjust={settings.pAdjust}
+        importedTests={settings.importedTests}
         comparisons={settings}
         unitSel={settings.unitSel}
         model={model}
@@ -208,5 +210,55 @@ describe("Pairwise brackets on a drawn gate", () => {
     expect(csv).toContain("\r\n\r\nPopulation,Group 1,Group 2,Test,Statistic,n 1,n 2,p,Adjusted p\r\n");
     // With the defaults there is no second block.
     expect(proportionsDataTable(model, { group: "condition", unit: "donor" }, (id) => id, false, order, "parent", { comparisons: "overall", comparisonsShow: "all", paired: false }).comparisons).toBeUndefined();
+  });
+});
+
+describe("p values adjusted over the chart, and tests read from a file, on a drawn gate", () => {
+  it("adjusts as R's p.adjust(p, \"BH\") does", () => {
+    const q = bhAdjust([0.01, 0.04, 0.03, 0.2, null]);
+    expect(q[0]).toBeCloseTo(0.04, 12);
+    expect(q[1]).toBeCloseTo(0.04 * 4 / 3, 12);
+    expect(q[2]).toBeCloseTo(0.04 * 4 / 3, 12);
+    expect(q[3]).toBeCloseTo(0.2, 12);
+    expect(q[4]).toBeNull();
+    expect(bhAdjust([0.9, 0.95])).toEqual([0.95, 0.95]);
+  });
+
+  it("adjusts every pair of both panels together by Benjamini–Hochberg, the counted shares' raw p as pairwiseWilcoxon gives them", () => {
+    const { settings, model, shares } = fixture();
+    expect(model.catLevels).toHaveLength(2);
+    draw(model, { ...settings, pAdjust: "chart" });
+    // The rest of the parent is 100% less A, so its pairs have the same raw p as A's.
+    const raw = pairwiseWilcoxon(CONDITIONS.map((c) => shares[c])).map((pair) => pair.p!);
+    const q = bhAdjust([...raw, ...raw]);
+    const drawn = brackets();
+    expect(drawn.map((b) => b.label).sort()).toEqual(q.slice(0, 3).map((value) => formatP(value!)).sort());
+    expect(drawn.every((b) => b.title.includes("Benjamini–Hochberg-adjusted over the chart's pairs"))).toBe(true);
+    expect(panel().querySelector(".gl-prop-test")!.textContent).toMatch(/Benjamini–Hochberg-adjusted over the chart's panelsKruskal–Wallis, adjusted p = 0\.\d+$/);
+    expect(comparisonDescription({ ...settings, pAdjust: "chart" }, 3)).toBe("Kruskal–Wallis test across the groups, and Wilcoxon rank-sum test of each pair, on the donors' shares of the parent; every p adjusted together over the chart's panels (Benjamini–Hochberg)");
+  });
+
+  it("draws imported comparisons as given, in place of the chart's own, matching names without case", () => {
+    const { settings, model } = fixture();
+    const importedTests = {
+      file: "tests.csv",
+      rows: [
+        { category: "a", group1: "Control", group2: "high", p: 0.004 },
+        { category: "A", group1: "low", group2: "high", p: 0.2 },
+        { category: "A", group1: "low", group2: "absent", p: 0.01 },
+        { category: "B", group1: "control", group2: "low", p: 0.01 },
+      ],
+    };
+    draw(model, { ...settings, importedTests });
+    const drawn = brackets();
+    expect(drawn.map((b) => b.label).sort()).toEqual(["p = 0.004", "p = 0.20"]);
+    expect(drawn.find((b) => b.title.startsWith("control against high"))!.title).toBe("control against high, adjusted p = 0.004, as read from tests.csv");
+    expect(panel().querySelector(".gl-prop-test")).toBeNull();
+    const table = proportionsDataTable(model, { group: "condition", unit: "donor" }, (id) => id, false, {}, "parent", { comparisons: "pairwise", comparisonsShow: "all", paired: false, imported: { tests: importedTests } });
+    expect(table.comparisons!.rows.filter((row) => row[0] === "A").map((row) => [row[1], row[2], row[3], row[8]])).toEqual([
+      ["control", "high", "Imported", "0.004"],
+      ["low", "high", "Imported", "0.2"],
+    ]);
+    expect(comparisonDescription({ ...settings, importedTests }, 3)).toBe("Comparisons read from tests.csv, each drawn with the adjusted p given there, in place of the chart's own tests");
   });
 });

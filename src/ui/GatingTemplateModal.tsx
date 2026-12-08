@@ -28,6 +28,8 @@ export interface GatingTemplateModalProps {
   onScales: (withScales: boolean) => void;
   onContinue: () => void;
   onCancel: () => void;
+  /** The tree manager's Import: the template becomes a tree beside the current one, and no file's axes change. */
+  asTree?: boolean;
 }
 
 const FOUND_BY: Record<TemplateChannelMatch, string> = {
@@ -52,8 +54,8 @@ export function GatingTemplateModal(props: GatingTemplateModalProps) {
   return (
     <div className="gl-modal-backdrop">
       <ModalEscape onClose={props.onCancel} />
-      <div className="gl-modal" style={{ maxWidth: 680 }} role="dialog" aria-label={t("Apply gating template")}>
-        <div className="gl-modal-title">{t("Apply gating template")}</div>
+      <div className="gl-modal" style={{ maxWidth: 680 }} role="dialog" aria-label={props.asTree ? t("Add a tree from a gating template") : t("Apply gating template")}>
+        <div className="gl-modal-title">{props.asTree ? t("Add a tree from a gating template") : t("Apply gating template")}</div>
         <div className="gl-modal-note">
           {t("\"{tree}\" from {file}: {gates} gate(s), {populations} population(s).", { tree: props.treeName, file: props.fileName, gates: props.nGates, populations: props.nPopulations })}
           {props.sourceFileName ? <>{" "}{t("Exported viewing {file}.", { file: props.sourceFileName })}</> : null}
@@ -102,15 +104,17 @@ export function GatingTemplateModal(props: GatingTemplateModalProps) {
             {t("{file} lacks {channels}, which the template's gates read.", { file: f.file, channels: f.channels.join(", ") })}
           </div>
         ))}
-        <label className="gl-modal-field" style={{ flexDirection: "row", gap: 8, alignItems: "baseline" }}>
-          <input type="checkbox" checked={props.withScales && props.scalesAvailable} disabled={!props.scalesAvailable}
-            onChange={(e) => props.onScales(e.target.checked)} />
-          <span>
-            {props.scalesAvailable
-              ? t("Show this file on the template's axes (scales and ranges). Display only: the gates hold the same events either way.")
-              : t("The template carries no axes; this file keeps its own.")}
-          </span>
-        </label>
+        {!props.asTree && (
+          <label className="gl-modal-field" style={{ flexDirection: "row", gap: 8, alignItems: "baseline" }}>
+            <input type="checkbox" checked={props.withScales && props.scalesAvailable} disabled={!props.scalesAvailable}
+              onChange={(e) => props.onScales(e.target.checked)} />
+            <span>
+              {props.scalesAvailable
+                ? t("Show this file on the template's axes (scales and ranges). Display only: the gates hold the same events either way.")
+                : t("The template carries no axes; this file keeps its own.")}
+            </span>
+          </label>
+        )}
         {props.compensationNote && <div className="gl-modal-note">{props.compensationNote}</div>}
         {props.notes.map((n, i) => <div key={i} className="gl-modal-note">{n}</div>)}
         <div className="gl-modal-actions">

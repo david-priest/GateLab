@@ -26,6 +26,7 @@ import { decodeUint8Base64 } from "./engine/encode";
 import type { GateLabHostWorkspaceMemberships } from "./host/workspaceContract";
 import { evaluateWorkspaceArchive } from "./headless/evaluate";
 import { sampleDataPath } from "./workspaceRecords";
+import { GATING_STATES_FIELD } from "./gatingStates";
 
 type LiveWorkspaceFile = WorkspaceFile | WorkspaceFileV3;
 
@@ -180,9 +181,21 @@ export async function buildHostedPortableCopy(input: HostedPortableCopyInput): P
     }
   }
   const leftOut = [...keyMap].filter(([, to]) => to === null).map(([from]) => from);
+  // The gating states saved in the workspace (gatingStates.ts) hold whole gatings of their own,
+  // on the same keys: restated and checked as the live tree is. Reopening cannot restate a key
+  // the copy changed from a host id that is neither the $PnN nor the marker (planChannelKeyRemap).
+  const savedStates: { gating?: { gates?: Record<string, Gate>; stored_hierarchies?: { name?: string; gates?: Record<string, Gate> }[] } }[] =
+    (() => {
+      const raw = (workspace as unknown as Record<string, unknown>)[GATING_STATES_FIELD];
+      return Array.isArray(raw) ? raw : [];
+    })();
   const trees = [
     { name: "the live tree", gates: workspace.gating.gates },
     ...(workspace.gating.stored_hierarchies ?? []).map((h) => ({ name: h.name, gates: h.gates })),
+    ...savedStates.flatMap((saved) => [
+      { name: "a saved gating state", gates: saved?.gating?.gates },
+      ...(saved?.gating?.stored_hierarchies ?? []).map((h) => ({ name: h.name, gates: h.gates })),
+    ]),
   ];
   const named = new Set(trees.flatMap((t) => gateKeys(t.gates)));
   const lost = leftOut.filter((k) => named.has(k));
@@ -261,6 +274,26 @@ export async function buildHostedPortableCopy(input: HostedPortableCopyInput): P
       yChannel: key(display.yChannel) ?? firstOffered[1] ?? firstOffered[0] ?? display.yChannel,
     },
   };
+
+  const restatedStates = (restated as unknown as Record<string, unknown>)[GATING_STATES_FIELD];
+  if (Array.isArray(restatedStates)) {
+    const remapTable = (gates: Record<string, Gate>) =>
+      Object.fromEntries(Object.entries(gates).map(([id, g]) => [id, remapGate(g, gateKey)]));
+    (copy as unknown as Record<string, unknown>)[GATING_STATES_FIELD] = restatedStates.map((saved) => {
+      const gating = saved?.gating;
+      if (!gating || typeof gating !== "object" || !gating.gates || typeof gating.gates !== "object") return saved;
+      return {
+        ...saved,
+        gating: {
+          ...gating,
+          gates: remapTable(gating.gates),
+          ...(Array.isArray(gating.stored_hierarchies)
+            ? { stored_hierarchies: gating.stored_hierarchies.map((h: { gates?: Record<string, Gate> }) => (h?.gates ? { ...h, gates: remapTable(h.gates) } : h)) }
+            : {}),
+        },
+      };
+    });
+  }
 
   let bytes: Uint8Array;
   try {

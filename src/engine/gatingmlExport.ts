@@ -146,6 +146,52 @@ export interface GatingMLExportOpts {
   populationElementIds?: Map<string, string>;
   /** Filled, when given, with a sentence for each population the format left out, by name. */
   warnings?: string[];
+  /**
+   * Explicit acknowledgement that the file is gated on a compensation profile's values, which
+   * Gating-ML cannot state (GATELAB_COMPENSATION_TAG): the gates are written for those values as
+   * GateLab's compensated-assay FCS export holds them, and applied to the original FCS they fall on
+   * other values. Without it, an export of such a file is refused.
+   */
+  acknowledgeProfileCompensation?: boolean;
+  /** The profile's name in the Compensation tab, recorded beside its id when given. */
+  profileName?: string;
+}
+
+/**
+ * Root custom_info element recording that the gates were drawn on a compensation profile's values
+ * (David, 2026-11-25). Gating-ML 2.0 states a compensation only as a linear matrix
+ * (spectrumMatrix), which a CyTOF NNLS profile is not, so the file cannot make a reader compensate
+ * as GateLab did. Its dimensions are written "uncompensated", for the values GateLab's
+ * compensated-assay FCS export of the profile holds (GATELAB_ASSAY "compensated", the profile's
+ * hash in GATELAB_COMP_PROFILE), which are the float32 values GateLab gates on, and this element
+ * names the profile, so GateLab can put an imported file back on it. Readers that know nothing of
+ * it, older GateLab and GateLabR included, ignore it. Written only while a profile's layer is
+ * active; a file gated on its Original values is described by its dimensions alone.
+ *
+ * A CyTOF debarcode redone in Cytobank from GateLab's export, written after switching to Original
+ * as the export then required, disagreed with GateLab's well counts: GateLab had gated the wells on
+ * its NNLS layer, the file said the values were uncompensated, and nothing in it said otherwise.
+ */
+export const GATELAB_COMPENSATION_TAG = "gatelab_compensation";
+
+/** The record GATELAB_COMPENSATION_TAG carries, as JSON. */
+export interface GatelabCompensationRecord {
+  version: 1;
+  /** The layer the gates were drawn on. */
+  gated_on: "profile";
+  /** The values the dimensions are written for: GateLab's compensated-assay FCS export. */
+  values: "compensated-fcs";
+  profile: {
+    id: string;
+    /** Its name in the Compensation tab, when the exporter knew it. */
+    name?: string;
+    profile_hash: string;
+    matrix_hash: string;
+    kind: "flow-spillover" | "cytof-spillover";
+    method: "matrix-inverse" | "nnls";
+    /** The $PnN the profile compensates. */
+    channels: string[];
+  };
 }
 
 export interface GatingMLQuadrantOmissions {
@@ -3270,11 +3316,38 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
   const quadrantRectangles = new Set(gate_order.filter((id) => !opts.gates[id]));
   const format = opts.format ?? "cytobank";
   const cytobankMode = format === "cytobank";
+  // A file on a profile's layer is gated on values no Gating-ML compensation states. Its gates are
+  // written for GateLab's compensated-assay FCS export of the profile, and say so
+  // (GATELAB_COMPENSATION_TAG), once the user has acknowledged it. Until 2026-11 this was refused
+  // with advice to switch to Original, which changed GateLab's own populations and left nothing in
+  // the file to say the gates had been drawn on compensated values.
+  let compensationRecord: GatelabCompensationRecord | null = null;
   if (sample.compensationEnabled && !sample.embeddedCompensationEnabled) {
-    throw new Error(
-      "Gating-ML export for an uploaded or edited compensation profile is not available yet; " +
-      "switch to Original or use the embedded FCS spillover layer.",
-    );
+    const metadata = sample.activeCompensatedLayerMetadata;
+    if (!metadata || metadata.runtimeIdentity !== "profile") {
+      throw new Error("This file's compensated layer is not ready, so its gates cannot be written.");
+    }
+    if (!opts.acknowledgeProfileCompensation) {
+      throw new Error(
+        `This file is gated on the values of compensation profile ${metadata.profileId} (${metadata.method}), ` +
+        "which Gating-ML cannot state. Its gates can be written only for GateLab's compensated FCS export " +
+        "of that profile; applied to the original FCS they fall on other values. Confirm this in the export dialog.",
+      );
+    }
+    compensationRecord = {
+      version: 1,
+      gated_on: "profile",
+      values: "compensated-fcs",
+      profile: {
+        id: metadata.profileId,
+        ...(opts.profileName?.trim() ? { name: opts.profileName.trim() } : {}),
+        profile_hash: metadata.profileHash,
+        matrix_hash: metadata.matrixHash,
+        kind: metadata.kind,
+        method: metadata.method,
+        channels: [...metadata.includedPnns],
+      },
+    };
   }
 
   const quadrantOmissions = analyzeGatingMLQuadrantOmissions(gates, populations);
@@ -4533,6 +4606,9 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
     `      <definition>${escText(scalesJson)}</definition>`,
     "    </gatelabr_scales>",
     `    <${GATELAB_FORMAT_TAG}>${escText(JSON.stringify(formatMark))}</${GATELAB_FORMAT_TAG}>`,
+    ...(compensationRecord
+      ? [`    <${GATELAB_COMPENSATION_TAG}>${escText(JSON.stringify(compensationRecord))}</${GATELAB_COMPENSATION_TAG}>`]
+      : []),
     "  </data-type:custom_info>",
     ...[...trDefs.entries()].flatMap(([id, tr]) => transformXml(id, tr)),
     ...spectrumLines,

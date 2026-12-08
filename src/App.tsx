@@ -126,8 +126,10 @@ import {
   gatingMLImportOptionsFor,
   importGatingML,
   resolveGatingMLCompensation,
+  resolveGatingMLProfile,
   restoreGatingMLScaleState,
   type GatingMLCompensationResolution,
+  type GatingMLProfileResolution,
   type GatingMLResult,
 } from "./engine/gatingml";
 import { exportGatingML, type GatingMLFormat } from "./engine/gatingmlExport";
@@ -239,6 +241,8 @@ import {
   openStoredColumnDisk,
   StoredAssayStore,
   storedLayerKey,
+  storedLayersForSamples,
+  type BundleSampleLayers,
 } from "./compensationStore/storedAssayStore";
 import { restorePortableAssayLayers } from "./engine/workspacePortableAssays";
 import {
@@ -258,6 +262,7 @@ import {
   recallHandle,
   type PickedFileSource, rememberDirectoryHandle, recallDirectoryHandle, readPickedFile, READ_REFUSED_MESSAGE, pickFilesWithChooser } from "./engine/fsAccess";
 import { handleWritesRefused, saveToNewFile, saveToOpenFile } from "./saveFallback";
+import { readFileBytes } from "./readFileBytes";
 import {
   describeRequirement,
   indistinguishableDuplicateNames,
@@ -293,6 +298,8 @@ import {
   gatingKeyedByLiveTree,
   promoteRefusal,
   groupColour,
+  currentHierarchyId,
+  groupTreeRef,
   type Action,
   type Derived,
   type GateEditAction,
@@ -306,7 +313,8 @@ import { GATE_COLORS, isUnbounded, type GateSpace, type Gate } from "./engine/mo
 import type { ChannelLabelMode } from "./engine/sample";
 import { gateSpaceBadge, type GateSpaceBadge } from "./engine/gateSpaceBadge";
 import { isFlowJoGridGate } from "./engine/flowjoGrid";
-import { legacyTreeNote, POPULATION_TREE_HINT, PopulationTree, treeMenuItems, type TreeControlsProps } from "./ui/PopulationTree";
+import { POPULATION_TREE_HINT, PopulationTree, treeMenuItems, type TreeControlsProps } from "./ui/PopulationTree";
+import { TreeManager } from "./ui/TreeManager";
 import { BisectorModal, GateModals } from "./ui/GateModals";
 import { Pane } from "./ui/Pane";
 import { gateIdsToDelete, highlightedPopIds } from "./ui/gateSelection";
@@ -327,6 +335,8 @@ import { PlottingChartsTab } from "./ui/PlottingCharts";
 import { DivisionTab, type DivisionProfile } from "./ui/DivisionTab";
 import { parseMetadataTable, lookupMetadataRow, sampleDisplayId, SAMPLE_ID_FIELD, type MetadataColumn } from "./engine/metadata";
 import { DEFAULT_CONTOUR_THRESHOLD, DEFAULT_DISPLAY_MODE, DEFAULT_MAX_EVENTS, workspaceGatingRecord, workspaceSampleRecord } from "./workspaceRecords";
+import { hostedLabelOverrides, hostedMetadataWithSaved, remapSampleIds, savedSampleIdMap, withSavedSampleIds } from "./hostedRestore";
+import { gatingPlotsFromSaved, readWorkspaceViewState, sizeByFromSaved, VIEW_STATE_FIELD, type WorkspaceViewState } from "./workspaceViewState";
 import { buildHostedPortableCopy, type HostedPortableCopy } from "./hostedPortableCopy";
 import { ScalesTab } from "./ui/ScalesTab";
 import { ChannelTransformSelect, channelTransformKind } from "./ui/ChannelTransformSelect";
@@ -872,6 +882,11 @@ interface PendingGatingMLImport {
   primaryOrigin?: string;
   /** The matrix question was already put in the workspace-open dialog; do not ask again. */
   matrixAnswered?: boolean;
+  /**
+   * The compensation profile the gates were drawn on, as the file records it, and what that asks
+   * of the viewed file (resolveGatingMLProfile): "activate" makes its layer active on import.
+   */
+  profileLayer?: GatingMLProfileResolution;
   /** Files the workspace open loaded for this import; cancelling it removes them again. */
   openedSampleIds?: readonly string[];
   /** What the conversion skipped or could not read; shown beside the result, not cleared by it. */
@@ -1910,6 +1925,8 @@ export default function App({ hostProposals = null }: {
   const [fcsMinimumEvents, setFcsMinimumEvents] = useState(0);
   const [fcsExportOpen, setFcsExportOpen] = useState(false);
   const [hierarchyModal, setHierarchyModal] = useState<HierarchyModalMode | null>(null);
+  /** The tree manager, opened from the tree's name in the Populations header. */
+  const [treeManagerOpen, setTreeManagerOpen] = useState(false);
   /** Revert workspace…: the checkpoints kept for this workspace, while they are read and once listed. */
   const [historyPicker, setHistoryPicker] = useState<{ checkpoints: WorkspaceCheckpoint[]; loading: boolean } | null>(null);
   /** Gating states…: the gating saved by name in this workspace (gatingStates.ts), and whether their dialog is open. */
@@ -1934,9 +1951,14 @@ export default function App({ hostProposals = null }: {
   // `fileIds`: the files a "new" group is made from, when not the checked files (a right-click on a row).
   const [groupModal, setGroupModal] = useState<{ mode: "new" | "rename" | "delete" | "fromMetadata"; groupId?: string; fileIds?: readonly string[] } | null>(null);
   const [pendingGatingMlImport, setPendingGatingMlImport] = useState<PendingGatingMLImport | null>(null);
-  /** A gating template read and waiting for its channels to be confirmed (GatingTemplateModal). */
-  const [pendingTemplate, setPendingTemplate] = useState<{ template: GatingTemplate; fileName: string; manual: Record<string, string>; withScales: boolean } | null>(null);
+  /**
+   * A gating template read and waiting for its channels to be confirmed (GatingTemplateModal);
+   * `asTree` when the tree manager's Import adds it as a tree beside the current one.
+   */
+  const [pendingTemplate, setPendingTemplate] = useState<{ template: GatingTemplate; fileName: string; manual: Record<string, string>; withScales: boolean; asTree?: boolean } | null>(null);
   const templateRef = useRef<HTMLInputElement>(null);
+  /** The tree manager's Import, where the browser has no file picker of its own. */
+  const treeTemplateRef = useRef<HTMLInputElement>(null);
   /** Steps of a gating import now running; an agent's import waits until none is (see importGating). */
   const gatingImportStepsRef = useRef(0);
   const trackGatingImportStep = <T,>(step: Promise<T>): Promise<T> => {
@@ -2108,7 +2130,7 @@ export default function App({ hostProposals = null }: {
   const [tailoredGatesOpen, setTailoredGatesOpen] = useState(false);
   /** The file drawn in grey beneath the plot, as a control to place gates against (Display → Control beneath). */
   const [controlFileId, setControlFileId] = useState<string | null>(null);
-  /** The control's opacity (loadPlots: underlay_alpha); for the session, as the control is. */
+  /** The control's opacity (loadPlots: underlay_alpha); saved with the view, as the control is (workspaceViewState.ts). */
   const [controlAlpha, setControlAlpha] = useState(0.3);
   /** This render's per-file counts, for the check made just after an import is applied. */
   const fileCountsRef = useRef<() => FileCounts[]>(() => []);
@@ -2156,7 +2178,7 @@ export default function App({ hostProposals = null }: {
       strategyTouched: boolean;
       /**
        * Which of the strategy sample's top-level trees to import, bound to that sample; null is its
-       * first. A workspace holds one tree, so a sample holding several imports the one chosen here
+       * first. An import brings one tree, so a sample holding several imports the one chosen here
        * and names the rest. A position chosen on one sample is never applied to another's trees.
        */
       strategyTree: ChosenTree | null;
@@ -2354,7 +2376,7 @@ export default function App({ hostProposals = null }: {
           // Not loaded yet: parse the file the user just chose. It is about to be imported
           // anyway, so this reads nothing that was not going to be read.
           const pendingFile = st.pending[Number(key.slice("pending:".length))];
-          if (pendingFile) target = new Sample(parseFcs(await pendingFile.file.arrayBuffer()));
+          if (pendingFile) target = new Sample(parseFcs((await readFileBytes(pendingFile.file)).buffer));
         }
         if (cancelled) return;
         if (!target || target.instrument !== "flow") { settle(null, null); return; }
@@ -2686,6 +2708,14 @@ export default function App({ hostProposals = null }: {
     }
   }, [pending, sample, activeSampleId, activeDataRevision, instrumentMode, scalesVersion]);
   const skipDirtyRef = useRef(true);
+  /**
+   * The axis ranges a workspace open puts on screen, which arrive a commit or two after the open
+   * itself and in either order: the saved map once the scale cache installs it, and the saved map
+   * with the first plot's fit. They are what was opened, not an edit, and marking them made every
+   * SCE reopen autosave with nobody touching it. Any other change, or any change after the user
+   * acts, ends this.
+   */
+  const openingScalesRef = useRef<GlobalScales[] | null>(null);
 
   // Navigate-mode plot interaction, writing straight into the X/Y ranges so the Min/Max
   // fields, axes, and plot stay in lockstep:
@@ -2846,11 +2876,93 @@ export default function App({ hostProposals = null }: {
     goingBackRef.current = null;
     setViewHistoryLength(0);
     setViewForwardLength(0);
-    // Another workspace opens on one plot: the others' populations and channels were the last one's.
-    setGatingPlots(ONE_GATING_PLOT);
+    // Another workspace opens on one plot, the others' populations and channels being the last
+    // one's; or on the plots it was saved with.
+    setGatingPlots(restoredGatingPlotsRef.current?.workspaceId === workspaceId ? restoredGatingPlotsRef.current.plots : ONE_GATING_PLOT);
     // Runs on a change of workspace only; the step it starts from is whatever the view is then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
+  /** The Gating plots an opened workspace was saved with, for the workspace it was opened as. */
+  const restoredGatingPlotsRef = useRef<{ workspaceId: string; plots: GatingPlots } | null>(null);
+  /**
+   * The view a workspace was saved with (workspaceViewState.ts), put back as it opens, after its
+   * samples, gating and display: the tab, the pooled or single view and the selected files, the
+   * colour-by, the control beneath the plot, the size-by, and the Gating tab's plots. A part that
+   * names what the reopened workspace does not have is left at what the open set, or for the
+   * control and the size-by at none. Sets no edit: the workspace opens unchanged.
+   */
+  function restoreWorkspaceViewState(view: WorkspaceViewState, opened: {
+    workspaceId: string;
+    entries: readonly SampleEntry[];
+    active: Sample;
+    gating: LiveWorkspaceFile["gating"];
+    xKey: string;
+    yKey: string;
+    colDataColumns: readonly string[];
+    division: boolean;
+  }): void {
+    restoredGatingPlotsRef.current = null;
+    const tab = TABS.find(({ id }) => id === view.activeTab)?.id;
+    if (tab && (tab !== "layout" || LAYOUT_TAB_AVAILABLE)) setActiveTab(tab);
+    const known = view.selectedSampleIds?.filter((id) => opened.entries.some((entry) => entry.id === id));
+    if (known?.length) setExcludedSampleIds(new Set(opened.entries.filter(({ id }) => !known.includes(id)).map(({ id }) => id)));
+    if (view.pooled !== undefined) setPoolSelection(view.pooled && opened.entries.length > 1);
+    const colour = view.colourBy;
+    if (colour) {
+      setOverlayPalette(colour.palette);
+      setOverlayMarkerPalette(colour.markerPalette);
+      setMarkerColorPower(colour.markerPower);
+      if (colour.by === "coldata") {
+        if (colour.column && opened.colDataColumns.includes(colour.column)) {
+          setOverlayColDataColumn(colour.column);
+          setOverlayBy("coldata");
+        }
+      } else if (colour.by === "channel") {
+        if (colour.channel && opened.active.index(colour.channel) !== undefined) {
+          setOverlayChannelKey(colour.channel);
+          setOverlayBy("channel");
+        }
+      } else if (colour.by !== "division" || opened.division) {
+        setOverlayBy(colour.by);
+      }
+    }
+    if (view.control) {
+      const { sampleId, opacity } = view.control;
+      if (sampleId !== null && opened.entries.some((entry) => entry.id === sampleId)) {
+        setControlFileId(sampleId);
+        setControlAlpha(opacity);
+      } else {
+        setControlFileId(null);
+      }
+    }
+    if (view.sizeBy) {
+      // The classes of the colouring restored above (thumbnailClassLabels): its objects or its single-cell classes.
+      const classes = colour?.by === "objects" ? OBJECT_CLASS_LABELS.length : colour?.by === "cellclass" ? CELL_CLASS_LABELS.slice(0, 4).length : 0;
+      const sizeBy = sizeByFromSaved(view.sizeBy, (key) => opened.active.index(key) !== undefined, classes);
+      setSizeByKey(sizeBy.channel);
+      setSizeByClass(sizeBy.class);
+    }
+    if (view.gatingPlots) {
+      const { gates, populations } = opened.gating;
+      const plots = gatingPlotsFromSaved(view.gatingPlots, {
+        population: (id) => !!populations[id],
+        channel: (key) => opened.active.index(key) !== undefined,
+        gate: (id) => !!gates[id],
+      }, {
+        populationId: opened.gating.active_population_id ?? opened.gating.root_population_id,
+        selectedPopulationIds: [],
+        xKey: opened.xKey,
+        yKey: opened.yKey,
+        histogram: false,
+        selectedGateId: null,
+        selectedGateIds: [],
+      });
+      restoredGatingPlotsRef.current = { workspaceId: opened.workspaceId, plots };
+      setGatingPlots(plots);
+      setGatingPlotSide(view.gatingPlots.side);
+      setHistogramView(plots.slots[plots.selected].view.histogram);
+    }
+  }
   const applyViewStep = useCallback((step: ViewStep) => {
     goingBackRef.current = step;
     if (step.tab !== activeTab) setActiveTab(step.tab);
@@ -3106,8 +3218,12 @@ export default function App({ hostProposals = null }: {
   /** Each file's tailored gates, by name: the badge on its row, and what Revert all acts on. */
   const tailoredGatesOfFile = useMemo(() => {
     const out = new Map<string, string[]>();
+    const current = currentHierarchyId(state);
     for (const ref of state.hierarchies) {
       if (!ref.owner_sample_id || !ref.source_hierarchy_id) continue;
+      // A file's copy of a tree that is not current is that tree's tailoring, kept for when it is
+      // made current again: not the file's tailoring now.
+      if (templateOf(ref.id, state.hierarchies)?.id !== current) continue;
       const copy = storedTreeOf(ref.id);
       if (!copy) continue;
       const names = [...tailoredInCopy(copy, storedTreeOf(ref.source_hierarchy_id))].map((id) => copy.gates[id]?.name ?? id);
@@ -3422,7 +3538,7 @@ export default function App({ hostProposals = null }: {
     const tailored = group.members.filter((m) => m.tailored).length;
     // Files that follow a group whose tree tailors a gate: tailored too, by the group.
     const tailoringGroups = new Set(state.groups.filter((g) => {
-      const ref = state.hierarchies.find((h) => h.owner_group_id === g.id);
+      const ref = groupTreeRef(state, g.id);
       const own = ref ? storedTreeOf(ref.id) : null;
       return !!own && !!ref?.source_hierarchy_id && tailoredInCopy(own, storedTreeOf(ref.source_hierarchy_id)).size > 0;
     }).map((g) => g.id));
@@ -3605,15 +3721,27 @@ export default function App({ hostProposals = null }: {
     [state.gate_version, state.root_population_id],
   );
 
-  // Mark the workspace dirty on any edit (skipped once per load/save, which set skipDirtyRef).
+  // Mark the workspace dirty on any edit (skipped once per load/save, which set skipDirtyRef, and
+  // for the axis ranges an open puts on screen after it, openingScalesRef).
+  const dirtyDeps = [state.gate_version, state.tree_version, scalesVersion, sampleDataRevisionKey, instrumentMode, mode, maxEvents, contourThreshold, contourLevels, densityColorPower, xIdx, yIdx, gatingFontSizes, workspaceCompensation, layoutWorkspace, figureStyle];
+  const lastDirtyDepsRef = useRef<readonly unknown[]>([]);
   useEffect(() => {
+    // Whether the axis ranges are all that changed since the last pass.
+    const scalesOnly = dirtyDeps.every((dep, index) => Object.is(dep, lastDirtyDepsRef.current[index]));
+    lastDirtyDepsRef.current = dirtyDeps;
     if (skipDirtyRef.current) {
       skipDirtyRef.current = false;
       return;
     }
+    if (
+      scalesOnly &&
+      !userActedRef.current &&
+      openingScalesRef.current?.some((ranges) => sameGlobalScales(globalScales, ranges))
+    ) return;
+    openingScalesRef.current = null;
     markWorkspaceDirty();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.gate_version, state.tree_version, scalesVersion, sampleDataRevisionKey, instrumentMode, globalScales, mode, maxEvents, contourThreshold, contourLevels, densityColorPower, xIdx, yIdx, gatingFontSizes, workspaceCompensation, layoutWorkspace, figureStyle]);
+  }, [...dirtyDeps, globalScales]);
 
   // Autosave lightweight reference workspaces only. Repacking every embedded FCS on each
   // edit would stall large bundled workspaces; bundles retain their format via manual Save.
@@ -3754,6 +3882,7 @@ export default function App({ hostProposals = null }: {
 
     setInstrumentMode("auto");
     pendingFitOnLoad.current = null;
+    openingScalesRef.current = null;
     setLockScalesBetweenFiles(false);
     setScaleCacheEpoch((epoch) => epoch + 1);
     setGlobalScales({});
@@ -3858,9 +3987,9 @@ export default function App({ hostProposals = null }: {
   };
   // What a tree action did, said in the panel's status line below the file list.
   const setHierarchyActionMessage = (message: string | null) => { if (message) setImportMsg(message); };
-  /** The tree row above the gate list: the one tree, how its files stand, and the ways back. */
+  /** The tree row above the gate list: the current tree, how its files stand, and the ways back. */
   const viewedGroup = activeSampleId ? state.groups.find((g) => g.id === state.file_groups[activeSampleId]) ?? null : null;
-  const viewedGroupCopy = viewedGroup ? state.hierarchies.find((h) => h.owner_group_id === viewedGroup.id) ?? null : null;
+  const viewedGroupCopy = viewedGroup ? groupTreeRef(state, viewedGroup.id) ?? null : null;
   /** The viewed file's group's colour, as the file list shows it: the switch and the Gates header use it too. */
   const viewedGroupColour = viewedGroup ? groupColour(state.groups, state.groups.findIndex((g) => g.id === viewedGroup.id)) : null;
   const viewedGroupTailored = !!viewedGroupCopy && viewedGroupCopy.source_hierarchy_id !== undefined
@@ -3908,8 +4037,7 @@ export default function App({ hostProposals = null }: {
     fileTailored: activeSampleId !== null && tailoredGatesOfFile.has(activeSampleId),
     onRename: () => setHierarchyModal("rename"),
     onNameQuadrants: nameQuadrantPopulations,
-    onSwitchTree: switchHierarchyForFile,
-    onDeleteTree: () => setHierarchyModal("delete"),
+    onManageTrees: () => setTreeManagerOpen(true),
     checkedCount: checkedSamples.length,
     tailoredFiles: tailoredGatesOfFile.size,
     onRevertFile: revertViewedFile,
@@ -3925,15 +4053,6 @@ export default function App({ hostProposals = null }: {
   useEffect(() => {
     if (drawingBlocked && drawMode !== "navigate") setDrawMode("navigate");
   }, [drawingBlocked, drawMode]);
-
-  /** The hierarchy menu selects which owned gate table and population tree are being edited. */
-  function switchHierarchyForFile(id: string) {
-    setPoolSelection(false);
-    const member = samples.find(entry => hierarchyOfFile(entry.id) === id)
-      ?? samples.find(entry => templateOf(hierarchyOfFile(entry.id), state.hierarchies)?.id === id);
-    if (member) selectSample(member.id, { keepTree: true });
-    dispatch({ type: "switchHierarchy", id });
-  }
 
   function poolSelectedFiles() {
     if (checkedSamples.length < 2) return;
@@ -4046,7 +4165,7 @@ export default function App({ hostProposals = null }: {
   /** What a file follows: its group's tree when it is in a group, else the tree itself. */
   function sourceOfFile(fileId: string): HierarchyRef | null {
     const groupId = state.file_groups[fileId];
-    const groupCopy = groupId ? state.hierarchies.find((h) => h.owner_group_id === groupId) : undefined;
+    const groupCopy = groupId ? groupTreeRef(state, groupId) : undefined;
     return groupCopy ?? templateOf(hierarchyOfFile(fileId), state.hierarchies);
   }
 
@@ -4387,17 +4506,6 @@ export default function App({ hostProposals = null }: {
     if (!tree) return;
     if (mode === "rename") {
       dispatch({ type: "renameHierarchy", id: tree.id, name });
-    } else if (mode === "delete") {
-      // Only a workspace saved with several trees offers this. The files under the deleted tree
-      // follow the tree that is left; their copies go with the move.
-      const remaining = state.hierarchies.find((h) => !h.owner_sample_id && h.id !== tree.id);
-      if (!remaining) return;
-      const assignments = Object.fromEntries(
-        samples.filter((entry) => templateOf(hierarchyOfFile(entry.id), state.hierarchies)?.id === tree.id).map((entry) => [entry.id, remaining.id]),
-      );
-      if (Object.keys(assignments).length) dispatch({ type: "assignFileHierarchies", assignments });
-      dispatch({ type: "deleteHierarchy", id: tree.id });
-      setImportMsg(`Deleted the tree "${tree.name}" with its gates; its files follow "${remaining.name}".`);
     }
   }
 
@@ -4840,7 +4948,7 @@ export default function App({ hostProposals = null }: {
         if (r.fileId === activeSampleId || !record) record = conv.record;
       }
       if (!files.length) throw new Error("None of the chosen files is loaded.");
-      // One tree for the workspace: the viewed file's recording, or the largest group of files
+      // One tree for every file: the viewed file's recording, or the largest group of files
       // recorded alike, and every other file tailored on the gates it shares with it. A file
       // whose recording differs in structure is reported: what was dropped, what follows.
       const templateId = templateOf(state.active_hierarchy_id, state.hierarchies)?.id ?? state.active_hierarchy_id;
@@ -5765,7 +5873,7 @@ export default function App({ hostProposals = null }: {
     choice: FlowJoSampleSummary,
     matchedOn: FlowJoSampleMatchKey | null = null,
     /**
-     * Which of the sample's top-level trees to import. A workspace holds one tree, so the others
+     * Which of the sample's top-level trees to import. An import brings one tree, so the others
      * are named in the result and not imported. Null takes every tree of the sample together, as
      * one tree: what a sample with a single tree, and each file of a per-file import, amounts to.
      */
@@ -6008,7 +6116,7 @@ export default function App({ hostProposals = null }: {
                 // A sample can hold dozens of trees; the line names a few and counts the rest. A tree
                 // tried and failed is said to have failed, not listed as one left out by the rule.
                 [
-                  notChosenTrees.length ? `not imported, one tree per workspace: ${namesInBrief(notChosenTrees.map((tree) => tree.name))}` : "",
+                  notChosenTrees.length ? `not imported, one tree per import: ${namesInBrief(notChosenTrees.map((tree) => tree.name))}` : "",
                   failedOtherTrees.length ? `could not be imported: ${namesInBrief(failedOtherTrees.map((tree) => tree.name))}` : "",
                 ].filter(Boolean).join("; ")
               : "") +
@@ -6299,13 +6407,50 @@ export default function App({ hostProposals = null }: {
         }
       });
       const siblings = siblingsFor(answeredMatrixChoice ?? "workspace", true);
-      const compensationFor = (r: GatingMLResult) => resolveGatingMLCompensation(
-        r.compensation,
-        r.compensation_refs,
-        sample.instrument === "flow",
-        external?.display ?? sample.spillover ?? null,
-        { fcsHasSpillover: fcsDeclaresCompensation(sample.fcs) },
-      );
+      // Gates GateLab drew on a compensation profile's values (GatingMLResult.compensation_profile)
+      // are written "uncompensated", for the profile's compensated FCS export. Taken at their word
+      // on a file that is not that export, they would put a flow file on its Original values; the
+      // file's layer follows the record instead: its profile layer made active where it holds one,
+      // and left as it is, with the dialog saying why, where it does not.
+      const workspaceProfileHashes = new Set<string>(workspaceCompensation.lineages.flatMap(({ records }) => records.map(({ profileHash }) => profileHash)));
+      const profileLayer = res.compensation_profile
+        ? resolveGatingMLProfile(res.compensation_profile, sample, workspaceProfileHashes)
+        : null;
+      const compensationFor = (r: GatingMLResult): GatingMLCompensationResolution => {
+        const resolved = resolveGatingMLCompensation(
+          r.compensation,
+          r.compensation_refs,
+          sample.instrument === "flow",
+          external?.display ?? sample.spillover ?? null,
+          { fcsHasSpillover: fcsDeclaresCompensation(sample.fcs) },
+        );
+        if (!profileLayer || profileLayer.action === "holds") return resolved;
+        // Switching layers changes every value the gates are tested on, so it is asked, as
+        // compensation is (gatingImportNeedsDecision); so is importing gates no layer here holds.
+        return {
+          target: null,
+          source: "none",
+          requiresConfirmation: profileLayer.action === "absent" || sample.activeLayer !== "compensated",
+        };
+      };
+      const profileNote = ((): string | null => {
+        if (!profileLayer) return null;
+        const values = {
+          name: profileLayer.record.profile.name ?? profileLayer.record.profile.id,
+          method: profileLayer.record.profile.method === "nnls" ? "NNLS" : t("matrix inversion"),
+        };
+        if (profileLayer.action === "holds") {
+          return t("These gates were drawn on the values of compensation profile \"{name}\" ({method}), which this file holds as GateLab exported them; they are read on its values as stored.", values);
+        }
+        if (profileLayer.action === "activate") {
+          return sample.activeLayer === "compensated"
+            ? t("These gates were drawn on the values of compensation profile \"{name}\" ({method}), which is this file's active layer.", values)
+            : t("These gates were drawn on the values of compensation profile \"{name}\" ({method}), which this file holds; importing will make that layer active.", values);
+        }
+        return profileLayer.inWorkspace
+          ? t("These gates were drawn on the values of compensation profile \"{name}\" ({method}), with which this file is not compensated. Until it is (apply the profile in the Compensation tab), its populations will not hold the events they held where the gates were drawn.", values)
+          : t("These gates were drawn on the values of compensation profile \"{name}\" ({method}), which this workspace does not hold. Gating-ML cannot state that compensation, so on this file's values its populations will not hold the events they held where the gates were drawn; the gates apply as drawn to GateLab's compensated FCS export of that profile.", values);
+      })();
       // Each file Cytobank tailored gates for, its tree parsed against that file's channels.
       const cytobank = cytobankTailoring.flatMap((c) => {
         const entry = samples.find((e) => e.id === c.entryId);
@@ -6414,7 +6559,7 @@ export default function App({ hostProposals = null }: {
             compensationNote = t("This file declares uncompensated dimensions, so importing will disable the current compensation setting.");
           }
         }
-        return compensationNote;
+        return [profileNote, compensationNote].filter((note): note is string => !!note).join(" ") || null;
       };
       const compensationNote = noteFor(comp);
       // While the dialog still asks which matrix, the import is prepared with the file's own too,
@@ -6456,6 +6601,7 @@ export default function App({ hostProposals = null }: {
         // under -- but it is offered as a choice, not asserted as the correct answer.
         matrixChoice: answeredMatrixChoice ?? "workspace",
         ...(answeredMatrixChoice ? { matrixAnswered: true } : {}),
+        ...(profileLayer ? { profileLayer } : {}),
         ...(openedSampleIds.length ? { openedSampleIds } : {}),
         ...(missing ? { missingMatrix: { supplied: null, useFcs: false, error: null } } : {}),
         ...(allNotes.length ? { notes: allNotes } : {}),
@@ -6638,6 +6784,18 @@ export default function App({ hostProposals = null }: {
         setXRange(null);
         setYRange(null);
       }
+      // The layer the gates were drawn on, where the file holds it (resolveGatingMLProfile).
+      const profileActivated = pendingImport.profileLayer?.action === "activate" && sample.activeLayer !== "compensated";
+      if (profileActivated) {
+        const hash = pendingImport.profileLayer!.record.profile.profile_hash;
+        const status = sample.compensatedLayerStatus();
+        if (status.state !== "ready" || status.metadata.runtimeIdentity !== "profile" || status.metadata.profileHash !== hash) {
+          throw new Error("The compensation profile these gates were drawn on is no longer installed on this file, so the gating strategy was not imported.");
+        }
+        sample.setActiveLayer("compensated");
+        setXRange(null);
+        setYRange(null);
+      }
       // v3 scale metadata carries axis endpoints in compensated linear space. Restore transforms
       // first, then map those endpoints into GateLab's own display coordinates. Legacy lo/hi are
       // deliberately not applied because GateLabR/flowCore uses a different logicle display scale.
@@ -6790,7 +6948,7 @@ export default function App({ hostProposals = null }: {
         // it then, and this is the same check.
         const current = { gates: state.gates, gate_order: state.gate_order, populations: state.populations, root_population_id: state.root_population_id };
         if (!sameStructure(current, res)) {
-          throw new Error("The imported tree differs in structure from this workspace's tree, so it cannot tailor files. Import it for all files to replace the tree, or open it in a new workspace.");
+          throw new Error("The imported tree differs in structure from the current tree, so it cannot tailor files. Import it for all files to replace the tree, or open it in a new workspace.");
         }
         const targetIds = target === "viewed" ? (activeSampleId ? [activeSampleId] : []) : checkedSamples.map((entry) => entry.id);
         const files: TailoredFile[] = targetIds.flatMap((id) => {
@@ -6901,6 +7059,8 @@ export default function App({ hostProposals = null }: {
                   : " · FCS compensation enabled") + layerNote
             : "") +
           (comp.target === false ? ` · compensation disabled${layerNote}` : "") +
+          (profileActivated ? " · the compensation profile the gates were drawn on made active" : "") +
+          (pendingImport.profileLayer?.action === "absent" ? " · drawn on a compensation profile this file is not compensated with" : "") +
           (siblings.filter((tree) => tree.sampleId && tree.compensation?.target === true).length
             ? ` · compensation applied to ${siblings.filter((tree) => tree.sampleId && tree.compensation?.target === true).length} further file(s)`
             : "") +
@@ -6938,11 +7098,13 @@ export default function App({ hostProposals = null }: {
   /**
    * The tree every file follows -- the live tree's template where a file's or a group's tailored
    * copy is live -- written as a gating template (gatingTemplate.ts), as the viewed file gates it.
+   * Given a tree's id (the tree manager's Export), that tree, current or not.
    */
-  function exportGatingTemplate() {
+  function exportGatingTemplate(treeId?: string) {
     if (!sample) return;
     try {
-      const ref = templateOf(state.active_hierarchy_id, state.hierarchies);
+      const ref = treeId ? state.hierarchies.find((h) => h.id === treeId) ?? null : templateOf(state.active_hierarchy_id, state.hierarchies);
+      if (treeId && !ref) return;
       const stored = ref && ref.id !== state.active_hierarchy_id ? state.stored_hierarchies[ref.id] : null;
       const tree = stored ?? state;
       if (!tree.root_population_id || Object.keys(tree.gates).length === 0) throw new Error("There is no gating tree to export.");
@@ -6979,12 +7141,15 @@ export default function App({ hostProposals = null }: {
     }
   }
 
-  /** A gating template, or a saved workspace read as one, read and set out for its channels to be confirmed. */
-  async function openGatingTemplate(file: File) {
+  /**
+   * A gating template, or a saved workspace read as one, read and set out for its channels to be
+   * confirmed; `asTree` from the tree manager's Import, which adds it as a tree (addTemplateAsTree).
+   */
+  async function openGatingTemplate(file: File, asTree = false) {
     if (!sample) return;
     try {
       const template = readGatingTemplateBytes(new Uint8Array(await file.arrayBuffer()), file.name);
-      setPendingTemplate({ template, fileName: file.name, manual: {}, withScales: template.scales !== null });
+      setPendingTemplate({ template, fileName: file.name, manual: {}, withScales: !asTree && template.scales !== null, ...(asTree ? { asTree } : {}) });
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -7097,7 +7262,59 @@ export default function App({ hostProposals = null }: {
     }
   }
 
-  function exportGating(format: GatingMLFormat) {
+  /**
+   * The confirmed template added as a tree beside the current one (the tree manager's Import): its
+   * gates on the viewed file's channels, as stageGatingTemplate reads them, under fresh ids. It
+   * does not become current, and the files' compensation and scales stay as they are.
+   */
+  function addTemplateAsTree() {
+    if (!sample || !pendingTemplate) return;
+    const plan = pendingTemplatePlan();
+    if (!plan?.ok) return;
+    const { template, fileName: templateFile } = pendingTemplate;
+    try {
+      const res = templateImportResult(template, plan, false, sample.gatingSpace);
+      if (!res.root_population_id) throw new Error(t("The gating template holds no tree."));
+      const c = cloneHierarchyTree(res.populations, res.root_population_id, res.gates, res.gate_order);
+      const tree: StoredHierarchy = {
+        id: newHierarchyId(),
+        name: uniqueHierarchyName(template.tree.name, state.hierarchies.filter((h) => !isCopyRef(h))),
+        gates: c.gates,
+        gate_order: c.gate_order,
+        populations: c.populations,
+        root_population_id: c.root_population_id,
+        active_population_id: c.root_population_id,
+        selected_pop_ids: [],
+      };
+      dispatch({ type: "addHierarchyFamily", template: tree });
+      setPendingTemplate(null);
+      setImportMsg(t("Added the tree \"{tree}\" from {file}: {gates} gate(s), {populations} population(s). It is not current; make it current from Trees.", {
+        tree: tree.name, file: templateFile, gates: Object.keys(tree.gates).length, populations: Object.keys(tree.populations).length - 1,
+      }));
+      setError(template.notes.length ? template.notes.join("\n") : null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** What the template's compensation means for a tree added from it, which changes no file's compensation. */
+  function templateAsTreeNote(template: GatingTemplate): string {
+    const added = t("The tree is added beside the current one and does not become current. The files' compensation and axis scales stay as they are.");
+    if (!sample) return added;
+    const target = templateCompensationFor(template, sample).target;
+    if (target === true && !sample.compensationEnabled) return `${added} ${t("The template's gates were drawn on compensated data, and the files are not compensated now.")}`;
+    if (target === false && sample.compensationEnabled) return `${added} ${t("The template's gates were drawn on uncompensated data, and the files are compensated now.")}`;
+    return added;
+  }
+
+  /** The name of the compensation profile whose layer is installed on `target`, if any. */
+  function installedProfileName(target: Sample): string | undefined {
+    const status = target.compensatedLayerStatus();
+    if (status.state === "missing" || status.metadata.runtimeIdentity !== "profile") return undefined;
+    return findCompensationProfile(workspaceCompensation, status.metadata.profileId)?.name;
+  }
+
+  function exportGating(format: GatingMLFormat, opts: { acknowledgeProfileCompensation: boolean } = { acknowledgeProfileCompensation: false }) {
     if (!sample || !state.root_population_id) return;
     try {
       // What the file left out, by name: the export modal names the curved quadrants and OR
@@ -7114,6 +7331,10 @@ export default function App({ hostProposals = null }: {
         format,
         allowQuadrantOmission: true, // the export modal explicitly reports the omitted branches
         warnings,
+        // The export modal states what a file gated on a compensation profile is written for, and
+        // asks for this before it exports one.
+        acknowledgeProfileCompensation: opts.acknowledgeProfileCompensation,
+        profileName: installedProfileName(sample),
       });
       const base = sanitizeFilePart((fileName || "gates").replace(/\.[^.]+$/, ""));
       downloadText(`${base}_gatingml_${format}.xml`, xml, "application/xml");
@@ -8932,6 +9153,7 @@ export default function App({ hostProposals = null }: {
     if (samples.length === 0) {
       setWorkspaceId(makeWorkspaceId());
       pendingFitOnLoad.current = null;
+      openingScalesRef.current = null;
       setLockScalesBetweenFiles(false);
       setScaleCacheEpoch((epoch) => epoch + 1);
       setGlobalScales({});
@@ -9093,7 +9315,9 @@ export default function App({ hostProposals = null }: {
         setTitrationOpen(false);
         setMiflowcytAuthor(workspaceEnvelope ? readMiflowcytAuthor(parsedJsonOrNull(workspaceEnvelope.workspaceJson)) : {});
         setMinEvents(workspaceEnvelope ? readMinEvents(parsedJsonOrNull(workspaceEnvelope.workspaceJson)) : null);
-        setGatingStates(workspaceEnvelope ? readGatingStates(parsedJsonOrNull(workspaceEnvelope.workspaceJson)) : []);
+        setGatingStates(workspaceEnvelope
+          ? remapSampleIds(readGatingStates(parsedJsonOrNull(workspaceEnvelope.workspaceJson)), savedSampleIdMap(parsedJsonOrNull(workspaceEnvelope.workspaceJson), dataset))
+          : []);
         setTailoringReasons(workspaceEnvelope ? readTailoringReasons(parsedJsonOrNull(workspaceEnvelope.workspaceJson)) : {});
         setHostWorkspaceRevision(initialHostRevision);
         hostWorkspaceRevisionRef.current = initialHostRevision;
@@ -9106,11 +9330,14 @@ export default function App({ hostProposals = null }: {
               dataset,
               entries.map(({ sample: hostedSample }) => hostedSample),
             );
-            const workspace = withLegacyPopulationColors(convertHostedGateSpace(
+            // An object reopened under another R name has another dataset id: the views and the
+            // trees name its samples by the ids they were saved with, put here to the new ones.
+            const savedSampleIds = savedSampleIdMap(parsedJsonOrNull(workspaceEnvelope.workspaceJson), dataset);
+            const workspace = withSavedSampleIds(withLegacyPopulationColors(convertHostedGateSpace(
               restored.workspace,
               entries[0].sample,
               restored.sourceGateSpace,
-            ));
+            )), savedSampleIds);
             const activeIdx = Math.min(
               Math.max(0, workspace.activeSample),
               entries.length - 1,
@@ -9134,6 +9361,7 @@ export default function App({ hostProposals = null }: {
                 contextKey: restoredScaleContext,
                 ranges: restoredScaleMaps.get(restoredScaleContext) ?? {},
               };
+              openingScalesRef.current = [pendingFitOnLoad.current.ranges];
             }
             replaceScalesForNextNamespace(restoredScaleMaps);
             const nextWorkspaceId = workspace.workspaceId ?? makeWorkspaceId();
@@ -9160,14 +9388,75 @@ export default function App({ hostProposals = null }: {
             } else {
               setWorkspaceCompensation(newEmptyWorkspaceCompensationState());
             }
+            // workspace.samples are the object's samples in its order (readHostedWorkspace pairs
+            // them), so the per-sample records below go to the entry at the same place.
+            const savedSamples = workspace.samples.length === entries.length ? workspace.samples : [];
+            // Channels GateLab computed for a sample (an image set, a similarity score), saved by
+            // value: back before any gate on them is evaluated, as when a workspace file opens. One
+            // that does not fit the object's sample (another cell count, a name the object has) is
+            // left out.
+            let derivedRestored = false;
+            savedSamples.forEach((wss, index) => {
+              for (const record of wss.derived ?? []) {
+                try {
+                  entries[index].sample.addDerivedChannel(decodeDerivedChannel(record, entries[index].sample.fcs.nEvents));
+                  derivedRestored = true;
+                } catch (cause) {
+                  console.warn(`${entries[index].name}: ${cause instanceof Error ? cause.message : String(cause)}`);
+                }
+              }
+            });
+            if (derivedRestored) setPanelVersion((version) => version + 1);
+            // The biexponential axes the workspace saved, set on each sample while it is detached
+            // from the shared scales, as a workspace file sets them on its new samples: the
+            // sample's own choice then goes into the scales whenever it is attached, so a saved
+            // choice wins over the object's transform, as the other saved scales do.
+            for (const detach of attachedScales.current.values()) detach();
+            attachedScales.current.clear();
+            savedSamples.forEach((wss, index) => {
+              entries[index].sample.applyFluorBiex(wss.fluorBiex ?? {}, wss.fluorBiexRecorded ?? {});
+            });
             restoreWorkspaceTransforms(entries, workspace, activeIdx);
+            // The channel names set in the app; a channel the object's rowData names keeps that name.
+            savedSamples.forEach((wss, index) => {
+              entries[index].sample.applyLabelOverrides(hostedLabelOverrides(wss.labels, dataset.channels));
+            });
+            setPanelVersion((version) => version + 1);
             setActiveSampleId(entries[activeIdx].id);
+            // Division profiles are the app's own; the object holds only calls written from them.
+            setDivisionProfiles(Object.fromEntries(savedSamples.flatMap((wss, index) => {
+              if (!wss.division) return [];
+              const sample = entries[index].sample;
+              const coordinateBindingKey = wss.division.coordinateBindingKey ??
+                (sample.index(wss.division.channelKey) === undefined
+                  ? `unavailable:${wss.division.channelKey}`
+                  : sample.displayCoordinateBindingKey(wss.division.channelKey));
+              return [[entries[index].id, { ...wss.division, coordinateBindingKey }]];
+            })));
+            // The object's colData columns as the object holds them now; the columns typed in the
+            // Metadata tab and never written to colData, from the workspace.
+            const restoredMetadata = hostedMetadataWithSaved({
+              entryIds: entries.map(({ id }) => id),
+              entryNames: entries.map(({ name }) => name),
+              hostMetadata: hostedMetadata,
+              hostColumns: metadataNames,
+              savedMetadata: workspace.samples.length === entries.length ? workspace.samples.map(({ metadata: fields }) => fields) : [],
+              savedColumns: workspace.metadataColumns,
+            });
+            setMetadata(restoredMetadata.metadata);
+            setMetadataColumns(restoredMetadata.columns);
             setPopulationMetadata(workspace.populationMetadata ?? {});
             setPopulationMetaColumns(workspace.populationMetaColumns ?? []);
             illustConfigRef.current = workspace.illustration ?? null;
             strategyConfigRef.current = workspace.strategy ?? null;
             setIllustrationPresets(workspace.illustrationPresets ?? []);
             setIllustVersion((version) => version + 1);
+            // The Layout's sheets, as a workspace file restores them; its sample ids are the
+            // SCE's, as the Plotting charts' are. A workspace saved without a Layout keeps the
+            // new sheet the app opened with.
+            setLayoutWorkspace(workspace.layout === undefined ? newFigureLayoutWorkspace() : normalizeLayoutWorkspace(workspace.layout));
+            setLayoutEpoch((epoch) => epoch + 1);
+            layoutUndoSeedRef.current = null;
             clearPersistedTabState();
             restorePlottingCharts(workspacePlottingCharts(workspace));
             setFigureStyle(normalizeFigureStyle(workspace.figureStyle));
@@ -9195,6 +9484,10 @@ export default function App({ hostProposals = null }: {
               ...DEFAULT_GATING_FONT_SIZES,
               ...workspace.display.fontSizes,
             });
+            // The panes as the user left them; a saved right width is theirs, so the auto-fit stands down.
+            const panes = workspace.display.paneWidths;
+            if (panes?.left && Number.isFinite(panes.left)) setLeftWidth(Math.max(200, Math.min(900, panes.left)));
+            if (panes?.right && Number.isFinite(panes.right)) { setSideWidth(restoredSidePaneWidth(panes.right)); setAutoSizePopulations(false); }
             const [defaultX, defaultY] = active.defaultChannelIndices();
             setXIdx(active.index(workspace.display.xChannel) ?? defaultX);
             setYIdx(active.index(workspace.display.yChannel) ?? defaultY);
@@ -9233,6 +9526,19 @@ export default function App({ hostProposals = null }: {
               groups: workspace.gating.groups ?? [],
               file_groups: hostedFileGroups,
             });
+            restoreWorkspaceViewState(
+              remapSampleIds(readWorkspaceViewState(parsedJsonOrNull(workspaceEnvelope.workspaceJson)), savedSampleIds),
+              {
+                workspaceId: nextWorkspaceId,
+                entries,
+                active,
+                gating: workspace.gating,
+                xKey: active.channels[active.index(workspace.display.xChannel) ?? defaultX]?.key ?? "",
+                yKey: active.channels[active.index(workspace.display.yChannel) ?? defaultY]?.key ?? "",
+                colDataColumns: (dataset.colDataCategorical ?? []).map(({ name }) => name),
+                division: !!savedSamples[activeIdx]?.division,
+              },
+            );
             // A GatingSet's own hierarchy counts its populations without the root the
             // translation adds; a saved workspace's root is a population of its own.
             const restoredPopulations = Object.keys(workspace.gating.populations).length
@@ -9734,7 +10040,7 @@ export default function App({ hostProposals = null }: {
         const candidate = candidates[index];
         setSampleImportProgress({ current: index + 1, total: candidates.length, name: candidate.name });
         try {
-          const bytes = new Uint8Array((await candidate.file.arrayBuffer()).slice(0));
+          const bytes = await readFileBytes(candidate.file);
           try {
             const entry = createEntry(bytes, candidate.name, candidate.handle, candidate.sourcePath);
             entries.push(entry);
@@ -10060,6 +10366,27 @@ export default function App({ hostProposals = null }: {
       ...(minEvents === null ? {} : { [MIN_EVENTS_FIELD]: minEvents }),
       // Not in the engine's workspace type (src/engine is frozen); read back by readGatingStates.
       ...(gatingStates.length ? { [GATING_STATES_FIELD]: gatingStates } : {}),
+      // Not in the engine's workspace type either; read back by readWorkspaceViewState.
+      ...({ [VIEW_STATE_FIELD]: {
+        activeTab,
+        pooled: poolSelection,
+        selectedSampleIds: samples.filter(({ id }) => !excludedSampleIds.has(id)).map(({ id }) => id),
+        colourBy: {
+          by: overlayBy,
+          ...(overlayBy === "coldata" && overlayColDataColumn ? { column: overlayColDataColumn } : {}),
+          ...(overlayBy === "channel" && overlayChannelKey ? { channel: overlayChannelKey } : {}),
+          palette: overlayPalette,
+          markerPalette: overlayMarkerPalette,
+          markerPower: markerColorPower,
+        },
+        control: { sampleId: controlFileId, opacity: controlAlpha },
+        sizeBy: { channel: sizeByKey, class: sizeByClass },
+        gatingPlots: {
+          views: gatingPlots.slots.map((slot, index) => (index === gatingPlots.selected ? currentPlotView() : slot.view)),
+          selected: gatingPlots.selected,
+          side: gatingPlotSide,
+        },
+      } satisfies WorkspaceViewState } as Record<string, unknown>),
       ...(() => {
         const reasons = savedTailoringReasons(tailoringReasons, workspaceTrees(state));
         return Object.keys(reasons).length ? { [TAILORING_REASONS_FIELD]: reasons } : {};
@@ -10413,18 +10740,22 @@ export default function App({ hostProposals = null }: {
     const store = storedAssaysRef.current;
     if (store.size === 0) return [];
     const profileIds = new Set(ws.compensation.lineages.flatMap(({ records }) => records.map(({ profileId }) => profileId)));
-    const layers: { source: StoredAssayLayerSource; lastUsed: number }[] = [];
+    const sampleLayers: BundleSampleLayers[] = [];
     for (let index = 0; index < ws.samples.length; index++) {
       const entry = samples[index];
       const fcsDigest = entry ? await fcsDigestOf(entry)?.catch(() => null) : null;
-      if (!fcsDigest) continue;
       const inUse = ws.samples[index].assay.compensatedLayer;
-      const inUseSignature = inUse ? compensatedBindingSignature(inUse) : null;
-      for (const layer of store.all()) {
-        if (layer.fcsDigest !== fcsDigest || layer.bindingSignature === inUseSignature || !profileIds.has(layer.profileId)) continue;
-        if (layer.eventCount !== entry.sample.fcs.nEvents) continue;
-        layers.push({ source: await store.bundleSource(layer, ws.samples[index].dataPath), lastUsed: layer.lastUsed });
-      }
+      sampleLayers.push({
+        fcsDigest: fcsDigest ?? null,
+        inUseSignature: inUse ? compensatedBindingSignature(inUse) : null,
+        eventCount: entry?.sample.fcs.nEvents ?? -1,
+      });
+    }
+    // Files with identical bytes share their layers: each is written once (storedLayersForSamples).
+    const layers: { source: StoredAssayLayerSource; lastUsed: number }[] = [];
+    const held = store.all().filter((layer) => profileIds.has(layer.profileId));
+    for (const { layer, sampleIndex } of storedLayersForSamples(held, sampleLayers)) {
+      layers.push({ source: await store.bundleSource(layer, ws.samples[sampleIndex].dataPath), lastUsed: layer.lastUsed });
     }
     return layers;
   }
@@ -11367,7 +11698,7 @@ export default function App({ hostProposals = null }: {
       setImportMsg(
         `Relinking from ${sourceName} · ${index + 1} / ${take.length} · ${requirement.fileName}`,
       );
-      const whole = new Uint8Array(await source.file.arrayBuffer());
+      const whole = await readFileBytes(source.file);
       const dataSet = parseFcsDataSetFileName(requirement.fileName);
       const bytes = dataSet ? extractNamedFcsDataSet(whole.buffer, dataSet.index, dataSet.count) : whole;
       resolved.set(requirement.dataPath, {
@@ -12262,6 +12593,7 @@ export default function App({ hostProposals = null }: {
           contextKey: restoredScaleContext,
           ranges: restoredScaleMaps.get(restoredScaleContext) ?? {},
         };
+        openingScalesRef.current = [pendingFitOnLoad.current.ranges];
       }
       replaceScalesForNextNamespace(restoredScaleMaps);
       setSamples(entries);
@@ -12346,6 +12678,27 @@ export default function App({ hostProposals = null }: {
         file_hierarchies: ws.gating.perFileHierarchies === true ? nextFileHierarchies : {},
         groups: ws.gating.groups ?? [],
         file_groups: nextFileGroups,
+      });
+      // Channel keys restated as the gates' are (workspaceChannelKeys.ts).
+      const savedView = readWorkspaceViewState(raw);
+      restoreWorkspaceViewState({
+        ...savedView,
+        ...(savedView.colourBy?.channel ? { colourBy: { ...savedView.colourBy, channel: currentKey(savedView.colourBy.channel) } } : {}),
+        ...(savedView.gatingPlots ? {
+          gatingPlots: {
+            ...savedView.gatingPlots,
+            views: savedView.gatingPlots.views.map((view) => ({ ...view, xKey: currentKey(view.xKey), yKey: currentKey(view.yKey) })),
+          },
+        } : {}),
+      }, {
+        workspaceId: nextWorkspaceId,
+        entries,
+        active,
+        gating: ws.gating,
+        xKey: active.channels[active.index(currentKey(ws.display?.xChannel ?? "")) ?? dx]?.key ?? "",
+        yKey: active.channels[active.index(currentKey(ws.display?.yChannel ?? "")) ?? dy]?.key ?? "",
+        colDataColumns: [],
+        division: !!nextDivision[entries[activeIdx].id],
       });
       const nS = entries.length;
       const restated = [...channelKeyRemap].map(([from, to]) => `"${from}" is now "${to}"`);
@@ -14287,7 +14640,7 @@ export default function App({ hostProposals = null }: {
     const tailored = drawnGatesIn(next).get(gateId)?.tailored;
     if (tailored && (tailored.owner.kind === "file" || scope === "group")) return null;
     const groupId = next.file_groups[activeSampleId];
-    const targetId = scope === "file" ? fileTreeId : next.hierarchies.find((h) => h.owner_group_id === groupId && !!groupId)?.id;
+    const targetId = scope === "file" ? fileTreeId : groupId ? groupTreeRef(next, groupId)?.id : undefined;
     const ref = targetId ? next.hierarchies.find((h) => h.id === targetId) : undefined;
     if (!targetId || !ref || (scope === "file" ? ref.owner_sample_id !== activeSampleId : !ref.owner_group_id)) return null;
     const trees = workspaceTrees(next);
@@ -15502,6 +15855,8 @@ export default function App({ hostProposals = null }: {
   useEffect(() => {
     if (!sample || !workspaceAutomaticRanges || !activeAxisScaleContextKey) return;
     const pendingRestore = pendingFitOnLoad.current;
+    // Whether this pass is the open's first fit, which is the open's and no edit (openingScalesRef).
+    let openingFit = false;
     if (pendingRestore) {
       // Workspace open and this passive fit race each other. Wait until the contextual cache has
       // actually put the saved map on screen; otherwise the old workspace's map (or an empty one)
@@ -15511,6 +15866,7 @@ export default function App({ hostProposals = null }: {
         !sameGlobalScales(globalScales, pendingRestore.ranges)
       ) return;
       pendingFitOnLoad.current = null;
+      openingFit = openingScalesRef.current !== null;
     }
     const bindingKeyFor = (key: string): string | null => {
       try {
@@ -15570,6 +15926,7 @@ export default function App({ hostProposals = null }: {
       { key: xKey, idx: xIdx, auto: workspaceAutomaticRanges.xRange, axis: "x" as const },
       { key: yKey, idx: yIdx, auto: workspaceAutomaticRanges.yRange, axis: "y" as const },
     ];
+    let fitted = globalScales;
     for (const { key, idx, auto, axis } of axes) {
       const fittedKey = autoFittedScaleKey(activeAxisScaleContextKey, key);
       if (globalScales[key] && (lockScalesBetweenFiles || !autoFittedScales.current.has(fittedKey))) continue;
@@ -15580,8 +15937,10 @@ export default function App({ hostProposals = null }: {
         plotGatesInPlotOrientation(mainPlotGates),
         axis,
       );
+      fitted = { ...fitted, [key]: range };
       setGlobalScales((previous) => ({ ...previous, [key]: range }));
     }
+    if (openingFit && fitted !== globalScales) openingScalesRef.current?.push(fitted);
   }, [
     sample, workspaceAutomaticRanges, mainPlotGates, xIdx, yIdx, globalScales,
     activeAxisScaleContextKey, scalesVersion, setGlobalScales, lockScalesBetweenFiles,
@@ -15975,13 +16334,26 @@ export default function App({ hostProposals = null }: {
   };
   // The other plots are built from deferred copies of what changes with every gate edit, so the
   // selected plot is handed its frame first and theirs follow. With one plot nothing is deferred.
-  const companionState = useDeferredValue(multiPlot ? state : null);
+  // Only the tree the other plots read (CompanionPlotInput's state) and its version: choosing a
+  // population or a gate on the selected plot changes the state object but none of these, so it
+  // does not build the other plots again.
+  const companionTree = useMemo(
+    () => (multiPlot
+      ? { gates: state.gates, gate_order: state.gate_order, populations: state.populations, root_population_id: state.root_population_id, gate_version: state.gate_version }
+      : null),
+    [multiPlot, state.gates, state.gate_order, state.populations, state.root_population_id, state.gate_version],
+  );
+  const companionState = useDeferredValue(companionTree);
   const companionGating = useDeferredValue(multiPlot ? viewGating : null);
   const companionGates = useDeferredValue(multiPlot ? plottedGates : null);
   const companionScales = useDeferredValue(multiPlot ? globalScales : null);
   /** What every other plot is built from but its view; a new object whenever any of it changes. */
+  const companionInputsRef = useRef<Omit<CompanionPlotInput, "view"> | null>(null);
   const companionInputs = useMemo((): Omit<CompanionPlotInput, "view"> | null => {
     if (!multiPlot || !sample || !activeSampleId || !companionState || !companionGating || !companionGates || !companionScales) return null;
+    // While another tab is shown the other plots keep what they were built from, so a change made
+    // there (or the background gating it starts) builds none of them; they catch up on return.
+    if (activeTab !== "gating" && companionInputsRef.current) return companionInputsRef.current;
     // Pooled, the same files as the selected plot: this panel, this assay layer (plotPool), each
     // under its own gating once the background pass has reached it.
     let pool: CompanionPoolFile[] | null = null;
@@ -16026,8 +16398,9 @@ export default function App({ hostProposals = null }: {
     branchGatesOnly, otherPlotsEveryGate, showUnownedGates, poolSelection, includedSamples, activeWorkspaceScaleContextKey, panelKeyOf, primaryPanelKey,
     inactiveGatingCacheVersion, mode, maxEvents, contourThreshold, contourLevels, pointAlpha, pointSize, densityColorPower,
     gateEdgeMode, colouredGates, gateLineWidth, gateLabelBackground, activeDataRevision, activeDisplayContextKey, scalesVersion,
-    instrumentMode, panelVersion, t,
+    instrumentMode, panelVersion, t, activeTab,
   ]);
+  companionInputsRef.current = companionInputs;
   // Each other plot, built again only when its view or what it is built from changed: selecting a
   // plot changes the view of the plot that was selected and of no other, so the rest keep the
   // object they drew and are not built or drawn again (each is ~ a pass over the file's events).
@@ -16172,7 +16545,7 @@ export default function App({ hostProposals = null }: {
             </p>
             <p>
               <b>{t("One tree, tailored per file.")}</b>{" "}
-              {t("A workspace holds one tree: its populations and gates apply to every file. An edit changes the tree for every file, or, with \"this file only\", tailors a gate's coordinates for the viewed file alone until it is reverted or applied back to the tree. The tree's structure is the same for every file; a different tree belongs in a different workspace.")}
+              {t("A workspace can hold several trees. One is the current tree, and every file is gated with it at the same time: its populations and gates apply to every file. An edit changes the current tree for every file, or, with \"this file only\", tailors a gate's coordinates for the viewed file alone until it is reverted or applied back to the tree. The tree's structure is the same for every file. The tree's name in the Populations header opens the tree manager, where a tree is made current, added, duplicated, renamed, exported, imported or deleted.")}
             </p>
             <p>
               <b>{t("Beyond the Gating tab.")}</b>{" "}
@@ -18872,10 +19245,14 @@ export default function App({ hostProposals = null }: {
           <Pane
             id="populations"
             title={t("Populations")}
-            summary={legacyTreeNote(state, t)}
             grow
             menu={populationsPaneMenu}
             actions={<>
+              <button type="button" className="gl-mini-btn gl-pane-tree-name"
+                title={t("Trees: make one current, add, duplicate, rename, export, import or delete one")}
+                onClick={() => setTreeManagerOpen(true)}>
+                {(templateOf(state.active_hierarchy_id, state.hierarchies) ?? activeHierarchy)?.name ?? ""}
+              </button>
               <button type="button" className="gl-mini-btn" aria-label={t("Open population review")}
                 title={t("Compare the active population with its ancestors across selected files")}
                 disabled={!activePopulation} onClick={() => setPopulationReviewOpen(true)}>
@@ -19677,7 +20054,7 @@ export default function App({ hostProposals = null }: {
                   );
                 })}
               </div>
-              {/* A workspace holds one tree. A sample holding several imports the one chosen
+              {/* An import brings one tree. A sample holding several imports the one chosen
                   here, next to the sample list (below the grid option's notes it went unseen), and
                   the result names the rest; the list used to offer "every strategy, one
                   hierarchy each" by default, and then imported only the first. Shown whenever the
@@ -19883,7 +20260,7 @@ export default function App({ hostProposals = null }: {
                     <span>
                       <strong>{t("One hierarchy per file")}</strong><br />
                       <span className="gl-modal-note">
-                        {t("Give every found file its own sample's gates. The workspace keeps one tree: each file keeps its own gate coordinates, and a file whose tree differs in structure follows the tree where it differs, which the result names.")}
+                        {t("Give every found file its own sample's gates. They share one tree: each file keeps its own gate coordinates, and a file whose tree differs in structure follows the tree where it differs, which the result names.")}
                       </span>
                     </span>
                   </label>
@@ -20259,6 +20636,33 @@ export default function App({ hostProposals = null }: {
           onConfirm={(name) => applyHierarchyAction(hierarchyModal, name)}
         />
       )}
+      {treeManagerOpen && (
+        <TreeManager
+          state={state}
+          dispatch={dispatch}
+          fileIds={samples.map((entry) => entry.id)}
+          transferBlocked={sample ? null : t("Load a file first: a gating template reads the viewed file's channels.")}
+          onExport={(id) => exportGatingTemplate(id)}
+          onImport={() => {
+            // The manager closes so the channel dialog that follows is in front.
+            setTreeManagerOpen(false);
+            void pickFilesOrInput(treeTemplateRef.current, TEMPLATE_PICKER_ACCEPT, "Gating template or GateLab workspace")
+              .then((files) => { if (files?.[0]) void openGatingTemplate(files[0], true); });
+          }}
+          onClose={() => setTreeManagerOpen(false)}
+        />
+      )}
+      <input
+        ref={treeTemplateRef}
+        type="file"
+        accept={GATING_TEMPLATE_ACCEPT}
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void openGatingTemplate(f, true);
+          e.target.value = "";
+        }}
+      />
       {hierarchyCopyDraft && (
         <div className="gl-modal-backdrop" onClick={() => setHierarchyCopyDraft(null)}>
           <ModalEscape onClose={() => setHierarchyCopyDraft(null)} />
@@ -20359,8 +20763,9 @@ export default function App({ hostProposals = null }: {
             })}
             scalesAvailable={template.scales !== null}
             withScales={pendingTemplate.withScales}
-            compensationNote={templateCompensationNote(template)}
+            compensationNote={pendingTemplate.asTree ? templateAsTreeNote(template) : templateCompensationNote(template)}
             notes={template.notes}
+            asTree={pendingTemplate.asTree}
             onPick={(key, target) => setPendingTemplate((cur) => {
               if (!cur) return cur;
               const manual = { ...cur.manual };
@@ -20369,7 +20774,7 @@ export default function App({ hostProposals = null }: {
               return { ...cur, manual };
             })}
             onScales={(withScales) => setPendingTemplate((cur) => cur && { ...cur, withScales })}
-            onContinue={() => stageGatingTemplate()}
+            onContinue={() => (pendingTemplate.asTree ? addTemplateAsTree() : stageGatingTemplate())}
             onCancel={() => setPendingTemplate(null)}
           />
         );
@@ -20616,9 +21021,10 @@ export default function App({ hostProposals = null }: {
               .map((id) => samples.find((entry) => entry.id === id)?.name ?? id),
           }}
           sample={sample}
+          profileName={installedProfileName(sample)}
           onCancel={() => setGatingMlExportOpen(false)}
-          onExport={(format) => {
-            exportGating(format);
+          onExport={(format, opts) => {
+            exportGating(format, opts);
             setGatingMlExportOpen(false);
           }}
         />

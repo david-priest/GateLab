@@ -34,6 +34,8 @@ import { authoritativeRProfile } from "./host/compensationContract";
 import { openWorkspace } from "./headless/workspace";
 import { memberships } from "./headless/headless";
 import { buildHostedPortableCopy, HostedPortableCopyRefused, type HostedPortableCopy } from "./hostedPortableCopy";
+import { captureGatingState, GATING_STATES_FIELD, gatingStatesOnChannels, readGatingStates, restoredGatingState } from "./gatingStates";
+import { planChannelKeyRemap } from "./engine/workspaceChannelKeys";
 
 const N = 60;
 const ASINH150: TransformSpec = { kind: "asinh", cofactor: 150 };
@@ -486,6 +488,69 @@ describe("Save Portable Copy from a hosted session", () => {
     // A gate on a raw detector cannot be carried: refused by name, nothing written.
     const s3 = session(spec.hosted, (state) => flowGating(state, ["FSC-A", "SSC-A", "V1-A", "U2-A", "U3-A", "U4-A"]));
     await expect(copyOf(s3)).rejects.toThrow(/Gates are drawn on "V1-A"/);
+  });
+
+  it("restates the channel keys of the gating states saved in the workspace, as it does the live tree's, so a state restored from the reopened copy gates as the session did", async () => {
+    // Channel ids that are neither the $PnN nor the standalone key ($PnS): the copy keys CD3 as
+    // "CD3 BV421", and reopening it cannot work that key out from the id "CD3" (planChannelKeyRemap).
+    const channels: GateLabHostChannelDescriptor[] = [
+      { id: "FSC-A", label: "FSC-A", pnn: "FSC-A" },
+      { id: "SSC-A", label: "SSC-A", pnn: "SSC-A" },
+      { id: "CD3", label: "CD3", pnn: "FITC-A", pns: "CD3 BV421" },
+      { id: "CD19", label: "CD19", pnn: "PE-A", pns: "CD19 PE" },
+      { id: "CD4", label: "CD4", pnn: "APC-A", pns: "CD4 APC" },
+      { id: "CD8", label: "CD8", pnn: "BV421-A", pns: "CD8 BV605" },
+    ];
+    const { hosted } = await hostedSamples({ instrument: "flow", channels });
+    const ids = ["FSC-A", "SSC-A", "CD3", "CD19", "CD4", "CD8"];
+    // A state saved from the same gating: the live tree's keys are restated, the state's must be too.
+    const s0 = session(hosted, (state) => flowGating(state, ids));
+    const saved = captureGatingState(s0.state, s0.entryIds, "S1", new Date("2026-01-01T00:00:00Z"), "state-1");
+    const s = session(hosted, (state) => flowGating(state, ids), { [GATING_STATES_FIELD]: [saved] } as Partial<WorkspaceFile>);
+    const c = await copyOf(s);
+    expect(c.channelKeys).toMatchObject({ CD3: "CD3 BV421", CD19: "CD19 PE" });
+
+    // Reopened as the app reopens it: its states restated through the remap the open plans.
+    const ws = workspaceIn(c);
+    const files = await openWorkspace(c.bytes, "copy.gatelab", []);
+    const copyChannels = files.map((f) => f.sample.channels);
+    const keysNow = new Set(copyChannels.flat().map((ch) => ch.key));
+    const states = readGatingStates(ws);
+    const named = states.flatMap((st) => Object.values(st.gating.gates).flatMap((g) => [g.x_channel, g.y_channel]));
+    const remap = planChannelKeyRemap(named, copyChannels);
+    const [restated] = gatingStatesOnChannels(states, remap);
+    for (const g of Object.values(restated.gating.gates)) {
+      expect(keysNow.has(g.x_channel), `${g.name}: ${g.x_channel}`).toBe(true);
+      expect(keysNow.has(g.y_channel), `${g.name}: ${g.y_channel}`).toBe(true);
+    }
+    // Restored on the reopened copy, the state counts D1's events as the session counted them.
+    const loaded = files.map((_, i) => ws.samples[i].sampleId as string);
+    const back = restoredGatingState(coreReducer(initialCoreState(), { type: "loadSample", nEvents: N }), restated, loaded);
+    const sessionCounts = recomputeGating(hosted[0].sample, s0.state).populations;
+    const copyCounts = recomputeGating(files[0].sample, back).populations;
+    for (const name of ["Cells", "A+B-", "C+D+"]) {
+      const id = popId(s0.state, name);
+      expect(copyCounts[popId(back, name)].event_count, name).toBe(sessionCounts[id].event_count);
+      expect(sessionCounts[id].event_count, name).toBeGreaterThan(0);
+    }
+  });
+
+  it("refuses the copy when a saved gating state is gated on a channel the copy leaves out, as it refuses the live tree", async () => {
+    const unmixed: GateLabHostChannelDescriptor[] = [
+      { id: "FSC-A", label: "FSC-A", pnn: "FSC-A" },
+      { id: "SSC-A", label: "SSC-A", pnn: "SSC-A" },
+      { id: "U1-A", label: "CD3-A", pnn: "U1-A", pns: "CD3-A" },
+      { id: "U2-A", label: "CD19-A", pnn: "U2-A", pns: "CD19-A" },
+      { id: "U3-A", label: "CD4-A", pnn: "U3-A", pns: "CD4-A" },
+      { id: "U4-A", label: "CD8-A", pnn: "U4-A", pns: "CD8-A" },
+      { id: "V1-A", label: "V1-A", pnn: "V1-A" },
+      { id: "V2-A", label: "V2-A", pnn: "V2-A" },
+    ];
+    const { hosted } = await hostedSamples({ instrument: "flow", channels: unmixed });
+    const onDetector = session(hosted, (state) => flowGating(state, ["FSC-A", "SSC-A", "V1-A", "U2-A", "U3-A", "U4-A"]));
+    const saved = captureGatingState(onDetector.state, onDetector.entryIds, "On V1", new Date("2026-01-01T00:00:00Z"), "state-v1");
+    const s = session(hosted, (state) => flowGating(state, ["FSC-A", "SSC-A", "U1-A", "U2-A", "U3-A", "U4-A"]), { [GATING_STATES_FIELD]: [saved] } as Partial<WorkspaceFile>);
+    await expect(copyOf(s)).rejects.toThrow(/Gates are drawn on "V1-A"/);
   });
 
   it("refuses the copy, naming the sample and the population, when the reopened copy does not gate as the session did", async () => {

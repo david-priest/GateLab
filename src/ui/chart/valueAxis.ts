@@ -4,6 +4,7 @@
 
 import { linearTicks, type CellValueAxis } from "../../engine/cellValuesModel";
 import type { ProportionsSettings } from "../../engine/proportionsSettings";
+import { isCompositionChart } from "./compositionChart";
 
 /** A drawn value axis; `clip` when typed limits set it, so marks beyond them are cut at the plot's edge. */
 export type ChartAxisFrame = CellValueAxis & { clip?: boolean };
@@ -33,7 +34,7 @@ export function sharesValueAxis(settings: Pick<ProportionsSettings, "valueKind" 
   if (settings.valueKind === "cells") return true;
   // A statistic with the populations together is a panel per facet, sharing one axis as with a panel per group.
   if (settings.valueKind === "statistic") return settings.xAxis === "populations" || !!settings.populationsTogether;
-  return settings.plotType === "stacked";
+  return isCompositionChart(settings.plotType);
 }
 
 /** A chart's value-axis options from its settings. Bars start at 0 whatever is set, as a bar's length is its value. */

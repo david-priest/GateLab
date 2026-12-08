@@ -6,6 +6,7 @@
 
 import type { ProportionsSettings } from "../engine/proportionsSettings";
 import { chartPanelDimensions, type PanelDimension } from "./panelArrangement";
+import { isCompositionChart } from "./chart/compositionChart";
 
 /** A chart's dimensions: its populations, its groups and, when one is set, its facet. */
 export type ChartDimension = PanelDimension;
@@ -50,7 +51,7 @@ export function chartShelves(settings: ChartShelfSettings, hasFacet: boolean): C
     rows,
     pages,
     wrap: panels.filter((dimension) => !columns.includes(dimension) && !rows.includes(dimension) && !pages.includes(dimension)),
-    stack: settings.valueKind === "proportion" && settings.plotType === "stacked",
+    stack: settings.valueKind === "proportion" && isCompositionChart(settings.plotType),
   };
 }
 
@@ -58,7 +59,7 @@ export function chartShelves(settings: ChartShelfSettings, hasFacet: boolean): C
 export function chartDimensionMovable(settings: ChartShelfSettings, dimension: ChartDimension): boolean {
   if (xChosen(settings)) return true;
   if (dimension === "groups") return false;
-  return !(dimension === "populations" && settings.plotType === "stacked");
+  return !(dimension === "populations" && isCompositionChart(settings.plotType));
 }
 
 /**

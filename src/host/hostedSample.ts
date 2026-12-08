@@ -261,9 +261,41 @@ function hostedFcs(
 }
 
 /**
+ * Samples whose payloads are requested at once. A browser answers only so many requests
+ * outstanding from one page (Chrome refused those past about 1,370), so a dataset of several
+ * hundred samples requested together failed to load; a few at a time still keep every connection
+ * the browser opens to the host busy.
+ */
+export const HOSTED_SAMPLES_IN_FLIGHT = 8;
+
+/** fn over items, at most `limit` at once, results in the items' order; a failure stops new calls. */
+async function mapInOrder<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const run = async () => {
+    while (!failed && next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await fn(items[index]);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return results;
+}
+
+/**
  * Materialise one SCE dataset as native GateLab Samples.
  *
- * Payloads are fetched one sample at a time, so GateLab never receives or
+ * Payloads are fetched per sample, a few samples at a time, so GateLab never receives or
  * browser-splits one monolithic multi-sample SCE matrix.
  */
 export async function loadHostedDataset(
@@ -282,7 +314,7 @@ export async function loadHostedDataset(
   }
   const assay = chooseHostedAssay(dataset, assayId);
 
-  return Promise.all(dataset.samples.map(async (sampleDescriptor) => {
+  return mapInOrder(dataset.samples, HOSTED_SAMPLES_IN_FLIGHT, async (sampleDescriptor) => {
     const [assayPayload, eventIndexPayload] = await Promise.all([
       port.readAssay(dataset.id, sampleDescriptor.id, assay.id, signal),
       port.readEventIndex(dataset.id, sampleDescriptor.id, signal),
@@ -315,8 +347,14 @@ export async function loadHostedDataset(
         );
       }
     }
+    // A loop into a preallocated array: the same values as Float32Array.from with a callback,
+    // which took most of a large load's time.
     const columns = nominal
-      ? stored.map((column) => Float32Array.from(column, (value) => nominal.cofactor * Math.sinh(value)))
+      ? stored.map((column) => {
+        const linear = new Float32Array(column.length);
+        for (let i = 0; i < column.length; i++) linear[i] = nominal.cofactor * Math.sinh(column[i]);
+        return linear;
+      })
       : stored;
     const eventIndex = decodeEventIndexUint32(
       eventIndexPayload,
@@ -344,5 +382,5 @@ export async function loadHostedDataset(
       eventIndex,
       metadata: sampleDescriptor.metadata,
     };
-  }));
+  });
 }

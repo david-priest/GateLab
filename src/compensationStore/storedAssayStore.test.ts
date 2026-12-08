@@ -10,7 +10,7 @@ import { Sample } from "../engine/sample";
 import type { PersistedCompensatedLayerBinding } from "../engine/workspaceCompensation";
 import { writeStoredZip } from "../engine/workspaceArchiveStream";
 import { createStoredAssayArchivePlan, locateStoredAssays, STORED_ASSAY_MANIFEST_PATH } from "../engine/workspaceStoredAssays";
-import { StoredAssayStore, storedLayerKey, type StoredColumnDisk } from "./storedAssayStore";
+import { StoredAssayStore, storedLayerKey, storedLayersForSamples, type StoredColumnDisk } from "./storedAssayStore";
 
 const digest = (character: string): Sha256Digest => `sha256:${character.repeat(64)}` as Sha256Digest;
 const FCS_DIGEST = digest("f");
@@ -164,5 +164,32 @@ describe("the stored compensated layers", () => {
     expect(store.find(FCS_DIGEST, compensatedBindingSignature(M1))).toBeUndefined();
     expect(store.find(FCS_DIGEST, compensatedBindingSignature(M2))).toBeDefined();
     expect(files.size).toBe(0);
+  });
+
+  it("writes a layer once for files with identical bytes, and not where either uses it", async () => {
+    // D1.fcs and D2.fcs: two names for the same bytes, so one digest and one set of layers.
+    const store = new StoredAssayStore();
+    const sample = new Sample(fcs());
+    install(sample, M1, VALUES.m1);
+    store.recordInstalled(FCS_DIGEST, sample, M1);
+    install(sample, M2, VALUES.m2);
+    store.recordInstalled(FCS_DIGEST, sample, M2);
+    const m1 = compensatedBindingSignature(M1);
+    const m2 = compensatedBindingSignature(M2);
+
+    const neither = storedLayersForSamples(store.all(), [
+      { fcsDigest: FCS_DIGEST, inUseSignature: null, eventCount: 4 },
+      { fcsDigest: FCS_DIGEST, inUseSignature: null, eventCount: 4 },
+    ]);
+    expect(neither.map(({ layer, sampleIndex }) => [layer.bindingSignature, sampleIndex])).toEqual([[m1, 0], [m2, 0]]);
+    // The bundle plan refuses a repeated layer; the chosen layers make a valid plan.
+    const plan = createStoredAssayArchivePlan(await Promise.all(neither.map(({ layer }) => store.bundleSource(layer, "data/D1.fcs"))));
+    expect(plan?.manifest.layers).toHaveLength(2);
+
+    const oneUsesM2 = storedLayersForSamples(store.all(), [
+      { fcsDigest: FCS_DIGEST, inUseSignature: m1, eventCount: 4 },
+      { fcsDigest: FCS_DIGEST, inUseSignature: m2, eventCount: 4 },
+    ]);
+    expect(oneUsesM2).toEqual([]);
   });
 });

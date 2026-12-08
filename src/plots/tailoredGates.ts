@@ -1,7 +1,7 @@
 // tailoredGates.ts — which version of each gate a file is gated with, for drawing it.
 //
-// A workspace holds one tree; a file follows it, or tailors a gate's coordinates in a
-// structure-locked copy of its own (or its group's). The Gating tab draws the live tree's gates
+// Every file is gated with the current tree; a file follows it, or tailors a gate's coordinates
+// in a structure-locked copy of its own (or its group's). The Gating tab draws the live tree's gates
 // and edits move them, so without this the plot drew the tree's gate on a file counted under its
 // own: a FlowJo 11 import showed a gate holding 791 events on the plot and 819 in the population
 // tree for the same file. Nothing here changes a gate or a count; it only says which stored gate

@@ -12,7 +12,7 @@
 
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { OVERLAY_PALETTES } from "../engine/palettes";
-import { normalizePanelWidth, normalizeProportionsSettings, normalizeRidgelineStyle, type ProportionsSettings } from "../engine/proportionsSettings";
+import { CHART_OPTION_KEYS, normalizePanelWidth, normalizeProportionsSettings, normalizeRidgelineStyle, type ProportionsSettings } from "../engine/proportionsSettings";
 import { FIRST_PLOTTING_CHART, type WorkspacePlottingCharts } from "../engine/workspace";
 
 const store: Record<string, unknown> = {};
@@ -74,7 +74,7 @@ export function restorePlottingState(value: unknown): void {
   const enums: Record<string, string[]> = {
     categoryKind: ["population", "division"],
     valueKind: ["proportion", "cells", "statistic", "heatmap"],
-    plotType: ["stacked", "box", "violin", "bar", "dots", "splitViolin", "ridgeline", "heatmap"],
+    plotType: ["stacked", "box", "violin", "bar", "dots", "splitViolin", "ridgeline", "heatmap", "lines", "donut"],
     heatmapScale: ["none", "column_quantile", "column_minmax", "row_minmax", "column_zscore"],
     heatmapPalette: ["rdylbu", "blue_white_yellow_red", "viridis", "heat"],
     statistic: ["median", "mean", "geomean"],
@@ -136,7 +136,11 @@ export function restorePlottingState(value: unknown): void {
       store[key] = item;
     else if (["valueMin", "valueMax"].includes(field) && typeof item === "number" && Number.isFinite(item))
       store[key] = item;
-    else if (field === "ridgeline" && normalizeRidgelineStyle(item))
+    else if ((CHART_OPTION_KEYS as readonly string[]).includes(field)) {
+      // Kept where the settings' own normaliser keeps it; a default value is the key's absence.
+      const valid = normalizeProportionsSettings({ [field]: item }) as unknown as Record<string, unknown>;
+      if (field in valid) store[key] = structuredClone(valid[field]);
+    } else if (field === "ridgeline" && normalizeRidgelineStyle(item))
       store[key] = normalizeRidgelineStyle(item);
     else if (field === "panelWidth" && typeof item === "number" && Number.isFinite(item))
       store[key] = normalizePanelWidth(item);

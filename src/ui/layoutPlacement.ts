@@ -1,5 +1,6 @@
 import { applyLayoutPage, effectiveLayoutStyle, layoutItemZoom, MAX_PAGE_GRID, mmToPx, pageOrigins, pageSizePx, pxToMm, zoomField, type LayoutItem, type LayoutItemFrame, type LayoutPage, type LayoutPlotStyle, type LayoutRecipe, type LayoutSheet } from "../engine/layout";
 import { alignItems, arrangeUnits, contentBounds, type AlignHow } from "../engine/layoutArrange";
+import { withHiddenGroupMembers } from "./layout/layoutObjects";
 
 /** A block of several rows is scaled down to fit its page no further than this; past it, its rows run on to further pages. */
 const SMALLEST_SCALE = 0.5;
@@ -209,7 +210,9 @@ export function addPagesToHoldItems(sheet: LayoutSheet): void {
  * are the chosen items; with none, every item that is not hidden is taken, each page's with its
  * own page. An item belongs to the page its centre is on, a group to the page the centre of its
  * members' bounds is on, and one lying beyond the sheet's pages to the nearest of them. A locked
- * item stays as it is, nothing on another page moves, and the pages are unchanged.
+ * item stays as it is, nothing on another page moves, and the pages are unchanged. A group taken
+ * whole brings its hidden members, which take the same scale and offset as its shown ones without
+ * counting in the size fitted (withHiddenGroupMembers).
  */
 export function fitItemsToTheirPages(sheet: LayoutSheet, ids: readonly string[] = []): void {
   const page = pageSizePx(sheet.page);
@@ -227,13 +230,19 @@ export function fitItemsToTheirPages(sheet: LayoutSheet, ids: readonly string[] 
     if (there) there.items.push(...unit);
     else byPage.set(key, { column, row, items: [...unit] });
   }
+  // The hidden members of the groups taken whole, moved with the page their group's shown members are on.
+  const chosenIds = chosen.map((item) => item.id);
+  const hiddenMates = withHiddenGroupMembers(sheet, chosenIds)
+    .filter((id) => !chosenIds.includes(id))
+    .flatMap((id) => sheet.items.filter((item) => item.id === id && !item.locked && item.group));
   for (const { column, row, items } of byPage.values()) {
     const bounds = contentBounds(items);
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) continue;
     const scale = Math.min(boxWidth / bounds.width, boxHeight / bounds.height);
     const originX = column * page.width + margin + (boxWidth - bounds.width * scale) / 2;
     const originY = row * page.height + margin + (boxHeight - bounds.height * scale) / 2;
-    for (const item of items) {
+    const groups = new Set(items.map((item) => item.group).filter(Boolean));
+    for (const item of [...items, ...hiddenMates.filter((mate) => groups.has(mate.group))]) {
       item.x = Math.round(originX + (item.x - bounds.x) * scale);
       item.y = Math.round(originY + (item.y - bounds.y) * scale);
       // A shrink goes no further than the item's zoom can follow.

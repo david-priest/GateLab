@@ -20,6 +20,7 @@ import {
 } from "../engine/gatingmlExport";
 import type { Sample } from "../engine/sample";
 import { isCurvedQuadrant } from "../engine/gatingmlQuadrants";
+import { compareGatingLayers, type GatingLayerComparison } from "../engine/gatingLayerComparison";
 import type { GatingImportMode, GatingImportTarget } from "../engine/gatingMerge";
 import {
   parsePopulationEditTable,
@@ -297,7 +298,7 @@ export function GatingMlImportModal({
       {perFile && (
         <div className="gl-modal-note">
           {mode === "replace" && primaryByChoice
-            ? t("These {count} files get one tree for the workspace, tailored per file where they differ: {files}. {file} gets \"{sample}\"'s tree by choice; each of the others gets its own sample's.",
+            ? t("These {count} files get one tree for every file, tailored per file where they differ: {files}. {file} gets \"{sample}\"'s tree by choice; each of the others gets its own sample's.",
                 { count: perFileNames!.length, files: perFileNames!.join(", "), file: perFileNames![0], sample: primaryByChoice })
             : mode === "replace"
             // A FACSDiva or FACSChorus experiment is not a workspace, and its files are tubes or
@@ -306,7 +307,7 @@ export function GatingMlImportModal({
                 ? "Each of these {count} files gets its own tube's tree, as in the experiment: one tree, tailored per file where they differ: {files}."
                 : sourceKind === "chorus"
                   ? "Each of these {count} files gets the tree it was recorded under, as in the experiment: one tree, tailored per file where they differ: {files}."
-                  : "Each of these {count} files gets its own sample's tree: one tree for the workspace, tailored per file where they differ: {files}.",
+                  : "Each of these {count} files gets its own sample's tree: one tree for every file, tailored per file where they differ: {files}.",
                 { count: perFileNames!.length, files: perFileNames!.join(", ") })
             : t(sourceKind === "diva"
                 ? "Merged, only {file}'s tree is imported, and the other files' are not; files already tailored keep their tailoring. Replace the current strategy to give each of the {count} files its own tube's tree."
@@ -361,7 +362,7 @@ export function GatingMlImportModal({
         {!canTailor && (
           <span className="gl-modal-note">
             {hasExistingStrategy
-              ? t("Its structure differs from this workspace's tree, so it can only replace the tree for every file. A different tree belongs in a different workspace.")
+              ? t("Its structure differs from the current tree, so it can only replace the tree for every file.")
               : t("There is no tree yet, so it becomes the tree for every file.")}
           </span>
         )}
@@ -640,6 +641,64 @@ export function FlowJo11ExportModal({
   );
 }
 
+/**
+ * What the export dialog says of a file with a compensation profile's layer installed, and the
+ * confirmation it asks for. Gating-ML states no compensation but a linear matrix, so gates drawn on
+ * a profile's values are written for GateLab's compensated FCS export of the profile; this says how
+ * many of the file's events fall in another population on its original values, and the reverse for
+ * a file gated on its original values beside an inactive profile.
+ */
+function ProfileCompensationNotice({
+  comparison,
+  profileName,
+  acknowledged,
+  onAcknowledge,
+}: {
+  comparison: GatingLayerComparison;
+  profileName?: string;
+  acknowledged: boolean;
+  onAcknowledge: (value: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const { profile, events, changed, populations, gatedOn } = comparison;
+  const name = profileName?.trim() || profile.profileId;
+  const method = profile.method === "nnls" ? t("non-negative least squares (NNLS)") : t("matrix inversion");
+  const percent = events > 0 ? ((100 * changed) / events).toFixed(changed > 0 && changed < events / 1000 ? 3 : 1) : "0";
+  const listed = populations.slice(0, 6)
+    .map((p) => gatedOn === "profile" ? `${p.name} ${p.profile} → ${p.original}` : `${p.name} ${p.original} → ${p.profile}`)
+    .join(", ") + (populations.length > 6 ? ` ${t("and {count} more", { count: populations.length - 6 })}` : "");
+  const why = profile.method === "nnls"
+    ? t("Gating-ML 2.0 states a compensation only as a linear spillover matrix, and NNLS is not one.")
+    : t("GateLab does not yet write a compensation profile's matrix into Gating-ML.");
+  return (
+    <div className="gl-modal-warning" role="alert" data-testid="gatingml-profile-notice">
+      {gatedOn === "profile" ? (
+        <p>
+          {t("This file is gated on the values of compensation profile \"{name}\", computed by {method}.", { name, method })}{" "}
+          {why}{" "}
+          {t("The gates are written for the values of GateLab's FCS export of this file with compensated values, and the profile is recorded in the file.")}{" "}
+          {changed > 0
+            ? t("Applied to the original FCS, by GateLab or another program, they place {changed} of this file's {events} events ({percent}%) in a different population: {populations}.", { changed, events, percent, populations: listed })
+            : t("Applied to the original FCS, they place every event of this file in the same population.")}
+        </p>
+      ) : (
+        <p>
+          {t("This file is gated on its original values. Compensation profile \"{name}\" ({method}) is installed on it but not active, and the gates are written for the original values.", { name, method })}{" "}
+          {changed > 0
+            ? t("On the profile's values, {changed} of this file's {events} events ({percent}%) are in a different population: {populations}.", { changed, events, percent, populations: listed })
+            : t("On the profile's values, every event of this file is in the same population.")}
+        </p>
+      )}
+      <label className="gl-modal-check">
+        <input type="checkbox" checked={acknowledged} onChange={(e) => onAcknowledge(e.target.checked)} />{" "}
+        {gatedOn === "profile"
+          ? t("Write the gates for the compensated FCS export")
+          : t("Write the gates for the original values")}
+      </label>
+    </div>
+  );
+}
+
 /** Gating-ML export options plus explicit warnings for formats that cannot be lossless. */
 export function GatingMlExportModal({
   state,
@@ -647,17 +706,32 @@ export function GatingMlExportModal({
   onCancel,
   onExport,
   tailoring,
+  profileName,
 }: {
   state: CoreState;
   /** The file the export writes the gates for, whose axes decide which gates are rewritten. */
   sample?: Sample;
   onCancel: () => void;
-  onExport: (format: GatingMLFormat) => void;
+  onExport: (format: GatingMLFormat, opts: { acknowledgeProfileCompensation: boolean }) => void;
   /** The tree written (the live one) and the files gated with tailored gates, whose own coordinates the file cannot hold. */
   tailoring?: { treeName: string; fileNames: readonly string[] };
+  /** The name of the compensation profile installed on `sample`, when it has one. */
+  profileName?: string;
 }) {
   const { t } = useI18n();
   const [format, setFormat] = useState<GatingMLFormat>("standard");
+  // The file's gating on both layers, when a profile's layer is installed on it. Evaluated once
+  // per dialog: the tree and the layer cannot change while it is open.
+  const comparison = useMemo(() => {
+    if (!sample || !state.root_population_id) return null;
+    try {
+      return compareGatingLayers(sample, state.gates, state.populations, state.root_population_id);
+    } catch {
+      return null;
+    }
+  }, [sample, state.gates, state.populations, state.root_population_id]);
+  const [profileAcknowledged, setProfileAcknowledged] = useState(false);
+  const profileBlocked = comparison !== null && !profileAcknowledged;
   const quadrantOmissions = analyzeGatingMLQuadrantOmissions(state.gates, state.populations);
   const straightQuadrants = Object.values(state.gates).filter((g) => g.gate_type === "quadrant" && !isCurvedQuadrant(g)).length;
   // Beneath an OR population the Cytobank format leaves everything out, by name; an OR population
@@ -761,9 +835,21 @@ export function GatingMlExportModal({
           The standard format writes them for other Gating-ML readers, but GateLab leaves OR populations out when it imports Gating-ML; the .gatelab workspace keeps them.
         </div>
       )}
+      {comparison && (
+        <ProfileCompensationNotice
+          comparison={comparison}
+          profileName={profileName}
+          acknowledged={profileAcknowledged}
+          onAcknowledge={setProfileAcknowledged}
+        />
+      )}
       <div className="gl-modal-actions">
         <button className="gl-btn-ghost" onClick={onCancel}>{t("Cancel")}</button>
-        <button className="gl-btn" disabled={cytobankBlocked} onClick={() => onExport(format)}>{t("Export")}</button>
+        <button
+          className="gl-btn"
+          disabled={cytobankBlocked || profileBlocked}
+          onClick={() => onExport(format, { acknowledgeProfileCompensation: comparison?.gatedOn === "profile" && profileAcknowledged })}
+        >{t("Export")}</button>
       </div>
     </ModalShell>
   );

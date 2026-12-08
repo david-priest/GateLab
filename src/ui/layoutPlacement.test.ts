@@ -305,6 +305,25 @@ describe("fitItemsToTheirPages", () => {
     expect(sheet.items[1]).toMatchObject({ x: 57, width: 1009 });
   });
 
+  it("takes a group's hidden member with the group, at the same scale and offset, without counting it in the size fitted", () => {
+    const grouped = (item: LayoutItem): LayoutItem => ({ ...item, group: "G1" });
+    const fit = (selection?: string[]) => {
+      const sheet = createLayoutSheet();
+      sheet.items.push(grouped(plot("a", 100, 100, 200, 100)), grouped(plot("b", 300, 100, 200, 100)), { ...grouped(plot("c", 100, 200, 200, 100)), hidden: true });
+      fitItemsToTheirPages(sheet, selection);
+      return sheet.items;
+    };
+    for (const items of [fit(), fit(["a", "b"])]) {
+      const [a, b, c] = items;
+      // a and b span 100..500 x 100..200: scaled by 1009 / 400 to the page's width.
+      const scale = 1009 / 400;
+      expect(a).toMatchObject({ x: 57, width: Math.round(200 * scale) });
+      expect(Math.abs(b.x + b.width - (57 + 1009))).toBeLessThanOrEqual(1);
+      // c sat 100 px below a; it stays below a by that distance scaled, at a's size.
+      expect(c).toMatchObject({ x: a.x, y: Math.round(a.y + 100 * scale), width: a.width, height: a.height, hidden: true });
+    }
+  });
+
   it("does nothing on a page whose margin leaves no room", () => {
     const sheet = createLayoutSheet();
     sheet.page = { ...sheet.page, marginMm: 120 };

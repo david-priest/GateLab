@@ -4,7 +4,7 @@
 // and selection the user was on are restored after. Hidden items are not on the page, so they
 // stay out, as for one sheet.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LayoutWorkspace } from "../../engine/layout";
 import type { LayoutPage as ExpandedPage } from "../../engine/layoutBatch";
 import { composeSheetPages, type ComposedPage, type ExportReport, type LayoutExportFormat } from "../../plots/layoutExport";
@@ -39,6 +39,13 @@ interface ExportAllOptions {
 export function useExportAllSheets(options: ExportAllOptions) {
   const latest = useRef(options);
   latest.current = options;
+  // False once the tab is unmounted (another tab opened while the export runs): the export is then
+  // abandoned, since the page it reads is gone and would be written blank.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   /** Which sheet is being drawn, for the button: "Sheet 2 of 5". */
   const [progress, setProgress] = useState<{ n: number; count: number } | null>(null);
   const exportable = options.workspace.sheets.filter((sheet) => sheet.items.length > 0);
@@ -65,12 +72,14 @@ export function useExportAllSheets(options: ExportAllOptions) {
         if (latest.current.workspace.activeSheetId !== sheet.id) latest.current.showSheet(sheet.id);
         latest.current.setPageIndex(0);
         if (!(await latest.current.settle())) unfinished = true;
+        if (!mounted.current) return;
         const pages: ComposedPage[] = [];
         const expanded = latest.current.pages;
         for (let pageIndex = 0; pageIndex < Math.max(1, expanded.length); pageIndex++) {
           if (expanded.length > 1) {
             latest.current.setPageIndex(pageIndex);
             if (!(await latest.current.settle())) unfinished = true;
+            if (!mounted.current) return;
           }
           const now = latest.current;
           if (!now.page) throw new Error("The page went away during the export.");

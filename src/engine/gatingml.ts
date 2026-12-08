@@ -51,7 +51,8 @@ import type { FcsFile, NumericColumn } from "./fcs";
 import { isQcChannel, isScatterChannel, withinLogicleBound } from "./transforms";
 import { Hyperlog } from "./hyperlog";
 import { metalOf, punctuationInsensitive } from "./channelMatch";
-import { COMPENSATION_REFERENCE, GATELAB_ABOUT_LOGICLE_SCALE, GATELAB_FORMAT_TAG, GATELAB_OPERAND_TAG } from "./gatingmlExport";
+import { COMPENSATION_REFERENCE, GATELAB_ABOUT_LOGICLE_SCALE, GATELAB_COMPENSATION_TAG, GATELAB_FORMAT_TAG, GATELAB_OPERAND_TAG, type GatelabCompensationRecord } from "./gatingmlExport";
+import { FCS_COMP_PROFILE_KEYWORD } from "./fcsExport";
 
 const LN10 = Math.log(10);
 const uuid = () => crypto.randomUUID();
@@ -1885,6 +1886,12 @@ export interface GatingMLResult {
    * FCS file's own knowing that it is not the one the gates were drawn under.
    */
   missing_compensation: { id: number; gates: string[] } | null;
+  /**
+   * The compensation profile the gates were drawn on, as GateLab records it
+   * (GATELAB_COMPENSATION_TAG); absent or null when the file records none. Its dimensions are then
+   * written for GateLab's compensated-assay FCS export of that profile (resolveGatingMLProfile).
+   */
+  compensation_profile?: GatelabCompensationRecord | null;
 }
 
 export interface GatingMLSpectrumMatrix {
@@ -2101,6 +2108,59 @@ function parseGatelabrState(root: Element): GatelabrState {
   } catch {
     throw new Error("Invalid embedded GateLab scale or compensation metadata.");
   }
+}
+
+const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * The compensation profile a GateLab file records its gates were drawn on (GATELAB_COMPENSATION_TAG),
+ * or null when it records none. A record this GateLab cannot read refuses the import: read past, its
+ * gates would be evaluated on values they were not drawn on.
+ */
+function parseCompensationRecord(root: Element): GatelabCompensationRecord | null {
+  const ci = firstChildLocal(root, "custom_info");
+  const el = ci ? firstChildLocal(ci, GATELAB_COMPENSATION_TAG) : null;
+  if (!el) return null;
+  const bad = (why: string) => new Error(`The file's ${GATELAB_COMPENSATION_TAG} record ${why}.`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(el.textContent ?? "");
+  } catch {
+    throw bad("is not readable JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw bad("is not a JSON object");
+  const r = parsed as Record<string, unknown>;
+  if (r.version !== 1) {
+    throw bad(`has version ${JSON.stringify(r.version ?? null)}, which this GateLab cannot read; a newer GateLab wrote it`);
+  }
+  if (r.gated_on !== "profile") throw bad(`names an unknown layer ${JSON.stringify(r.gated_on ?? null)}`);
+  if (r.values !== "compensated-fcs") throw bad(`names unknown values ${JSON.stringify(r.values ?? null)}`);
+  const p = r.profile;
+  if (!p || typeof p !== "object" || Array.isArray(p)) throw bad("names no profile");
+  const profile = p as Record<string, unknown>;
+  if (typeof profile.id !== "string" || profile.id === "") throw bad("names no profile id");
+  if (profile.name !== undefined && typeof profile.name !== "string") throw bad("has a profile name that is not text");
+  if (typeof profile.profile_hash !== "string" || !SHA256_DIGEST.test(profile.profile_hash)) throw bad("has a malformed profile hash");
+  if (typeof profile.matrix_hash !== "string" || !SHA256_DIGEST.test(profile.matrix_hash)) throw bad("has a malformed matrix hash");
+  if (profile.kind !== "flow-spillover" && profile.kind !== "cytof-spillover") throw bad("names an unknown kind of profile");
+  if (profile.method !== "matrix-inverse" && profile.method !== "nnls") throw bad("names an unknown compensation method");
+  if (!Array.isArray(profile.channels) || !profile.channels.every((c) => typeof c === "string")) {
+    throw bad("has a malformed channel list");
+  }
+  return {
+    version: 1,
+    gated_on: "profile",
+    values: "compensated-fcs",
+    profile: {
+      id: profile.id,
+      ...(typeof profile.name === "string" && profile.name !== "" ? { name: profile.name } : {}),
+      profile_hash: profile.profile_hash,
+      matrix_hash: profile.matrix_hash,
+      kind: profile.kind,
+      method: profile.method,
+      channels: [...profile.channels] as string[],
+    },
+  };
 }
 
 /** Restore portable transform/display state after Gating-ML compensation has been resolved. */
@@ -2576,6 +2636,39 @@ export function resolveGatingMLCompensation(
   return { target: null, source: "none", requiresConfirmation: false };
 }
 
+/**
+ * What importing gates drawn on a compensation profile (GatingMLResult.compensation_profile) asks
+ * of the file they go on:
+ *   • "holds": the file is GateLab's compensated-assay FCS export of that profile, whose stored
+ *     values are the profile's; the gates are read on them as stored, on the Original layer.
+ *   • "activate": the file holds the profile's layer, and the import makes it the active one.
+ *   • "absent": neither. No layer of the file is the one the gates were drawn on, and its
+ *     populations will not hold the events they held where the gates were drawn until the file is
+ *     compensated with that profile; `inWorkspace` when the workspace has it to apply.
+ */
+export type GatingMLProfileResolution =
+  | Readonly<{ action: "holds"; record: GatelabCompensationRecord }>
+  | Readonly<{ action: "activate"; record: GatelabCompensationRecord }>
+  | Readonly<{ action: "absent"; record: GatelabCompensationRecord; inWorkspace: boolean }>;
+
+export function resolveGatingMLProfile(
+  record: GatelabCompensationRecord,
+  sample: Pick<Sample, "fcs" | "compensatedLayerStatus">,
+  /** The hashes of the profiles the workspace holds. */
+  workspaceProfileHashes: ReadonlySet<string> = new Set(),
+): GatingMLProfileResolution {
+  const hash = record.profile.profile_hash;
+  const kw = sample.fcs.keywords;
+  if ((kw["GATELAB_ASSAY"] ?? "").trim() === "compensated" && (kw[FCS_COMP_PROFILE_KEYWORD] ?? "").trim() === hash) {
+    return { action: "holds", record };
+  }
+  const status = sample.compensatedLayerStatus();
+  if (status.state === "ready" && status.metadata.runtimeIdentity === "profile" && status.metadata.profileHash === hash) {
+    return { action: "activate", record };
+  }
+  return { action: "absent", record, inWorkspace: workspaceProfileHashes.has(hash) };
+}
+
 export function importGatingML(
   xmlText: string,
   sessionChannels: string[],
@@ -2727,6 +2820,12 @@ export function importGatingML(
   let gatelabrState: GatelabrState = { scales: null, cytofCofactor: null, compensation: null };
   try {
     gatelabrState = parseGatelabrState(root);
+  } catch (e) {
+    importProblems.push(e instanceof Error ? e.message : String(e));
+  }
+  let compensationProfile: GatelabCompensationRecord | null = null;
+  try {
+    compensationProfile = parseCompensationRecord(root);
   } catch (e) {
     importProblems.push(e instanceof Error ? e.message : String(e));
   }
@@ -3341,6 +3440,7 @@ export function importGatingML(
     compensation_refs: compensationRefsHeld,
     spectrum_matrix: spectrumMatrix,
     missing_compensation: missingCompensation,
+    compensation_profile: compensationProfile,
   };
 }
 

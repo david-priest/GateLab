@@ -8,12 +8,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { finishExportSvg, pdfVectorPage, pngBlob } from "../plots/exportSvg";
 import { usePersistedTabState } from "./tabState";
-import type { CoreState, Derived } from "../store";
+import { currentHierarchyId, type CoreState, type Derived } from "../store";
+import { templateOf } from "../engine/groups";
 import type { Sample } from "../engine/sample";
 import { populationTreeOrder } from "../engine/populations";
 import type { DivisionProfileLike } from "../engine/factors";
 import { OVERLAY_PALETTES, populationColorOf, type PaletteName } from "../engine/palettes";
-import { plottingFacetLevels, plottingFactorLevels, plottingGroupLevels } from "./plottingColours";
+import { plottingColumnBy, plottingFacetLevels, plottingFactorLevels, plottingGroupLevels } from "./plottingColours";
 import { columnLevelsAfterReorder, LevelOrderControl } from "./LevelOrderControl";
 import type { MetadataColumn } from "../engine/metadata";
 import { SAMPLE_ID_FIELD } from "../engine/metadata";
@@ -33,12 +34,16 @@ import {
   type ProportionsModel,
   type ProportionsSettings,
 } from "../engine/proportionsModel";
-import { BASE_PROPORTIONS_SETTINGS, consistentPlotType, DEFAULT_RIDGELINE_STYLE, normalizePanelWidth, normalizeRidgelineStyle, PLOT_TYPES_BY_VALUE, PROPORTIONS_NO_FACTOR, PROPORTIONS_SAMPLE_FACTOR, RIDGELINE_RANGES, type RidgelineStyle } from "../engine/proportionsSettings";
+import { BASE_PROPORTIONS_SETTINGS, consistentPlotType, DEFAULT_RIDGELINE_STYLE, normalizePanelWidth, normalizeRidgelineStyle, PLOT_TYPES_BY_VALUE, PROPORTIONS_NO_FACTOR, PROPORTIONS_SAMPLE_FACTOR, RIDGELINE_RANGES, type ImportedTests, type RidgelineStyle } from "../engine/proportionsSettings";
 import { buildCellValuesModel } from "../engine/cellValuesModel";
 import { CellValuesChart, cellChartAxis, cellPlotType, splitsViolins, type CellChannelPart } from "./CellValuesChart";
 import { sharesValueAxis, valueAxisOptions } from "./chart/valueAxis";
-import { comparisonDescription, comparisonPaired } from "./chart/chartComparisons";
-import { StatisticChart } from "./StatisticChart";
+import { comparisonDescription, comparisonPaired, importedRowsDrawn, pairsAdjustedOver } from "./chart/chartComparisons";
+import { isCompositionChart } from "./chart/compositionChart";
+import { columnValueOrder } from "../engine/levelOrder";
+import { importedTestsOf, readTestsTable, type ReadTestsTable } from "./chart/importedTests";
+import { pickFilesWithChooser, pickFileSource, supportsFileSystemAccess } from "../engine/fsAccess";
+import { StatisticChart, statisticChartFrame } from "./StatisticChart";
 import { cellsDataTable, channelsDataTable, plottingDataTableCsv, proportionsDataTable, statisticDataTable } from "./plottingData";
 import { PlottingDataTableView } from "./PlottingDataTableView";
 import { FoldSummary } from "./FoldSummary";
@@ -53,7 +58,7 @@ import { useEveryPageMenu } from "./layoutHandoff/useEveryPageMenu";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import type { MenuEntry } from "./MenuButton";
 import { chartShelfAllowed, chartShelves, placeChartDimension, type ChartDimension, type ChartShelf } from "./plottingShelves";
-import { composeProportionsChartSvg, divisionWithinName, ProportionsChart, proportionsFactorTitle, proportionsValueTitle } from "./ProportionsChart";
+import { composeProportionsChartSvg, divisionWithinName, log2RatioLeftOut, proportionPanelTests, ProportionsChart, proportionsFactorTitle, proportionsValueTitle } from "./ProportionsChart";
 
 // The chart moved to ProportionsChart.tsx and its label format to chart/chartFormat.ts; their
 // names stay exported from here, where other files and tests import them.
@@ -156,6 +161,8 @@ function useStableFiles(files: SampleRef[]): SampleRef[] {
 
 /** The proportion model while the tab draws cells: nothing is counted for a chart not shown. */
 const EMPTY_PROPORTIONS_MODEL: ProportionsModel = { catLevels: [], perSample: [], hasFacet: false, excluded: [] };
+/** The files a chart of a tree that is not the current one counts: none. */
+const NO_FILES: SampleRef[] = [];
 
 /** Which populations are not drawn in which files (a model's `partial`): "D3.fcs (FSC_high); …". */
 function partialList(partial: readonly { file: string; populations: string[] }[]): string {
@@ -174,7 +181,11 @@ const PLOT_TYPE_LABELS: Record<ProportionsSettings["plotType"], string> = {
   splitViolin: "Split violin",
   ridgeline: "Ridgelines",
   heatmap: "Summary heatmap",
+  lines: "Lines",
+  donut: "Donut",
 };
+// The proportion charts with one value per replicate unit, which can draw a change from a baseline group.
+const PER_UNIT_PLOT_TYPES: readonly ProportionsSettings["plotType"][] = ["box", "bar", "dots", "lines"];
 /** A panel's height beyond its plot: the title above and the axis labels below. */
 const PANEL_MARGIN_HEIGHT = 68;
 
@@ -252,11 +263,21 @@ export function PlottingTab({
     added.forEach((id) => knownFiles.current.add(id));
     setSelectedFiles((ids) => [...ids, ...added.filter((id) => !ids.includes(id))]);
   }, [files, setSelectedFiles]);
-  // One tree per workspace: the files' copies follow it by provenance, so there is no tree to pick.
+  // Every file is gated with the current tree: the files' copies follow it by provenance, so there is no tree to pick.
   const [hierarchyId] = usePersistedTabState("prop.hierarchy", defaults.hierarchy);
   const trees = figureHierarchies(activeState);
   const tree = trees[hierarchyId] ?? trees[activeState.active_hierarchy_id];
   const state = { ...activeState, ...tree };
+  // A chart made on a tree that is not the current one draws nothing and says which tree it is
+  // from; one whose tree was deleted says so, rather than falling back to the current tree's
+  // populations.
+  const chartTreeElsewhere = (() => {
+    if (!hierarchyId) return null;
+    const ref = activeState.hierarchies.find((h) => h.id === hierarchyId);
+    if (!ref) return { name: null };
+    const family = templateOf(hierarchyId, activeState.hierarchies) ?? ref;
+    return family.id === currentHierarchyId(activeState) ? null : { name: family.name };
+  })();
   const samples = files.filter((file) => selectedFiles.includes(file.id));
   const [chartHeight, setChartHeight] = usePersistedTabState("prop.height", defaults.height);
   const [showGrid, setShowGrid] = usePersistedTabState("prop.grid", defaults.grid);
@@ -286,6 +307,8 @@ export function PlottingTab({
   // The type the value kind can draw, as the settings reader takes it (consistentPlotType), so a
   // restored or hand-made mismatch is drawn as the Layout tab would take it.
   const plotType = consistentPlotType({ ...BASE_PROPORTIONS_SETTINGS, valueKind, plotType: plotTypeHeld }).plotType;
+  // A stacked bar or a donut: each group's composition, with no replicate units' values to test or mark.
+  const composition = isCompositionChart(plotType);
   // The channels a per-cell chart can draw: every ticked file's, in the first file's order.
   const channelSource = samples.length ? samples : files;
   const channelOptions = useMemo(
@@ -324,9 +347,24 @@ export function PlottingTab({
   const [heatmapShowValues, setHeatmapShowValues] = usePersistedTabState("prop.heatmapShowValues", defaults.heatmapShowValues ?? true);
   const [heatmapCellSize, setHeatmapCellSize] = usePersistedTabState("prop.heatmapCellSize", defaults.heatmapCellSize ?? BASE_PROPORTIONS_SETTINGS.heatmapCellSize);
   const [errorBar, setErrorBar] = usePersistedTabState<ProportionsSettings["errorBar"]>("prop.errorBar", defaults.errorBar);
+  // A line chart's reference groups, and the summary a points or line chart draws at each group.
+  const [referenceGroups, setReferenceGroups] = usePersistedTabState<string[]>("prop.referenceGroups", () => defaults.referenceGroups ?? []);
+  const [summaryMark, setSummaryMark] = usePersistedTabState<ProportionsSettings["summaryMark"]>("prop.summaryMark", defaults.summaryMark);
+  const [baselineGroup, setBaselineGroup] = usePersistedTabState<string | undefined>("prop.baselineGroup", defaults.baselineGroup);
+  const [changeKind, setChangeKind] = usePersistedTabState<ProportionsSettings["changeKind"]>("prop.changeKind", defaults.changeKind);
+  const [shapeSel, setShapeSel] = usePersistedTabState<string | undefined>("prop.shapeSel", defaults.shapeSel);
+  const [groupBlockSel, setGroupBlockSel] = usePersistedTabState<string | undefined>("prop.groupBlockSel", defaults.groupBlockSel);
+  const [barCounts, setBarCounts] = usePersistedTabState<boolean | undefined>("prop.barCounts", defaults.barCounts);
+  const [countFloor, setCountFloor] = usePersistedTabState<number | undefined>("prop.countFloor", defaults.countFloor);
   const [rankTest, setRankTest] = usePersistedTabState("prop.test", defaults.test);
   const [comparisons, setComparisons] = usePersistedTabState<ProportionsSettings["comparisons"]>("prop.comparisons", defaults.comparisons);
   const [comparisonsShow, setComparisonsShow] = usePersistedTabState<ProportionsSettings["comparisonsShow"]>("prop.comparisonsShow", defaults.comparisonsShow);
+  // Each panel's own p values or every p of the chart adjusted together, and tests read from a file.
+  const [pAdjust, setPAdjust] = usePersistedTabState<NonNullable<ProportionsSettings["pAdjust"]>>("prop.pAdjust", defaults.pAdjust ?? "panel");
+  const [importedTests, setImportedTests] = usePersistedTabState<ImportedTests | null>("prop.importedTests", defaults.importedTests ?? null);
+  // A table read that names no groups waits here for its two to be chosen; the import's message.
+  const [pendingTests, setPendingTests] = useState<ReadTestsTable | null>(null);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
   const [replicateMarks, setReplicateMarks] = usePersistedTabState<ProportionsSettings["replicateMarks"]>("prop.replicateMarks", defaults.replicateMarks);
   const [proportionValue, setProportionValue] = usePersistedTabState<ProportionsSettings["proportionValue"]>("prop.proportionValue", defaults.proportionValue);
   const [valueMin, setValueMin] = usePersistedTabState<number | null>("prop.valueMin", defaults.valueMin ?? null);
@@ -337,6 +375,8 @@ export function PlottingTab({
   const stat = valueKind === "statistic";
   // A chart of a channel's values, per cell or per sample, rather than of proportions.
   const channelChart = cells || stat;
+  // The chart reads populations of a tree that is not current (chartTreeElsewhere): nothing is counted.
+  const treeOff = !!chartTreeElsewhere;
   // A summary heatmap: a row per population in each replicate unit, a column per channel.
   const heatmap = valueKind === "heatmap";
   const chooseValueKind = (kind: ProportionsSettings["valueKind"]) => {
@@ -498,10 +538,12 @@ export function PlottingTab({
     }),
     [selectedFiles, hierarchyId, categoryKind, parentSel, selectedPopsRaw, includeUngated, groupSel, unitSel, facetSel],
   );
+  // A chart of a tree that is not current counts no file.
+  const countedFiles = treeOff ? NO_FILES : files;
   const model = useMemo(
-    () => (channelChart || heatmap ? EMPTY_PROPORTIONS_MODEL : buildProportionsModel(modelSettings, files, activeState, metadata, divisionProfiles)),
+    () => (channelChart || heatmap ? EMPTY_PROPORTIONS_MODEL : buildProportionsModel(modelSettings, countedFiles, activeState, metadata, divisionProfiles)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [channelChart, heatmap, modelSettings, files, divisionProfiles, activeState.gate_version, activeState.stored_hierarchies, metadata, dataRevisionKey],
+    [channelChart, heatmap, modelSettings, countedFiles, divisionProfiles, activeState.gate_version, activeState.stored_hierarchies, metadata, dataRevisionKey],
   );
   // The cells of a per-cell or statistic chart: counted again only when its data inputs change,
   // never for a style change. A statistic takes each replicate unit's cells on linear values, as
@@ -509,18 +551,18 @@ export function PlottingTab({
   const cellModel = useMemo(
     () =>
       channelChart
-        ? buildCellValuesModel({ ...modelSettings, valueKind, channel }, files, activeState, metadata, stat ? { poolBy: "unit", values: "raw" } : {})
+        ? buildCellValuesModel({ ...modelSettings, valueKind, channel }, countedFiles, activeState, metadata, stat ? { poolBy: "unit", values: "raw" } : {})
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [channelChart, stat, modelSettings, channel, files, activeState.gate_version, activeState.stored_hierarchies, metadata, dataRevisionKey],
+    [channelChart, stat, modelSettings, channel, countedFiles, activeState.gate_version, activeState.stored_hierarchies, metadata, dataRevisionKey],
   );
   // A per-cell chart's replicate marks: each unit's cells on linear values, pooled by unit as the
   // statistic chart pools them, so each mark is the value that chart draws for the unit.
   const replicateOn = cells && replicateMarks !== "none";
   const unitModel = useMemo(
-    () => (replicateOn ? buildCellValuesModel({ ...modelSettings, valueKind, channel }, files, activeState, metadata, { poolBy: "unit", values: "raw" }) : null),
+    () => (replicateOn ? buildCellValuesModel({ ...modelSettings, valueKind, channel }, countedFiles, activeState, metadata, { poolBy: "unit", values: "raw" }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [replicateOn, modelSettings, channel, files, activeState.gate_version, activeState.stored_hierarchies, metadata, dataRevisionKey],
+    [replicateOn, modelSettings, channel, countedFiles, activeState.gate_version, activeState.stored_hierarchies, metadata, dataRevisionKey],
   );
   const gatingFrame = useMemo(
     () => (cells && cellRange === "gating" ? gatingRange?.(channel) : undefined),
@@ -537,12 +579,12 @@ export function PlottingTab({
       channelChart
         ? extraChannels.map((key) => ({
             key,
-            model: buildCellValuesModel({ ...modelSettings, valueKind, channel: key }, files, activeState, metadata, stat ? { poolBy: "unit", values: "raw" } : {}),
-            unitModel: replicateOn ? buildCellValuesModel({ ...modelSettings, valueKind, channel: key }, files, activeState, metadata, { poolBy: "unit", values: "raw" }) : null,
+            model: buildCellValuesModel({ ...modelSettings, valueKind, channel: key }, countedFiles, activeState, metadata, stat ? { poolBy: "unit", values: "raw" } : {}),
+            unitModel: replicateOn ? buildCellValuesModel({ ...modelSettings, valueKind, channel: key }, countedFiles, activeState, metadata, { poolBy: "unit", values: "raw" }) : null,
           }))
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [channelChart, stat, replicateOn, modelSettings, extraChannels, files, activeState.gate_version, activeState.stored_hierarchies, metadata, dataRevisionKey],
+    [channelChart, stat, replicateOn, modelSettings, extraChannels, countedFiles, activeState.gate_version, activeState.stored_hierarchies, metadata, dataRevisionKey],
   );
   // Every population side by side at each group in one panel: the groups along x, a per-cell or statistic chart.
   const together = populationsTogether && xAxis === "groups" && valueKind !== "proportion";
@@ -617,7 +659,7 @@ export function PlottingTab({
     : proportionsCategoryColors(model, { palette, includeUngated }, state.populations);
   // Where colour stands for populations the chart takes each population's own colour, and the
   // palette has nothing to colour.
-  const coloursPopulations = cellModel ? xAxis === "populations" || together : plotType === "stacked" && categoryKind === "population";
+  const coloursPopulations = cellModel ? xAxis === "populations" || together : composition && categoryKind === "population";
   // Each group's colour is its place among the groups of every ticked file, as on a Layout block.
   // Groups, facets and units are drawn in each metadata column's own order of its values (the
   // workspace's, set here, in the Metadata tab or by an import), else in the file list's order, as
@@ -627,6 +669,20 @@ export function PlottingTab({
     [metadataColumns],
   );
   const groupLevels = useMemo(() => plottingGroupLevels(modelSettings, files, metadata, columnLevels), [modelSettings, files, metadata, columnLevels]);
+  // A column's value for each unit, drawn as its points' shape, and for each group, marking blocks of groups along x.
+  const shownColumn = (column: string | undefined) => (column && metadataColumns.some((entry) => entry.name === column) ? column : undefined);
+  const unitShapes = useMemo(() => {
+    const column = shownColumn(shapeSel);
+    if (!column) return undefined;
+    const { byKey, levels } = plottingColumnBy(modelSettings, "unit", column, files, metadata, columnLevels);
+    return { title: column, levels, byUnit: byKey };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shapeSel, metadataColumns, modelSettings, files, metadata, columnLevels]);
+  const groupBlocks = useMemo(() => {
+    const column = shownColumn(groupBlockSel);
+    return column ? plottingColumnBy(modelSettings, "group", column, files, metadata, columnLevels).byKey : undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupBlockSel, metadataColumns, modelSettings, files, metadata, columnLevels]);
   const facetLevels = useMemo(() => plottingFacetLevels(modelSettings, files, metadata, columnLevels), [modelSettings, files, metadata, columnLevels]);
   const unitLevels = useMemo(() => plottingFactorLevels(modelSettings, unitSel, files, metadata, columnLevels), [modelSettings, unitSel, files, metadata, columnLevels]);
   const levels = { groups: groupLevels, facets: facetLevels, units: unitLevels };
@@ -708,11 +764,22 @@ export function PlottingTab({
       return cellsDataTable(rawModel, cellModel, titles, channelLabel, { ...levels, xAxis }, replicates);
     }
     const names = new Map(files.map((entry) => [entry.id, entry.name]));
-    const tests = rankTest && plotType !== "stacked" ? { comparisons, comparisonsShow, paired: comparisonPaired({ valueKind, plotType, paired: pairedLines, unitSel }) } : undefined;
-    return proportionsDataTable(model, titles, (id) => names.get(id) ?? id, unitSel === SAMPLE_OPT || unitSel === NONE_OPT, levels, plotType === "stacked" ? "parent" : proportionValue, tests);
+    const tests = rankTest && !composition
+      ? {
+          comparisons,
+          comparisonsShow,
+          paired: comparisonPaired({ valueKind, plotType, paired: pairedLines, unitSel }),
+          ...(pAdjust === "chart" ? { pAdjust } : {}),
+          ...(importedTests ? { imported: { tests: importedTests } } : {}),
+          // As the chart tests: a line chart's reference groups untested, and a change from its baseline (defined below, read when the table is made).
+          ...(plotType === "lines" && referenceGroups.length ? { untested: referenceGroups } : {}),
+          ...(changeBaseline ? { change: { group: changeBaseline, kind: changeKind ?? "difference" } } : {}),
+        }
+      : undefined;
+    return proportionsDataTable(model, titles, (id) => names.get(id) ?? id, unitSel === SAMPLE_OPT || unitSel === NONE_OPT, levels, composition ? "parent" : proportionValue, tests);
   },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [heatmap, heatmapMatrix, stat, cells, model, cellModel, channelParts, channel, valueKind, modelSettings, files, metadata, activeState.gate_version, activeState.stored_hierarchies, dataRevisionKey, groupSel, unitSel, facetSel, groupLevels, facetLevels, unitLevels, statistic, errorBar, rankTest, together, comparisons, comparisonsShow, pairedLines, xAxis, plotType, proportionValue, panelWidth, chartHeight, fontTick, fontAxis, replicates]);
+  [heatmap, heatmapMatrix, stat, cells, model, cellModel, channelParts, channel, valueKind, modelSettings, files, metadata, activeState.gate_version, activeState.stored_hierarchies, dataRevisionKey, groupSel, unitSel, facetSel, groupLevels, facetLevels, unitLevels, statistic, errorBar, rankTest, together, comparisons, comparisonsShow, pairedLines, xAxis, plotType, proportionValue, panelWidth, chartHeight, fontTick, fontAxis, replicates, pAdjust, importedTests, referenceGroups, baselineGroup, changeKind]);
   const exportData = () => {
     const csv = plottingDataTableCsv(chartDataTable());
     const stamp = new Date().toISOString().slice(0, 10);
@@ -775,12 +842,124 @@ export function PlottingTab({
   // Under the test control: whether to compare every pair, which brackets to draw, and one line
   // saying what is tested and on what (comparisonDescription, which a Layout legend also gives).
   const comparisonGroups = cellModel ? new Set(cellModel.violins.map((violin) => violin.group)).size : new Set(model.perSample.map((row) => row.group)).size;
-  const testDescription = comparisonDescription({ valueKind, plotType, test: rankTest, xAxis, populationsTogether: together, comparisons, paired: pairedLines, unitSel, statistic, proportionValue, replicateMarks }, comparisonGroups);
-  const comparisonControls = (enabled: boolean) => (
+  // Imported tests and the adjustment over the chart are a proportion chart's.
+  const proportionChart = !channelChart && !heatmap;
+  const chartGroups = useMemo(() => columnValueOrder(model.perSample.map((row) => row.group), groupLevels), [model, groupLevels]);
+  // A change from a baseline group, drawn by a boxplot, bars, points or lines while that group is in the chart.
+  // Only a unit that is a metadata column (a donor) can have a value in two groups: a file is in one group, so with the file as the unit nothing pairs with the baseline.
+  const unitRepeats = unitSel !== SAMPLE_OPT && unitSel !== NONE_OPT;
+  const changeBaseline = proportionChart && PER_UNIT_PLOT_TYPES.includes(plotType) && unitRepeats && baselineGroup && chartGroups.includes(baselineGroup) ? baselineGroup : undefined;
+  // The units a log2 ratio leaves out, having 0 in the baseline or in their own group: named under the control.
+  const log2LeftOut = useMemo(
+    () => (changeBaseline && changeKind === "log2ratio" ? log2RatioLeftOut(model.perSample, model.catLevels, proportionValue, changeBaseline) : []),
+    [changeBaseline, changeKind, model, proportionValue],
+  );
+  // With every pair compared, the number of pairs each panel's Holm adjustment is over: a pair that
+  // cannot be tested (a group with fewer than two values) is not counted. Unset where the tab does
+  // not work it out (a per-cell chart's replicate marks, several channels): every pair of the groups.
+  const holmFamilies = useMemo(() => {
+    if (!rankTest || comparisons !== "pairwise" || together || changeBaseline) return undefined;
+    if (stat && cellModel && (channelParts?.length ?? 0) <= 1) {
+      const { panels } = statisticChartFrame(
+        cellModel,
+        { statistic, errorBar, test: true, comparisons, comparisonsShow, xAxis, unitSel, plotType: plotType === "bar" ? "bar" : plotType === "dots" ? "dots" : "box", panelWidth, height: chartHeight, fontTick, fontAxis },
+        undefined,
+        undefined,
+        { groups: groupLevels, facets: facetLevels, units: unitLevels },
+      );
+      return pairsAdjustedOver(panels.map((panel) => panel.comparisons));
+    }
+    if (!channelChart && !heatmap && !composition) {
+      const facets = model.hasFacet ? columnValueOrder(model.perSample.map((row) => row.facet ?? ""), facetLevels) : [null];
+      const groups = columnValueOrder(model.perSample.map((row) => row.group), groupLevels);
+      const tests = proportionPanelTests(model, facets, groups, proportionValue, { comparisons, comparisonsShow, paired: comparisonPaired({ valueKind, plotType, paired: pairedLines, unitSel }), ...(plotType === "lines" && referenceGroups.length ? { untested: referenceGroups } : {}) });
+      return pairsAdjustedOver([...tests.values()].map((panel) => panel.pairs));
+    }
+    return undefined;
+  }, [rankTest, comparisons, comparisonsShow, together, stat, cellModel, channelParts, statistic, errorBar, xAxis, unitSel, plotType, panelWidth, chartHeight, fontTick, fontAxis, groupLevels, facetLevels, unitLevels, channelChart, heatmap, model, proportionValue, valueKind, pairedLines, referenceGroups, changeBaseline]);
+  const testDescription = comparisonDescription({ valueKind, plotType, test: rankTest, xAxis, populationsTogether: together, comparisons, paired: pairedLines, unitSel, statistic, proportionValue, replicateMarks, pAdjust, importedTests, referenceGroups, baselineGroup: changeBaseline, changeKind }, comparisonGroups - (changeBaseline ? 1 : 0), holmFamilies);
+  const importedDrawn = useMemo(() => {
+    if (!importedTests || !proportionChart) return 0;
+    const facets = model.hasFacet ? columnValueOrder(model.perSample.map((row) => row.facet ?? ""), facetLevels) : [null];
+    return importedRowsDrawn(proportionPanelTests(model, facets, chartGroups, proportionValue, { comparisons, comparisonsShow, paired: false, imported: { tests: importedTests } }).values());
+  }, [importedTests, proportionChart, model, facetLevels, chartGroups, proportionValue, comparisons, comparisonsShow]);
+  const takeTestsTable = (read: ReadTestsTable, groups?: [string, string]) => {
+    setImportedTests(importedTestsOf(read, groups));
+    setRankTest(true);
+    setPendingTests(null);
+    setImportMessage(
+      t("{file}: {rows} rows read, the category from {category} and the p from {p}{raw}{skipped}.", {
+        file: read.file,
+        rows: read.rows.length,
+        category: read.categoryColumn,
+        p: read.pColumn,
+        raw: read.adjusted ? "" : t(", drawn as given (the table has no adjusted p)"),
+        skipped: read.skipped ? t("; {n} rows left out (no category or groups, or a p outside 0 to 1)", { n: read.skipped }) : "",
+      }),
+    );
+  };
+  const importTests = async () => {
+    setImportMessage(null);
+    setPendingTests(null);
+    try {
+      const accept = [".csv", ".tsv", ".txt"];
+      const file = supportsFileSystemAccess()
+        ? (await pickFileSource({ "text/csv": [".csv"], "text/tab-separated-values": [".tsv"], "text/plain": [".txt"] }, t("Table of tests")))?.file ?? null
+        : (await pickFilesWithChooser(accept, false))?.[0]?.file ?? null;
+      if (!file) return;
+      const read = readTestsTable(await file.text(), file.name);
+      if ("error" in read) setImportMessage(read.error);
+      else if (!read.hasGroups) setPendingTests(read);
+      else takeTestsTable(read);
+    } catch (e) {
+      setImportMessage(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const [pendingA, setPendingA] = useState("");
+  const [pendingB, setPendingB] = useState("");
+  const importBox = (enabled: boolean) => (
+    <div className="gl-prop-import-tests">
+      <div className="gl-prop-import-tests-buttons">
+        <button type="button" className="gl-mini-btn" disabled={!enabled} onClick={() => void importTests()} title={t("Read comparisons tested elsewhere (a differential abundance test in R, for example) from a .csv or .tsv: a category column (category, cluster_id or population), two groups (group1 and group2, or a comparison) and an adjusted p (p_adj, padj or FDR). They are drawn as brackets in place of the chart's own tests.")}>
+          {importedTests ? t("Import other tests…") : t("Import tests…")}
+        </button>
+        {importedTests && (
+          <button type="button" className="gl-mini-btn" onClick={() => { setImportedTests(null); setImportMessage(null); }} title={t("Draw the chart's own tests again")}>
+            {t("Remove imported tests")}
+          </button>
+        )}
+      </div>
+      {pendingTests && (
+        <div className="gl-prop-import-tests-groups" role="group" aria-label={t("Groups the imported tests compare")}>
+          <p className="gl-hint">{t("{file} names no groups. Which two groups does it compare?", { file: pendingTests.file })}</p>
+          <select aria-label={t("First group")} value={pendingA} onChange={(e) => setPendingA(e.target.value)}>
+            <option value="">{t("Choose…")}</option>
+            {chartGroups.map((group) => <option key={group} value={group}>{group}</option>)}
+          </select>
+          <select aria-label={t("Second group")} value={pendingB} onChange={(e) => setPendingB(e.target.value)}>
+            <option value="">{t("Choose…")}</option>
+            {chartGroups.map((group) => <option key={group} value={group}>{group}</option>)}
+          </select>
+          <button type="button" className="gl-mini-btn" disabled={!pendingA || !pendingB || pendingA === pendingB} onClick={() => takeTestsTable(pendingTests, [pendingA, pendingB])}>
+            {t("Use these groups")}
+          </button>
+          <button type="button" className="gl-mini-btn" onClick={() => setPendingTests(null)}>{t("Cancel")}</button>
+        </div>
+      )}
+      {importMessage && <p className="gl-hint" role="status">{importMessage}</p>}
+      {importedTests && (
+        <p className="gl-hint">
+          {t("{drawn} of the {rows} imported comparisons are drawn in this chart; the others name a category or a group it does not have.", { drawn: importedDrawn, rows: importedTests.rows.length })}
+        </p>
+      )}
+    </div>
+  );
+  // `importable`: tests can be imported (which turns the test on) where the chart could draw them.
+  const comparisonControls = (enabled: boolean, importable = enabled) => (
     <>
       <label className="gl-field-inline" title={t("Every pair of groups, each drawn as a bracket with its Holm-adjusted p, as well as the test across the groups")}>
         {t("Comparisons")}
-        <select aria-label={t("Comparisons")} value={comparisons} disabled={!enabled} onChange={(e) => setComparisons(e.target.value as ProportionsSettings["comparisons"])}>
+        <select aria-label={t("Comparisons")} value={comparisons} disabled={!enabled || (proportionChart && !!importedTests)} onChange={(e) => setComparisons(e.target.value as ProportionsSettings["comparisons"])}>
           <option value="overall">{t("Overall")}</option>
           <option value="pairwise">{t("Pairwise")}</option>
         </select>
@@ -792,6 +971,16 @@ export function PlottingTab({
           <option value="significant">{t("Adjusted p < 0.05")}</option>
         </select>
       </label>
+      {proportionChart && (
+        <label className="gl-field-inline" title={t("Each panel's own p values, or every p of the chart adjusted together by Benjamini–Hochberg, as differential abundance tests adjust over clusters")}>
+          {t("Adjust p")}
+          <select aria-label={t("Adjust p")} value={pAdjust} disabled={!enabled || !!importedTests} onChange={(e) => setPAdjust(e.target.value as NonNullable<ProportionsSettings["pAdjust"]>)}>
+            <option value="panel">{t("Within each panel")}</option>
+            <option value="chart">{t("Over the chart (Benjamini–Hochberg)")}</option>
+          </select>
+        </label>
+      )}
+      {proportionChart && importBox(importable)}
       {enabled && testDescription && <p className="gl-hint gl-prop-test-description">{testDescription}.</p>}
     </>
   );
@@ -810,6 +999,16 @@ export function PlottingTab({
       test: rankTest,
       comparisons,
       comparisonsShow,
+      ...(pAdjust === "chart" ? { pAdjust } : {}),
+      ...(importedTests ? { importedTests } : {}),
+      ...(referenceGroups.length ? { referenceGroups } : {}),
+      ...(summaryMark ? { summaryMark } : {}),
+      ...(baselineGroup ? { baselineGroup } : {}),
+      ...(changeKind === "log2ratio" ? { changeKind } : {}),
+      ...(shapeSel ? { shapeSel } : {}),
+      ...(groupBlockSel ? { groupBlockSel } : {}),
+      ...(barCounts ? { barCounts } : {}),
+      ...(countFloor ? { countFloor } : {}),
       proportionValue,
       plotType,
       palette,
@@ -989,15 +1188,62 @@ export function PlottingTab({
               ))}
               {!channelChart && !heatmap && (
                 <>
-                  <label className="gl-field-inline" title={plotType === "stacked" ? t("A stacked bar is the composition of the parent") : t("What each replicate unit's value is: the population's share of its parent, of the file's root population, or its events, as the Statistics tab gives them")}>
+                  <label className="gl-field-inline" title={composition ? t("A stacked bar is the composition of the parent") : t("What each replicate unit's value is: the population's share of its parent, of the file's root population, or its events, as the Statistics tab gives them")}>
                     {t("Value")}
-                    <select aria-label={t("Value")} value={proportionValue} disabled={plotType === "stacked"} onChange={(e) => setProportionValue(e.target.value as ProportionsSettings["proportionValue"])}>
+                    <select aria-label={t("Value")} value={proportionValue} disabled={composition} onChange={(e) => setProportionValue(e.target.value as ProportionsSettings["proportionValue"])}>
                       <option value="parent">{t("% of parent")}</option>
                       <option value="total">{t("% of total")}</option>
                       <option value="count">{t("Count")}</option>
                     </select>
                   </label>
-                  {(plotType === "bar" || plotType === "dots") && (
+                  {composition && (
+                    <>
+                      <label className="gl-check" title={t("Each bar's events over its group's files, written above it")}>
+                        <input type="checkbox" checked={!!barCounts} onChange={(e) => setBarCounts(e.target.checked || undefined)} />
+                        {t("Event counts")}
+                      </label>
+                      {barCounts && (
+                        <label className="gl-field-inline" title={t("A bar with fewer events than this has its count written in red; empty, none")}>
+                          {t("Floor")}
+                          <AxisLimitField value={countFloor ?? null} placeholder={t("none")} aria-label={t("Floor")} onCommit={(value) => setCountFloor(value !== null && value > 0 ? Math.round(value) : undefined)} />
+                        </label>
+                      )}
+                    </>
+                  )}
+                  {PER_UNIT_PLOT_TYPES.includes(plotType) && (
+                    <label className="gl-field-inline" title={unitRepeats ? t("Each replicate unit's value as its change from its own value in this group, which is then left off the x axis; each group's changes are tested against 0") : t("A change from a baseline group pairs each replicate unit with its own value there. With the file as the unit, each file is in one group and nothing pairs: choose a unit such as a donor on the Data tab.")}>
+                      {t("Change from")}
+                      <select aria-label={t("Change from")} value={changeBaseline ?? ""} disabled={!unitRepeats} onChange={(e) => setBaselineGroup(e.target.value || undefined)}>
+                        <option value="">{t("None")}</option>
+                        {chartGroups.map((group) => (
+                          <option key={group} value={group}>{group}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {changeBaseline && (
+                    <label className="gl-field-inline" title={t("The difference from the baseline (percentage points, or events), or log2 of the ratio to it")}>
+                      {t("Change as")}
+                      <select aria-label={t("Change as")} value={changeKind ?? "difference"} onChange={(e) => setChangeKind(e.target.value === "log2ratio" ? "log2ratio" : undefined)}>
+                        <option value="difference">{t("Difference")}</option>
+                        <option value="log2ratio">{t("log2 ratio")}</option>
+                      </select>
+                    </label>
+                  )}
+                  {log2LeftOut.length > 0 && (
+                    <p className="gl-hint gl-prop-log2-left-out">{t("Left out of the log2 ratio and its test, with 0 in {baseline} or in their own group: {list}", { baseline: changeBaseline ?? "", list: log2LeftOut.join("; ") })}</p>
+                  )}
+                  {(plotType === "dots" || plotType === "lines") && (
+                    <label className="gl-field-inline" title={t("The mark at each group: the mean with its error bar, the median as a line, or none")}>
+                      {t("Summary")}
+                      <select aria-label={t("Summary")} value={summaryMark ?? (plotType === "lines" ? "none" : "mean")} onChange={(e) => setSummaryMark(e.target.value as ProportionsSettings["summaryMark"])}>
+                        <option value="mean">{t("Mean and error bar")}</option>
+                        <option value="median">{t("Median")}</option>
+                        <option value="none">{t("None")}</option>
+                      </select>
+                    </label>
+                  )}
+                  {(plotType === "bar" || ((plotType === "dots" || plotType === "lines") && (summaryMark ?? (plotType === "lines" ? "none" : "mean")) === "mean")) && (
                     <label className="gl-field-inline">
                       {t("Error bar")}
                       <select aria-label={t("Error bar")} value={errorBar} onChange={(e) => setErrorBar(e.target.value as ProportionsSettings["errorBar"])}>
@@ -1006,11 +1252,29 @@ export function PlottingTab({
                       </select>
                     </label>
                   )}
-                  <label className="gl-check" title={plotType === "stacked" ? t("Draw a boxplot, bars or points to test between the groups") : t("Wilcoxon rank-sum for two groups, Kruskal-Wallis for more, on one value per replicate unit")}>
-                    <input type="checkbox" checked={rankTest} disabled={plotType === "stacked"} onChange={(e) => setRankTest(e.target.checked)} />
+                  {plotType === "lines" && (
+                    <div className="gl-prop-reference-groups" role="group" aria-label={t("Reference groups")}>
+                      <span className="gl-field-label" title={t("Groups drawn as grey open points beside the lines, never joined or tested: controls or donors beside a time axis")}>{t("Reference groups")}</span>
+                      {chartGroups.map((group) => (
+                        <label key={group} className="gl-check">
+                          <input
+                            type="checkbox"
+                            checked={referenceGroups.includes(group)}
+                            onChange={(e) => setReferenceGroups((held) => (e.target.checked ? [...held, group] : held.filter((g) => g !== group)))}
+                          />
+                          {group}
+                        </label>
+                      ))}
+                      {(unitSel === SAMPLE_OPT || unitSel === NONE_OPT) && (
+                        <p className="gl-hint">{t("Lines join each replicate unit across the groups. With the file as the unit, each file is in one group and nothing is joined: choose a unit such as a donor on the Data tab.")}</p>
+                      )}
+                    </div>
+                  )}
+                  <label className="gl-check" title={composition ? t("Draw a boxplot, bars or points to test between the groups") : t("Wilcoxon rank-sum for two groups, Kruskal-Wallis for more, on one value per replicate unit")}>
+                    <input type="checkbox" checked={rankTest} disabled={composition} onChange={(e) => setRankTest(e.target.checked)} />
                     {t("Rank test between groups")}
                   </label>
-                  {comparisonControls(rankTest && plotType !== "stacked")}
+                  {comparisonControls(rankTest && !composition, !composition)}
                 </>
               )}
               {(channelChart || heatmap) && (
@@ -1185,12 +1449,12 @@ export function PlottingTab({
               {orderControl(t("Group"), groupSel, groupLevels)}
               <label
                 className="gl-field-inline"
-                title={cells && !replicateOn ? t("A per-cell chart pools the cells of a group's files; choose Replicates under Plot to mark each unit") : plotType === "stacked" && !averagePerUnit ? t("A pooled stacked bar has no replicate units; tick Average per unit or draw a boxplot") : undefined}
+                title={cells && !replicateOn ? t("A per-cell chart pools the cells of a group's files; choose Replicates under Plot to mark each unit") : composition && !averagePerUnit ? t("A pooled stacked bar has no replicate units; tick Average per unit or draw a boxplot") : undefined}
               >
                 {t("Replicate unit")}
                 <select
                   value={unitSel}
-                  disabled={!heatmap && ((cells && !replicateOn) || (plotType === "stacked" && !averagePerUnit))}
+                  disabled={!heatmap && ((cells && !replicateOn) || (composition && !averagePerUnit))}
                   onChange={(e) => setUnitSel(e.target.value)}
                 >
                   {factorOptions}
@@ -1208,19 +1472,41 @@ export function PlottingTab({
                 </select>
               </label>
               {facetSel !== NONE_OPT && orderControl(t("Facet"), facetSel, facetLevels)}
+              {!channelChart && (
+                <>
+                  <label className="gl-field-inline" title={t("Each replicate unit's points in the shape of its value of this column, in every panel, with a key to the shapes")}>
+                    {t("Shape by")}
+                    <select aria-label={t("Shape by")} value={shownColumn(shapeSel) ?? ""} disabled={composition} onChange={(e) => setShapeSel(e.target.value || undefined)}>
+                      <option value="">{t("(none)")}</option>
+                      {metadataColumns.map((c) => (
+                        <option key={c.name} value={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="gl-field-inline" title={t("A dashed line between adjacent groups whose values of this column differ: conditions along a time axis")}>
+                    {t("Blocks by")}
+                    <select aria-label={t("Blocks by")} value={shownColumn(groupBlockSel) ?? ""} onChange={(e) => setGroupBlockSel(e.target.value || undefined)}>
+                      <option value="">{t("(none)")}</option>
+                      {metadataColumns.map((c) => (
+                        <option key={c.name} value={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
               <TabIntro intro={intro}>
                 {t("Group sets the bars of a stacked bar and the box colours of a boxplot. Facet draws a panel per value. A replicate unit is one observation in each group it has files in: a boxplot draws one point per unit, every unit drawn; its box spans the quartiles, and each whisker reaches the furthest unit within 1.5 × the interquartile range of its quartile (Tukey).")}
               </TabIntro>
               <label
                 className="gl-check"
-                title={plotType === "stacked"
+                title={composition
                   ? t("Each bar the mean of its replicate units' compositions, each unit weighted equally; off, the bar pools the group's events")
                   : t("A boxplot always takes one value per replicate unit")}
               >
                 <input
                   type="checkbox"
                   checked={averagePerUnit}
-                  disabled={channelChart || plotType !== "stacked"}
+                  disabled={channelChart || !composition}
                   onChange={(e) => setAveragePerUnit(e.target.checked)}
                 />
                 {t("Average per unit")}
@@ -1399,7 +1685,7 @@ export function PlottingTab({
                 <input
                   type="checkbox"
                   checked={showPoints}
-                  disabled={cells || plotType === "stacked" || plotType === "dots"}
+                  disabled={cells || composition || plotType === "dots"}
                   onChange={(event) => setShowPoints(event.target.checked)}
                 />
                 {t("Show replicate points")}
@@ -1439,7 +1725,7 @@ export function PlottingTab({
                   max={5}
                   step={0.5}
                   value={pointRadius}
-                  disabled={cells || plotType === "stacked" || (plotType !== "dots" && !showPoints)}
+                  disabled={cells || composition || (plotType !== "dots" && !showPoints)}
                   onChange={(event) => setPointRadius(+event.target.value)}
                 />
               </label>
@@ -1514,7 +1800,7 @@ export function PlottingTab({
                 className="gl-field-inline"
                 title={channelChart
                   ? t("In the channel's measured units, placed through its transform; blank is automatic")
-                  : !channelChart && plotType !== "stacked" && proportionValue === "count"
+                  : !channelChart && !composition && proportionValue === "count"
                     ? t("In events; blank is automatic")
                     : t("In per cent; blank is automatic")}
               >
@@ -1529,7 +1815,7 @@ export function PlottingTab({
                 className="gl-check"
                 title={cells
                   ? t("A per-cell axis is the channel's range on the Gating tab or fitted to the cells")
-                  : plotType === "stacked"
+                  : composition
                     ? t("A stacked bar is a composition from 0 to 100%")
                     : plotType === "bar"
                       ? t("A bar's length is its value, so bars always start at zero")
@@ -1538,14 +1824,14 @@ export function PlottingTab({
                 <input
                   type="checkbox"
                   checked={plotType === "bar" || valueFromZero}
-                  disabled={cells || plotType === "stacked" || plotType === "bar"}
+                  disabled={cells || composition || plotType === "bar"}
                   onChange={(event) => setValueFromZero(event.target.checked)}
                 />
                 {t("Start at zero")}
               </label>
               <label
                 className="gl-check"
-                title={plotType === "stacked" && !channelChart
+                title={composition && !channelChart
                   ? t("A stacked bar's axis is 0 to 100% in every panel")
                   : cells && cellRange === "gating"
                     ? t("The Gating tab's range is the same in every panel; choose Fit to the cells to fit each panel")
@@ -1554,7 +1840,7 @@ export function PlottingTab({
                 <input
                   type="checkbox"
                   checked={sharesValueAxis({ valueKind, plotType, xAxis, shareValueAxis }) || (cells && cellRange === "gating")}
-                  disabled={(plotType === "stacked" && !channelChart) || (cells && cellRange === "gating")}
+                  disabled={(composition && !channelChart) || (cells && cellRange === "gating")}
                   onChange={(event) => setShareValueAxis(event.target.checked)}
                 />
                 {t("Same axis in every panel")}
@@ -1646,6 +1932,13 @@ export function PlottingTab({
       <div className="gl-prop-body">
         <ContextMenu menu={chartMenu} onClose={() => setChartMenu(null)} />
         <div className="gl-prop-chart-scroll" onContextMenu={openChartMenu}>
+          {treeOff && chartTreeElsewhere ? (
+            <p className="gl-plotting-warning gl-plotting-tree-elsewhere" role="status">
+              {chartTreeElsewhere.name === null
+                ? t("This chart was made on a tree that has since been deleted; its populations are gone, so nothing is drawn. A new chart uses the current tree.")
+                : t("This chart was made on the tree \"{tree}\", which is not the current tree, so nothing is drawn. Making \"{tree}\" current draws it again; a new chart uses the current tree.", { tree: chartTreeElsewhere.name })}
+            </p>
+          ) : null}
           {cellModel?.excluded.length ? (
             <p className="gl-plotting-warning" role="status">
               {t("{count} files excluded: selected populations are missing, ambiguous, or structurally changed. {names}", { count: String(cellModel.excluded.length), names: cellModel.excluded.join(", ") })}
@@ -1674,7 +1967,7 @@ export function PlottingTab({
               {t("Populations not drawn in some files: missing, ambiguous, or structurally changed there. {list}", { list: partialList(model.partial) })}
             </p>
           ) : null}
-          {plotType === "stacked" && model.overlapping?.length ? (
+          {composition && model.overlapping?.length ? (
             <p className="gl-plotting-warning" role="status">
               {t("{names} share events with another selected population that is not nested in them. A stacked bar draws each event once, in the first population in tree order, so these are drawn smaller than they are; the boxplot shows each population whole.", { names: model.overlapping.join(", ") })}
             </p>
@@ -1691,7 +1984,7 @@ export function PlottingTab({
             )}
           <div className="gl-prop-chart-frame" ref={chartFrameRef}>
           {heatmap ? (
-            samples.length === 0 ? (
+            treeOff ? null : samples.length === 0 ? (
               <div className="gl-tab-empty">
                 {files.length === 0 ? t("Open files or a workspace to plot.") : t("No file is ticked. Tick the files to draw under Data.")}
               </div>
@@ -1777,7 +2070,7 @@ export function PlottingTab({
             />
           ) : (
             <ProportionsChart
-              plotType={plotType === "bar" ? "bar" : plotType === "dots" ? "dots" : plotType === "stacked" ? "stacked" : "box"}
+              plotType={plotType === "bar" ? "bar" : plotType === "dots" ? "dots" : plotType === "lines" ? "lines" : plotType === "stacked" ? "stacked" : plotType === "donut" ? "donut" : "box"}
               proportionValue={proportionValue}
               errorBar={errorBar}
               test={rankTest}
@@ -1791,7 +2084,7 @@ export function PlottingTab({
               facetLevels={facetLevels}
               averagePerUnit={averagePerUnit}
               populations={state.populations}
-              valueTitle={proportionsValueTitle(categoryKind, categoryKind === "division" ? divisionWithinName(model.divisionWithin) : parentId === rootId ? null : (state.populations[parentId]?.name ?? null), includeUngated, plotType === "stacked" ? "parent" : proportionValue)}
+              valueTitle={proportionsValueTitle(categoryKind, categoryKind === "division" ? divisionWithinName(model.divisionWithin) : parentId === rootId ? null : (state.populations[parentId]?.name ?? null), includeUngated, composition ? "parent" : proportionValue)}
               groupTitle={proportionsFactorTitle(groupSel)}
               facetTitle={proportionsFactorTitle(facetSel)}
               fonts={{ tick: fontTick, axis: fontAxis, legend: fontLegend }}
@@ -1806,6 +2099,19 @@ export function PlottingTab({
               arrangement={drawnArrangement}
               page={page}
               axisOptions={axisOptions}
+              pAdjust={pAdjust === "chart" ? pAdjust : undefined}
+              importedTests={importedTests}
+              referenceGroups={referenceGroups}
+              summaryMark={summaryMark}
+              baselineGroup={changeBaseline}
+              changeKind={changeKind}
+              unitShapes={unitShapes}
+              groupBlocks={groupBlocks}
+              barCounts={composition && !!barCounts}
+              countFloor={countFloor}
+              unitLevels={unitLevels}
+              unitLabel={unitSel === SAMPLE_OPT || unitSel === NONE_OPT ? (id) => files.find((entry) => entry.id === id)?.name ?? id : undefined}
+              unitTitle={proportionsFactorTitle(unitSel)}
             />
           )}
           {!(samples.length === 0 || nCat === 0 || !drawable || (cells && !xAxisFrame)) && (

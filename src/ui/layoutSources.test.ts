@@ -16,6 +16,7 @@ import type { ChartSource } from "./LayoutChart";
 import { legendForItems, readingOrder } from "./layoutLegend";
 import { describeLayoutBlock, exactP, fillSourcePlaceholders, hasSourcePlaceholder, shortList, sizesText, sourceRows, testSentence, type BlockSourceContext } from "./layoutSources";
 import * as pooledStrategy from "../engine/pooledStrategy";
+import { bhAdjust } from "./chart/chartComparisons";
 
 // Each event is [FITC-A (CD4), PE-A (CD8), FSC-A]; the quadrant's centre is at 1000, 1000.
 type Event = [number, number, number];
@@ -251,6 +252,31 @@ describe("A Layout block's source", () => {
     // A panel for CD4 SP and one for the ungated rest.
     expect(source.tests!.map((test) => [test.panel, test.name])).toEqual([["CD4 SP", "Wilcoxon rank-sum"], ["ungated", "Wilcoxon rank-sum"]]);
     expect(source.testDescription).toBeUndefined();
+  });
+
+  it("of a proportion boxplot adjusted over the chart gives each panel's adjusted p and says how the pairs were adjusted", () => {
+    const fx = fixture();
+    const settings: typeof fx.settings = { ...fx.settings, valueKind: "proportion", plotType: "box", selectedPops: [fx.cd4, fx.cd8], test: true };
+    const own = describeLayoutBlock(item({ kind: "proportions", settings }), fx.ctx)!;
+    const adjusted = describeLayoutBlock(item({ kind: "proportions", settings: { ...settings, pAdjust: "chart" } }), fx.ctx)!;
+    // Benjamini–Hochberg over the two panels' tests, as the chart writes them.
+    const q = bhAdjust(own.tests!.map((test) => test.p));
+    expect(adjusted.tests!.map((test) => test.p)).toEqual(q);
+    expect(adjusted.tests!.map((test) => test.p)).not.toEqual(own.tests!.map((test) => test.p));
+    const pairs = describeLayoutBlock(item({ kind: "proportions", settings: { ...settings, comparisons: "pairwise", pAdjust: "chart" } }), fx.ctx)!;
+    expect(pairs.comparisons!.length).toBeGreaterThan(0);
+    expect(testSentence(pairs)).toContain("Pairs, Benjamini–Hochberg-adjusted over the chart:");
+    expect(testSentence(pairs)).not.toContain("Holm");
+  });
+
+  it("of a proportion boxplot with imported tests gives the imported pairs and where they were read from", () => {
+    const fx = fixture();
+    const importedTests = { file: "tests.csv", rows: [{ category: "CD4 SP", group1: "control", group2: "treated", p: 0.012 }] };
+    const source = describeLayoutBlock(item({ kind: "proportions", settings: { ...fx.settings, valueKind: "proportion", plotType: "box", selectedPops: [fx.cd4], test: true, importedTests } }), fx.ctx)!;
+    expect(source.comparisons).toEqual([{ panel: "CD4 SP", groupA: "control", groupB: "treated", name: "Imported", p: null, pAdjusted: 0.012, adjustment: "imported", source: "tests.csv" }]);
+    const sentence = testSentence(source);
+    expect(sentence).toContain("Pairs, adjusted p as read from tests.csv: CD4 SP, control against treated, p = 0.012.");
+    expect(sentence).not.toContain("No pair could be tested");
   });
 
   it("of a bar or point statistic chart names the mean and its error bar", () => {

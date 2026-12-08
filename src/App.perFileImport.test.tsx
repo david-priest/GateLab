@@ -625,7 +625,7 @@ describe("another sample's tree chosen for the viewed file, with that sample's o
     await act(async () => { row.click(); });
     for (let i = 0; i < 6; i++) await settle();
     // X.fcs gets D1's tree by choice, not its own sample's, and the dialog says so.
-    expect(modals()).toContain("These 3 files get one tree for the workspace, tailored per file where they differ: X.fcs, D1.fcs, D2.fcs. X.fcs gets \"D1.fcs\"'s tree by choice; each of the others gets its own sample's.");
+    expect(modals()).toContain("These 3 files get one tree for every file, tailored per file where they differ: X.fcs, D1.fcs, D2.fcs. X.fcs gets \"D1.fcs\"'s tree by choice; each of the others gets its own sample's.");
     expect(modals()).not.toContain("Each of these 3 files gets its own sample's tree");
     await confirmImport();
     expect(hint()).toMatch(/Imported one tree, "[^"]*", from X\.fcs for 3 files/);

@@ -266,6 +266,27 @@ describe("Gating tab with several plots", () => {
     expect(host.querySelector(".gl-plot-area > .gl-plot-peer-name")!.textContent).toBe(populationRow(false).querySelector(".pop-row-name")!.textContent);
   });
 
+  it("does not build again the other plots when the selected plot's population or gate is chosen", async () => {
+    await openFile();
+    await drawGateWithPopulation();
+    await addPlot();
+    // Plot 1 shows the new population; plot 2, selected, goes to all events: they differ.
+    act(() => populationRow(true).click());
+    await settle();
+    expect(selected().payload!.n_events).toBe(EVENTS);
+    const untouched = other(1).payload;
+    expect(untouched!.n_events).toBe(4);
+    act(() => populationRow(false).click());
+    await settle();
+    expect(selected().payload!.n_events).toBe(4);
+    expect(other(1).payload).toBe(untouched);
+    const gateId = selected().payload!.gates[0].gate_id;
+    act(() => selected().onGateSelect!(gateId));
+    await settle();
+    expect(selected().payload!.selected_gate_id).toBe(gateId);
+    expect(other(1).payload).toBe(untouched);
+  });
+
   it("gives a click in the population tree to the selected plot alone", async () => {
     await openFile();
     await addPlot();

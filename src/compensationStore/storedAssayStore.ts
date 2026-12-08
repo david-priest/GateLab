@@ -77,6 +77,40 @@ function installedColumns(sample: Sample, binding: PersistedCompensatedLayerBind
   return columns;
 }
 
+/** One workspace file as a bundle sees it: its FCS digest, the layer in use, and its event count. */
+export interface BundleSampleLayers {
+  readonly fcsDigest: string | null;
+  readonly inUseSignature: string | null;
+  readonly eventCount: number;
+}
+
+/**
+ * The stored layers a bundle writes, each once, with the index of the first file it belongs to.
+ * Files with identical bytes share a digest and so share their layers: a layer is written once,
+ * and not at all where any of those files is compensated with it (the assays section holds it).
+ */
+export function storedLayersForSamples(
+  layers: readonly StoredLayer[],
+  samples: readonly BundleSampleLayers[],
+): { layer: StoredLayer; sampleIndex: number }[] {
+  const inUse = new Set<string>();
+  for (const { fcsDigest, inUseSignature } of samples) {
+    if (fcsDigest && inUseSignature !== null) inUse.add(storedLayerKey(fcsDigest, inUseSignature));
+  }
+  const chosen = new Set<string>();
+  const out: { layer: StoredLayer; sampleIndex: number }[] = [];
+  samples.forEach(({ fcsDigest, eventCount }, sampleIndex) => {
+    if (!fcsDigest) return;
+    for (const layer of layers) {
+      const key = storedLayerKey(layer.fcsDigest, layer.bindingSignature);
+      if (layer.fcsDigest !== fcsDigest || layer.eventCount !== eventCount || inUse.has(key) || chosen.has(key)) continue;
+      chosen.add(key);
+      out.push({ layer, sampleIndex });
+    }
+  });
+  return out;
+}
+
 let diskNames = 0;
 
 export class StoredAssayStore {

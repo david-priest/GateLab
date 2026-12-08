@@ -7,6 +7,7 @@
 
 import { cellBoxStats, type CellValuesModel } from "../engine/cellValuesModel";
 import type { ProportionsModel } from "../engine/proportionsModel";
+import { perUnitProps } from "../engine/proportions";
 import type { ProportionsSettings } from "../engine/proportionsSettings";
 import { significantNumber } from "./compensationUiFormat";
 import { csvText } from "./StatsTab";
@@ -14,7 +15,7 @@ import { statisticChartFrame, statisticPoints } from "./StatisticChart";
 import type { CellReplicates, PlottingLevels } from "./CellValuesChart";
 import { PROPORTIONS_NO_FACTOR, PROPORTIONS_SAMPLE_FACTOR } from "../engine/proportionsSettings";
 import { columnValueOrder } from "../engine/levelOrder";
-import type { ComparisonOptions, PanelComparison, PanelOverallTest, PanelTests } from "./chart/chartComparisons";
+import type { ComparisonOptions, GroupChangeTest, PanelComparison, PanelOverallTest, PanelTests } from "./chart/chartComparisons";
 import { proportionPanelTests } from "./ProportionsChart";
 import { cellPanels, cellReplicateFrame } from "./CellValuesChart";
 
@@ -71,11 +72,14 @@ export function comparisonsDataTable(
 ): PlottingDataTable {
   const header = ["Population", ...(hasFacet ? [facetTitle ?? "Facet"] : []), "Group 1", "Group 2", "Test", "Statistic", "n 1", "n 2", "p", "Adjusted p"];
   const lead = (panel: (typeof panels)[number]) => [panel.population, ...(hasFacet ? [panel.facet ?? ""] : [])];
-  const overall = (test: PanelOverallTest) => [test.name, number(test.statistic), test.pairs ?? "", test.pairs ?? "", number(test.p), ""];
+  const overall = (test: PanelOverallTest) => [test.name, number(test.statistic), test.pairs ?? "", test.pairs ?? "", number(test.p), test.pAdjusted === undefined ? "" : number(test.pAdjusted)];
   const pair = (entry: PanelComparison) => [entry.groupA, entry.groupB, entry.test, entry.statistic === null ? "" : number(entry.statistic), entry.nA, entry.nB, entry.p === null ? "" : number(entry.p), entry.pAdjusted === null ? "" : number(entry.pAdjusted)];
+  // A group's changes from the baseline against 0: the group and its baseline, and the units changed as both n.
+  const change = (test: GroupChangeTest) => [test.group, test.baseline, "Wilcoxon signed-rank", test.statistic === null ? "" : number(test.statistic), test.n, test.n, test.p === null ? "" : number(test.p), test.pAdjusted === null ? "" : number(test.pAdjusted)];
   const rows = panels.flatMap((panel) => [
     ...(panel.tests?.overall ? [[...lead(panel), "", "", ...overall(panel.tests.overall)]] : []),
     ...(panel.tests?.pairs ?? []).map((entry) => [...lead(panel), ...pair(entry)]),
+    ...(panel.tests?.perGroup ?? []).map((test) => [...lead(panel), ...change(test)]),
   ]);
   return { header, rows };
 }
@@ -95,7 +99,10 @@ function rankIn(values: Iterable<string>, levels?: readonly string[]): (value: s
  * count" and "Whole percent (boxplot)" take each population with every event it holds, over the
  * same total, as the boxplot draws it. The two differ where a selected population holds events a
  * deeper selected one claims. A chart of each population's share of the total adds the file's
- * root population ("Total events") and the whole count over it.
+ * root population ("Total events") and the whole count over it. Where a replicate unit pools
+ * files, the rows are still per file, and a last column gives the unit's value as the boxplot,
+ * bars or points draw it: the unit's files pooled (their whole counts over their totals), which is
+ * not the mean of the files' whole percents.
  */
 export function proportionsDataTable(
   model: ProportionsModel,
@@ -121,7 +128,10 @@ export function proportionsDataTable(
     "Whole count",
     "Whole percent (boxplot)",
     ...(ofTotal ? ["Total events", "Whole percent of total"] : []),
+    ...(unitIsFile ? [] : [value === "count" ? "Unit count (boxplot)" : value === "total" ? "Unit percent of total (boxplot)" : "Unit percent (boxplot)"]),
   ];
+  // Each unit's pooled share as the boxplot draws it (perUnitProps), by unit, group and facet.
+  const unitShares = new Map<string, number[]>(unitIsFile ? [] : perUnitProps(model.perSample, model.catLevels.length, value).map((unit): [string, number[]] => [[unit.unit, unit.group, unit.facet ?? ""].join("\0"), unit.shares]));
   const facetRank = rankIn(model.perSample.map((row) => row.facet ?? ""), order.facets);
   const groupRank = rankIn(model.perSample.map((row) => row.group), order.groups);
   const perSample = [...model.perSample].sort((a, b) => facetRank(a.facet ?? "") - facetRank(b.facet ?? "") || groupRank(a.group) - groupRank(b.group));
@@ -146,6 +156,7 @@ export function proportionsDataTable(
       ...(ofTotal
         ? [row.totalCount ?? "", drawn && row.totalCount ? number(((row.popCounts?.[cat] ?? row.catCounts[cat] ?? 0) / row.totalCount) * 100) : ""]
         : []),
+      ...(unitIsFile ? [] : [unitValue(unitShares.get([row.unit, row.group, row.facet ?? ""].join("\0"))?.[cat], value)]),
       ];
     });
   });
@@ -156,12 +167,19 @@ export function proportionsDataTable(
     rows: rows.map((r) => (unitIsFile ? r.filter((_, i) => i !== 1) : r.filter((_, i) => i !== 0))),
     fileColumns: unitIsFile ? [0] : [],
   };
-  if (!tests || (tests.comparisons !== "pairwise" && !tests.paired)) return table;
+  if (!tests || (tests.comparisons !== "pairwise" && !tests.paired && !tests.imported && tests.pAdjust !== "chart" && !tests.change)) return table;
   const facets = model.hasFacet ? columnValueOrder(model.perSample.map((row) => row.facet ?? ""), order.facets) : [null];
-  const groups = columnValueOrder(model.perSample.map((row) => row.group), order.groups);
+  // With a change, the baseline group is not along x and has no test of its own.
+  const groups = columnValueOrder(model.perSample.map((row) => row.group).filter((group) => group !== tests.change?.group), order.groups);
   const byKey = proportionPanelTests(model, facets, groups, value, tests);
   const panels = facets.flatMap((facet, fi) => model.catLevels.map((population, ci) => ({ population, facet, tests: byKey.get(`p${fi}-${ci}`) })));
   return { ...table, comparisons: comparisonsDataTable(panels, model.hasFacet, titles.facet) };
+}
+
+/** A unit's pooled share as the boxplot draws it: a percentage, or events; empty where the unit draws none. */
+function unitValue(share: number | undefined, value: ProportionsSettings["proportionValue"]): string | number {
+  if (share === undefined || !Number.isFinite(share)) return "";
+  return value === "count" ? share : number(share * 100);
 }
 
 /** A proportion chart's counts as CSV text: {@link proportionsDataTable}. */

@@ -2491,6 +2491,17 @@ describe("LayoutTab pages hold what is exported", () => {
     expect(tab.hasAttribute("inert")).toBe(false);
   });
 
+  it("abandons an export, writing nothing, when the tab is left while it runs", async () => {
+    mount(fixture(), {}, null, {}, withItemBelowThePage());
+    await flush();
+    act(() => button("Export PDF").click());
+    // Another tab opened while the export waits for the page to draw: the Layout tab unmounts.
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(draws.exports).toHaveLength(0);
+  });
+
   it("acts on no key while an export runs, and gives the page its keyboard back after", async () => {
     const changes = mount(fixture(), {}, null, {}, withItemBelowThePage());
     await flush();

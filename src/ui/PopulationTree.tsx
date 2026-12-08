@@ -30,6 +30,7 @@ import { isCopyRef, type HierarchyRef } from "../engine/hierarchies";
 import { BranchIcon, ChevronIcon } from "./icons";
 import { populationColorOf } from "../engine/palettes";
 import { useGateColour, useGateInk, useGateSwatch } from "../plots/gateInk";
+import { storeCurrentProps } from "./storeCurrentProps";
 
 /**
  * The tree row: its name, how its files stand, and the ways back. Where an edit goes is each
@@ -51,9 +52,8 @@ export interface TreeControlsProps {
   onRename: () => void;
   /** Name every quadrant gate's four populations by a scheme. */
   onNameQuadrants?: (scheme: QuadrantNaming) => void;
-  /** A workspace saved with several trees: switch between them, and delete one, until one is left. */
-  onSwitchTree?: (id: string) => void;
-  onDeleteTree?: () => void;
+  /** Open the tree manager: the workspace's trees, which one is current, and their actions. */
+  onManageTrees?: () => void;
   checkedCount: number;
   /** How many files have tailored gates, for Revert all. */
   tailoredFiles: number;
@@ -136,21 +136,17 @@ function treeOfLive(hierarchies: readonly HierarchyRef[], activeId: string): Hie
 /** How the population tree's rows are edited: the Populations header's "?" hint. */
 export const POPULATION_TREE_HINT = "Click to select, Shift-click a range, Cmd/Ctrl-click to add or remove a row, Cmd/Ctrl-A every row; the selected rows are drawn together · Double-click a name to rename · Drag to move rows, Option-drag to copy them · ←/→ fold a branch, Option-click its triangle to fold every branch under it · Shift-click a gate to change/remove · + adds a gate";
 
-/** The one tree's row above the gate list: its name with a menu of the tree's actions, and a summary. */
+/** The current tree's row above the gate list: its name with a menu of the tree's actions, and a summary. */
 /**
  * The tree's own actions: rename it, name quadrant populations, the ways back (this file, its
- * group, the selected files, every file), using a copy's gates for what it follows, and, in an
- * old workspace with several trees, switching or deleting one. The Populations header's ⋯ menu
- * carries them now that the tree has no row of its own.
+ * group, the selected files, every file), using a copy's gates for what it follows, and the tree
+ * manager, where the workspace's trees are listed and one is made current. The Populations
+ * header's ⋯ menu carries them now that the tree has no row of its own.
  */
 export function treeMenuItems(state: CoreState, perFile: TreeControlsProps | undefined, t: Translate): MenuEntry[] {
   const hierarchies = state.hierarchies ?? [];
   const activeHierarchyId = state.active_hierarchy_id ?? hierarchies[0]?.id ?? "";
-  const templates = hierarchies.filter((hierarchy) => !isCopyRef(hierarchy));
   const tree = treeOfLive(hierarchies, activeHierarchyId);
-  // A workspace saved under the old model can hold several trees; they stay reachable, and
-  // deletable, until one is left. Nothing here makes a second one.
-  const legacy = templates.length > 1;
   const hasQuadrants = Object.values(state.gates).some((gate) => gate.gate_type === "quadrant");
   const namingTitle = t("Renames the four populations of every quadrant gate; the names shown in the Create quadrant gate dialog.");
   const revertItems = perFile
@@ -203,6 +199,9 @@ export function treeMenuItems(state: CoreState, perFile: TreeControlsProps | und
     : [];
   const items: MenuEntry[] = [
     { label: t("Rename the tree…"), className: "population-tree-rename", title: t("The tree is called {name}.", { name: tree?.name ?? "" }), onClick: () => perFile?.onRename() },
+    ...(perFile?.onManageTrees
+      ? [{ label: t("Trees…"), className: "population-tree-manage", title: t("Trees: make one current, add, duplicate, rename, export, import or delete one"), onClick: perFile.onManageTrees }]
+      : []),
     ...(perFile?.onNameQuadrants && hasQuadrants
       ? [
           { label: t("Name quadrant populations DN, DP, SP"), className: "population-tree-name-quadrants-dndp", title: namingTitle, onClick: () => perFile.onNameQuadrants?.("dndp") },
@@ -210,55 +209,25 @@ export function treeMenuItems(state: CoreState, perFile: TreeControlsProps | und
         ]
       : []),
     ...(revertItems.length ? ["separator" as const, ...revertItems] : []),
-    ...(legacy && perFile?.onSwitchTree
-      ? ["separator" as const, ...templates.filter((candidate) => candidate.id !== tree?.id).map((candidate) => ({
-          label: t("Switch to {name}", { name: candidate.name }),
-          className: "population-tree-switch",
-          onClick: () => perFile.onSwitchTree?.(candidate.id),
-        }))]
-      : []),
-    ...(legacy && perFile?.onDeleteTree
-      ? [{ label: t("Delete this tree…"), className: "population-tree-delete", danger: true, title: t("Its gates go with it; its files follow the tree that is left."), onClick: perFile.onDeleteTree }]
-      : []),
   ];
   return items;
-}
-
-/** In a workspace saved with several trees, which others are still here; null otherwise. */
-export function legacyTreeNote(state: CoreState, t: Translate): string | null {
-  const hierarchies = state.hierarchies ?? [];
-  const activeHierarchyId = state.active_hierarchy_id ?? hierarchies[0]?.id ?? "";
-  const templates = hierarchies.filter((hierarchy) => !isCopyRef(hierarchy));
-  if (templates.length <= 1) return null;
-  const tree = treeOfLive(hierarchies, activeHierarchyId);
-  return t("also here: {names} · switch or delete from the Populations ⋯ menu", { names: templates.filter((candidate) => candidate.id !== tree?.id).map((candidate) => candidate.name).join(", ") });
 }
 
 export function HierarchyControls({ state, perFile }: { state: CoreState; perFile?: TreeControlsProps }) {
   const { t } = useI18n();
   const hierarchies = state.hierarchies ?? [];
   const activeHierarchyId = state.active_hierarchy_id ?? hierarchies[0]?.id ?? "";
-  const templates = hierarchies.filter((hierarchy) => !isCopyRef(hierarchy));
   const tree = treeOfLive(hierarchies, activeHierarchyId);
-  const legacy = templates.length > 1;
   const items = treeMenuItems(state, perFile, t);
   return (
     <div className="population-tree-hierarchy">
       <div className="population-tree-hierarchy-row">
-        <span title={t("The workspace's one tree. Its populations and gates apply to every file; a file can tailor a gate's coordinates without leaving it.")}>
+        <span title={t("The current tree: every file is gated with it, and a file can tailor a gate's coordinates without leaving it.")}>
           {t("Tree")}
         </span>
         <MenuButton label={tree?.name ?? ""} className="population-tree-name-menu" items={items} />
         {perFile?.summary && <span className="population-tree-hierarchy-count" title={perFile.summary}>{perFile.summary}</span>}
       </div>
-      {legacy && (
-        <div
-          className="population-tree-hierarchy-row population-tree-legacy-note"
-          title={t("This workspace was saved with several trees. GateLab now keeps one per workspace: switch to another from the tree menu, or delete it there, until one is left.")}
-        >
-          {t("also here: {names} · switch or delete from the Populations ⋯ menu", { names: templates.filter((candidate) => candidate.id !== tree?.id).map((candidate) => candidate.name).join(", ") })}
-        </div>
-      )}
     </div>
   );
 }
@@ -944,7 +913,7 @@ export function PopulationTree({
           resetPointerDrag(event.currentTarget, event.pointerId);
         }}
       >
-        <span className="pop-row-name-col">
+        <span className="pop-row-name-col" {...storeCurrentProps()}>
           <TreeConnectors depth={depth} isLastPath={isLastPath} fill />
           {/* Below the root the triangle takes no width: its slot lies over the end of the
               connector's arm, so the arm meets the name, and showing the triangle (hover, focus,
@@ -1019,8 +988,8 @@ export function PopulationTree({
             >∩</span>
           ) : null}
         </span>
-        <span className="pop-row-gates-col">
-          <span className="pop-row-gates">
+        <span className="pop-row-gates-col" {...storeCurrentProps()}>
+          <span className="pop-row-gates" {...storeCurrentProps()}>
             {pop.gate_refs.map((ref, i) => {
               const gate = gates[ref.gate_id];
               if (!gate) return null;
