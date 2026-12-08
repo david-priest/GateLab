@@ -164,7 +164,7 @@ describe("importing a tree with several files loaded", () => {
     await importXml(GATING_ML_TWO);
     expect(target("viewed").disabled).toBe(true);
     expect(target("selected").disabled).toBe(true);
-    expect(host.textContent).toContain("Its structure differs from this workspace's tree");
+    expect(host.textContent).toContain("Its structure differs from the current tree");
     // Replacing is then the default, and the recommendation (David, 2026-09-29); it was Merge.
     expect(mode("replace").checked).toBe(true);
     expect(mode("merge").checked).toBe(false);

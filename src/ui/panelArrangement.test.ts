@@ -19,7 +19,7 @@ const value = (panel: P, dimension: string) => (dimension === "facet" ? panel.fa
 
 describe("arrangePanels", () => {
   it("wraps the panels in order, a set number to a row, never more columns than panels", () => {
-    expect(arrangePanels(panels, value, ["facet", "populations"], "", 3)).toEqual({ columns: 3, cells: panels });
+    expect(arrangePanels(panels, value, ["facet", "populations"], "", 3)).toEqual({ columns: 3, cells: panels, wrapped: true });
     expect(arrangePanels(panels, value, ["facet", "populations"], "", 12).columns).toBe(4);
     expect(arrangePanels(panels, value, ["facet", "populations"], "", 0).columns).toBe(1);
   });
@@ -65,7 +65,7 @@ describe("arrangePanels", () => {
   });
 
   it("wraps when the chosen dimension is not one the chart has", () => {
-    expect(arrangePanels(panels, value, ["populations"], "facet", 2)).toEqual({ columns: 2, cells: panels });
+    expect(arrangePanels(panels, value, ["populations"], "facet", 2)).toEqual({ columns: 2, cells: panels, wrapped: true });
   });
 });
 

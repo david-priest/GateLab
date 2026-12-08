@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CheckIcon, ChevronDownIcon } from "./icons";
 import { keyPlatform, platformKeys } from "./platformKeys";
+import { storeCurrentProps } from "./storeCurrentProps";
 
 export interface MenuItem {
   label: string;
@@ -158,6 +159,7 @@ export function MenuButton({ label, items, disabled = false, title, className, i
       ref={popover}
       id={menuId}
       role="menu"
+      {...storeCurrentProps()}
       aria-label={label}
       className="gl-menu-popover"
       hidden={!open}
@@ -176,7 +178,7 @@ export function MenuButton({ label, items, disabled = false, title, className, i
   );
 
   return (
-    <div ref={root} className={`gl-menu${className ? ` ${className}` : ""}`}>
+    <div ref={root} className={`gl-menu${className ? ` ${className}` : ""}`} {...storeCurrentProps()}>
       <button
         type="button"
         className={`gl-menu-trigger${open ? " is-open" : ""}${icon ? " gl-menu-trigger-icon" : ""}`}

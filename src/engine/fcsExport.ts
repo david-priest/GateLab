@@ -29,12 +29,28 @@
 //     matrix of the Compensation tab's profiles is not written (the source's is). A compensated or
 //     display export carries no matrix, since its values must not be compensated again, and every
 //     export says which assay it holds in GATELAB_ASSAY.
+//   • GATELAB_GATED_ON on a population's export: the layer its events were gated on (original, the
+//     file's or a workspace's spillover matrix, or a Compensation-tab profile), and, where a profile
+//     decided membership or gave the values, its hash and method in GATELAB_COMP_PROFILE and
+//     GATELAB_COMP_METHOD (layerKeywords).
 //   • TEXT in UTF-8, as FCS 3.1 requires; offsets are byte offsets of the encoded text.
 
 import type { Sample } from "./sample";
 import { parseSpilloverKeyword, statesLogAmplification, type NumericColumn } from "./fcs";
 
 export type FcsExportAssay = "original" | "compensated" | "display";
+
+/**
+ * The layer a population's events were gated on: "original" (stored values), "spillover" (the
+ * file's own $SPILLOVER or a matrix installed from a FlowJo workspace), "profile" (a Compensation-tab
+ * profile's layer), or "mixed" in a pooled file whose sources were gated on different layers.
+ */
+export const FCS_GATED_ON_KEYWORD = "GATELAB_GATED_ON";
+/** The sha256 hash of the profile that decided membership or gave the values written. */
+export const FCS_COMP_PROFILE_KEYWORD = "GATELAB_COMP_PROFILE";
+/** That profile's method: "nnls" or "matrix-inverse". */
+export const FCS_COMP_METHOD_KEYWORD = "GATELAB_COMP_METHOD";
+const LAYER_KEYWORDS = new Set([FCS_GATED_ON_KEYWORD, FCS_COMP_PROFILE_KEYWORD, FCS_COMP_METHOD_KEYWORD]);
 
 /** The FCS version every file written here states in its HEADER; the export dialog says it too. */
 export const FCS_EXPORT_VERSION = "3.1";
@@ -317,6 +333,8 @@ function exportSource(sample: Sample, indices: readonly number[], assay: FcsExpo
     const upper = key.toUpperCase();
     if (STRUCTURAL.has(upper) || SPILLOVER_KEYS.has(upper) || PEAK_KEYWORD.test(upper)) continue;
     if (upper === "$UNICODE" || upper === "$ORIGINALITY" || upper === "GATELAB_ASSAY" || upper === "GATELAB_SPILLOVER") continue;
+    // Said of the source's events, not of this export's (layerKeywords).
+    if (LAYER_KEYWORDS.has(upper)) continue;
     // FCS 2.0 $DFCiTOj, the compensation from parameter i into parameter j, names both by number:
     // written under the export's numbers when both are exported, and left out otherwise.
     const dfc = /^(\$?)DFC(\d+)TO(\d+)$/i.exec(key);
@@ -506,6 +524,31 @@ function assayKeywords(assay: FcsExportAssay, unmodified: boolean, sourceOrigina
 }
 
 /**
+ * Which layer decided an exported population's membership (`gated`: the export is of a population
+ * gated on the sample's active layer), and, when a compensation profile decided it or gave the
+ * values written, which profile. GATELAB_ASSAY says which values the file holds; this says which
+ * values the gates were tested on, which differ when, say, a population gated on an NNLS profile is
+ * written as original values. A Gating-ML file of gates drawn on a profile applies to the export
+ * whose GATELAB_ASSAY is "compensated" and whose GATELAB_COMP_PROFILE is that profile's hash
+ * (gatingmlExport.ts, GATELAB_COMPENSATION_TAG).
+ */
+function layerKeywords(sample: Sample, assay: FcsExportAssay, gated: boolean): [string, string][] {
+  const status = sample.compensatedLayerStatus();
+  const profile = status.state === "ready" && status.metadata.runtimeIdentity === "profile" ? status.metadata : null;
+  const onCompensated = sample.activeLayer === "compensated";
+  const out: [string, string][] = [];
+  if (gated) {
+    out.push([FCS_GATED_ON_KEYWORD, !onCompensated ? "original" : profile ? "profile" : "spillover"]);
+  }
+  // Display values are drawn from the active layer, as gating is.
+  const profileValues = assay === "compensated" || (assay === "display" && onCompensated);
+  if (profile && ((gated && onCompensated) || profileValues)) {
+    out.push([FCS_COMP_PROFILE_KEYWORD, profile.profileHash], [FCS_COMP_METHOD_KEYWORD, profile.method]);
+  }
+  return out;
+}
+
+/**
  * Export one population's events as an FCS file. Mirrors export_population_as_fcs for a
  * single sample: subset every stored channel's column by `mask` (event order preserved),
  * $PnN = original name, $PnS = the source's (or the user's rename).
@@ -534,6 +577,7 @@ export function exportPopulationFcs(
     datatype: double ? "D" : "F",
     keywords: [
       ...assayKeywords(assay, unmodified, sample.fcs.keywords["$ORIGINALITY"]),
+      ...layerKeywords(sample, assay, mask !== null),
       ...(source.spillover ? [["$SPILLOVER", source.spillover] as [string, string]] : []),
       ...(source.spillover && source.spilloverLabel ? [["GATELAB_SPILLOVER", source.spilloverLabel] as [string, string]] : []),
       ...source.fileKeywords,
@@ -634,6 +678,7 @@ export function exportPopulationFcsCombined(
 
   const refSet = new Set(refKeys);
   const parts: { source: ExportSource; keep: number[] }[] = [];
+  const layers: [string, string][][] = [];
 
   for (let sampleIndex = 0; sampleIndex < samples.length; sampleIndex++) {
     const { sample, mask, name } = samples[sampleIndex];
@@ -669,6 +714,7 @@ export function exportPopulationFcsCombined(
     for (let i = 0; i < n; i++) if (mask[i]) keep.push(i);
     if (keep.length === 0) continue;
     parts.push({ source: exportSource(sample, idxByRef as number[], assay), keep });
+    layers.push(layerKeywords(sample, assay, true));
   }
 
   const double = assay !== "display" &&
@@ -712,10 +758,19 @@ export function exportPopulationFcsCombined(
   const spillover = parts.every(({ source }) => source.spillover === ref.spillover) ? ref.spillover : null;
   const spilloverLabel = spillover && parts.every(({ source }) => source.spilloverLabel === ref.spilloverLabel) ? ref.spilloverLabel : null;
 
+  // One layer for the pooled file only when every source was gated on it; a profile is named only
+  // when every source's is the same one.
+  const gatedOn = new Set(layers.map((list) => list.find(([k]) => k === FCS_GATED_ON_KEYWORD)?.[1]));
+  const layerKw: [string, string][] = [
+    [FCS_GATED_ON_KEYWORD, gatedOn.size === 1 ? [...gatedOn][0]! : "mixed"],
+    ...sameEverywhere(layers.map((list) => list.filter(([k]) => k !== FCS_GATED_ON_KEYWORD))),
+  ];
+
   return writeFcs(columns, channels, {
     datatype: double ? "D" : "F",
     keywords: [
       ...assayKeywords(assay, false),
+      ...layerKw,
       ...(spillover ? [["$SPILLOVER", spillover] as [string, string]] : []),
       ...(spilloverLabel ? [["GATELAB_SPILLOVER", spilloverLabel] as [string, string]] : []),
       ...sameEverywhere(parts.map(({ source }) => source.fileKeywords)),

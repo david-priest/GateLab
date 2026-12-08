@@ -859,14 +859,20 @@ describe("Sample explicit assay layers", () => {
       },
     };
 
-    expect(() => exportGatingML({
+    const opts = {
       gates: { [gate.gate_id]: gate },
       gate_order: [gate.gate_id],
       populations,
       root_population_id: "root",
       sample,
-      format: "standard",
-    })).toThrow("uploaded or edited compensation profile");
+      format: "standard" as const,
+    };
+    expect(() => exportGatingML(opts)).toThrow("compensation profile flow-profile-a (matrix-inverse), which Gating-ML cannot state");
+    // Acknowledged, it is written for the profile's compensated FCS: never "FCS", never the file's matrix.
+    const xml = exportGatingML({ ...opts, acknowledgeProfileCompensation: true });
+    expect(xml).not.toMatch(/compensation-ref="(FCS|Spill_\d+)"/);
+    expect(xml).not.toContain("spectrumMatrix");
+    expect(xml).toContain("<gatelab_compensation>");
   });
 
   it("rejects malformed replacements transactionally", () => {

@@ -200,7 +200,7 @@ describe("Plotting tab: channel per cell", () => {
     expect(labelled("Show replicate points").disabled).toBe(true);
     expect([...host.querySelectorAll<HTMLInputElement>('input[name="prop-type"]')].map((input) => input.parentElement!.textContent)).toEqual(["Violin", "Boxplot", "Split violin", "Ridgelines"]);
     act(() => radio("prop-value", 0).click());
-    expect([...host.querySelectorAll<HTMLInputElement>('input[name="prop-type"]')].map((input) => input.parentElement!.textContent)).toEqual(["Stacked bar", "Boxplot", "Bar", "Points"]);
+    expect([...host.querySelectorAll<HTMLInputElement>('input[name="prop-type"]')].map((input) => input.parentElement!.textContent)).toEqual(["Stacked bar", "Boxplot", "Bar", "Points", "Lines", "Donut"]);
     expect(radio("prop-type", 0).checked).toBe(true);
     expect(host.querySelectorAll("#gl-prop-svg path.gl-prop-mark")).toHaveLength(0);
   });
@@ -300,7 +300,11 @@ describe("Plotting tab: panel arrangement", () => {
     restorePlottingState({ "prop.panelsPerRow": 1 });
     mount(fx);
     chooseCells();
-    expect(grid()).toBe("repeat(1, max-content)");
+    // One to a row: a row each, its panel at its own width.
+    expect(grid()).toBe("max-content");
+    const rows = [...host.querySelectorAll("#gl-prop-svg .gl-prop-panels > .gl-prop-panel-row")];
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.every((row) => row.querySelectorAll("svg.gl-prop-panel").length === 1)).toBe(true);
     // Facet by file: a panel per file and condition, D1 only in control and D2 only in treated.
     choose("Facet", "__sample__");
     // The facet and the groups are the panels' dimensions, wrapped until one is put on Columns.

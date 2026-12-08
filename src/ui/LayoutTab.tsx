@@ -125,6 +125,7 @@ import { arrangeUnits, distributeItems, groupItems, ungroupItems, type AlignHow,
 import { addItemOnPage, addPagesToHoldItems, alignOnTheirPage, fitItemsToTheirPages, fitPageToShownContent, itemsOffPages, largestMarginMm, nextItemFrame, pageOriginAt, pageWithRoom } from "./layoutPlacement";
 import { useI18n } from "./i18n";
 import { hostWords } from "./hostWording";
+import { currentTreeHierarchies, otherTreeOf } from "./currentTrees";
 import { historyShortcutAction } from "./historyShortcuts";
 import { NumberField } from "./NumberField";
 import { FigureStyleFollow, useFigureLayoutFields } from "./figureStyle";
@@ -592,7 +593,9 @@ function LayoutPlotSurface({
   // A chart, a figure and a Plotting chart have surfaces of their own; this one takes plots and strategies.
   const recipe = item.recipe as Exclude<LayoutRecipe, LayoutChartRecipe | LayoutFigureRecipe | LayoutProportionsRecipe | LayoutImageWallRecipe | LayoutCellPanelRecipe | LayoutShapeRecipe | import("../engine/placedImageBlock").LayoutPlacedImageRecipe>;
   const styleKey = JSON.stringify(style);
-  const trees = useMemo(() => figureHierarchies(activeState), [activeState]);
+  // A population of a tree that is not current is not looked for in the files' trees (currentTrees.ts).
+  const fileTrees = [...new Set(samples.map((view) => view.tree.id))].sort().join("\n");
+  const trees = useMemo(() => currentTreeHierarchies(activeState, fileTrees.split("\n")), [activeState, fileTrees]);
   const source =
     recipe.kind === "text"
       ? null
@@ -636,6 +639,8 @@ function LayoutPlotSurface({
   const missingPopulationName = resolvedPopulation.missing
     ? (templateSource?.tree.populations[recipe.kind === "text" ? "" : recipe.populationId]?.name ?? "the population")
     : null;
+  // A block made on a tree that is not the current one says which tree it is from.
+  const otherTree = resolvedPopulation.missing && recipe.kind !== "text" ? otherTreeOf(activeState, recipe.populationId) : null;
 
   // The title as drawn, resolved here so the effect below keys on the words and not on the
   // describe callback's identity: the plot is drawn again when its template, file or population
@@ -668,7 +673,9 @@ function LayoutPlotSurface({
       // when it has none; its first population alone missing is no reason to draw nothing.
       const grid = recipe.kind === "strategy" && !!recipe.populationIds?.length;
       if (!grid && (missingPopulationName || !population)) {
-        host.textContent = missingPopulationName
+        host.textContent = otherTree !== null
+          ? `Made on the tree "${otherTree}", which is not the current tree; make it current to draw this plot.`
+          : missingPopulationName
           ? `${source.name} has no population corresponding to ${missingPopulationName}.`
           : "The referenced population is unavailable.";
         host.className = "gl-layout-plot-host is-missing";
@@ -1016,6 +1023,7 @@ function LayoutPlotSurface({
     state.root_population_id,
     populationId,
     missingPopulationName,
+    otherTree,
     canvasScale,
     drawnTitle,
     memberViews,
@@ -1570,6 +1578,13 @@ export function LayoutTab({
   // What had the keyboard when an export began: the tab is inert while it runs, which takes the
   // focus away, and it is given back when the export ends (to the page, if that element is gone).
   const exportFocusRef = useRef<Element | null | undefined>(undefined);
+  // False once the tab is unmounted (another tab opened while an export runs): the export, which
+  // reads the page as it is drawn, is then abandoned rather than written from a page that is gone.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const startExporting = (value: boolean) => {
     if (value) {
       exportFocusRef.current = document.activeElement;
@@ -1616,6 +1631,10 @@ export function LayoutTab({
     [files],
   );
   const trees = useMemo(() => figureHierarchies(state), [state]);
+  // Plots and strategies read the current tree, never a population of another tree (currentTrees.ts);
+  // figures keep every tree, to tell a population of another tree from one a file lacks.
+  const fileTrees = [...new Set(samples.map((view) => view.tree.id))].sort().join("\n");
+  const plotTrees = useMemo(() => currentTreeHierarchies(state, fileTrees.split("\n")), [state, fileTrees]);
   /** The per-file sources are prepared off the render path; until then nothing can be placed. */
   const ready = files.length === 0 || (sourceResult.current && sourceResult.pending === 0);
   const ownUndoRef = useRef<LayoutWorkspace[]>([]);
@@ -1669,7 +1688,7 @@ export function LayoutTab({
     let populationId = recipe.populationId;
     if (view) {
       const templateTreeId = templateSampleId && templateSampleId !== recipe.sampleId ? samples.find(({ id }) => id === templateSampleId)?.tree.id : undefined;
-      const resolved = resolvePopulationInTree(recipe.populationId, view.tree, trees, templateTreeId);
+      const resolved = resolvePopulationInTree(recipe.populationId, view.tree, plotTrees, templateTreeId);
       if (!resolved.missing) populationId = resolved.id;
     }
     const population = view?.tree.populations[populationId];
@@ -1679,11 +1698,11 @@ export function LayoutTab({
     const overlayTreeId = templateSampleId && templateSampleId !== recipe.sampleId ? samples.find(({ id }) => id === templateSampleId)?.tree.id : undefined;
     const overlaid = recipe.kind !== "strategy" && recipe.populationIds && recipe.populationIds.length > 1 && view
       ? recipe.populationIds.flatMap((asked) => {
-          const found = resolvePopulationInTree(asked, view.tree, trees, overlayTreeId);
+          const found = resolvePopulationInTree(asked, view.tree, plotTrees, overlayTreeId);
           const named = found.missing ? undefined : view.tree.populations[found.id];
           if (!named) return [];
           const count = pool
-            ? resolvePoolMembers({ ...recipe, populationId: asked }, samples, trees, templateSampleId ? samples.find(({ id }) => id === templateSampleId)?.tree.id : undefined)
+            ? resolvePoolMembers({ ...recipe, populationId: asked }, samples, plotTrees, templateSampleId ? samples.find(({ id }) => id === templateSampleId)?.tree.id : undefined)
                 .members.reduce((total, member) => total + (member.gating.stats.event_count[member.populationId] ?? 0), 0)
             : (view.derived.stats.event_count[found.id] ?? 0);
           return [{ name: named.name, count }];
@@ -1695,7 +1714,7 @@ export function LayoutTab({
       // A pool reads as its files: how many, the metadata they share, and the population's
       // events over all of them.
       const poolTreeId = templateSampleId ? samples.find(({ id }) => id === templateSampleId)?.tree.id : undefined;
-      const members = recipe.kind === "strategy" ? drawnStrategyPool(recipe, samples, trees, poolTreeId).drawn : resolvePoolMembers(recipe, samples, trees, poolTreeId).members;
+      const members = recipe.kind === "strategy" ? drawnStrategyPool(recipe, samples, plotTrees, poolTreeId).drawn : resolvePoolMembers(recipe, samples, plotTrees, poolTreeId).members;
       const pooledCount = members.reduce((total, member) => total + (member.gating.stats.event_count[member.populationId] ?? 0), 0);
       const poolName = recipe.kind === "strategy" && members.length !== pool.length ? `${members.length} of ${pool.length} files` : `${pool.length} files`;
       // A pool drawn for a metadata value is named by the value; a hand-picked one by its size.
@@ -1717,7 +1736,7 @@ export function LayoutTab({
       typeof count === "number" ? count : undefined,
       populationMetadata,
     ));
-  }, [files, samples, state, populationMetadata, trees, metadataById, units, groups, fileGroups]);
+  }, [files, samples, state, populationMetadata, plotTrees, metadataById, units, groups, fileGroups]);
   const pages: ExpandedPage[] = useMemo(
     () => (activeSheet ? withoutHiddenItems(expandLayoutSheet(activeSheet, units, describePlot), activeSheet) : []),
     [activeSheet, units, describePlot],
@@ -2351,12 +2370,12 @@ export function LayoutTab({
     const recipe = selectedItem?.recipe;
     if (!recipe || !isPlotLikeRecipe(recipe) || recipe.kind === "strategy" || !recipe.pool) return null;
     const templateTreeId = selectedPageItem?.templateSampleId ? samples.find(({ id }) => id === selectedPageItem.templateSampleId)?.tree.id : undefined;
-    const { members, leftOut } = resolvePoolMembers(recipe, samples, trees, templateTreeId);
+    const { members, leftOut } = resolvePoolMembers(recipe, samples, plotTrees, templateTreeId);
     const omittedGates = recipe.kind === "biplot" && recipe.yChannel && members.length > 1
-      ? pooledGateAgreement(trees, members.map((member) => member.tree.id), recipe.xChannel, recipe.yChannel).omitted.map((gate) => gate.name)
+      ? pooledGateAgreement(plotTrees, members.map((member) => member.tree.id), recipe.xChannel, recipe.yChannel).omitted.map((gate) => gate.name)
       : [];
     return { pooled: members.length, total: recipe.pool.sampleIds.length, leftOut, omittedGates };
-  }, [selectedItem, selectedPageItem, samples, trees]);
+  }, [selectedItem, selectedPageItem, samples, plotTrees]);
   /** What the selected item draws on the page shown, when it follows the iteration: the inspector edits the template, and this says what the page made of it. */
   const selectedPageNote = useMemo<string | null>(() => {
     const recipe = selectedPageItem?.recipe;
@@ -2369,10 +2388,10 @@ export function LayoutTab({
     if (recipe.kind === "strategy") return t("This page is {value}: a strategy is drawn for one file, {file}, not pooled.", { value: unit.name, file: fileName(recipe.sampleId) });
     if (!recipe.pool) return t("This page is {value}: {file} alone.", { value: unit.name, file: fileName(recipe.sampleId) });
     const templateTreeId = selectedPageItem.templateSampleId ? samples.find(({ id }) => id === selectedPageItem.templateSampleId)?.tree.id : undefined;
-    const { members, leftOut } = resolvePoolMembers(recipe, samples, trees, templateTreeId);
+    const { members, leftOut } = resolvePoolMembers(recipe, samples, plotTrees, templateTreeId);
     return t("This page is {value}: {n} of {m} files pooled", { value: unit.name, n: members.length, m: recipe.pool.sampleIds.length })
       + (leftOut.length ? ` · ${t("Not pooled: {files}", { files: leftOut.map((entry) => `${entry.name} (${entry.reason})`).join(", ") })}` : "");
-  }, [selectedPageItem, units, files, samples, trees, t]);
+  }, [selectedPageItem, units, files, samples, plotTrees, t]);
 
   const removeItems = (ids: readonly string[]) => {
     mutateActiveSheet((sheet) => {
@@ -2833,6 +2852,7 @@ export function LayoutTab({
         // Also for a sheet of one page: a plot drawn again a moment ago (a style change, a sheet
         // just shown) is waited for, not written half drawn.
         if (!(await settleRender())) unfinished = true;
+        if (!mountedRef.current) return;
         // A page of an iteration is named, in a zip, by what it is drawn for.
         const label = pages[index]?.units.length === 1 ? pages[index].units[0].name : undefined;
         // The zoom as the page is drawn now, not as it was when the export was clicked.
@@ -3901,7 +3921,7 @@ export function LayoutTab({
                         <LayoutOverlayPicker
                           populations={selectedPopulations}
                           tree={selectedSource.tree}
-                          chosen={new Set((selectedItem.recipe.populationIds ?? []).map((id) => resolvePopulationInTree(id, selectedSource.tree, trees).id))}
+                          chosen={new Set((selectedItem.recipe.populationIds ?? []).map((id) => resolvePopulationInTree(id, selectedSource.tree, plotTrees).id))}
                           onChange={(populationIds) =>
                             updateSelectedRecipe((recipe) => {
                               if (recipe.kind !== "biplot" && recipe.kind !== "histogram") return recipe;

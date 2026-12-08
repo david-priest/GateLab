@@ -206,7 +206,7 @@ describe("opening a FlowJo workspace over a workspace whose tree differs", () =>
     expect(host.textContent).toContain("All 2 files");
     expect(target("viewed")!.disabled).toBe(true);
     expect(target("selected")!.disabled).toBe(true);
-    expect(host.textContent).toContain("Its structure differs from this workspace's tree");
+    expect(host.textContent).toContain("Its structure differs from the current tree");
     // The default was Merge, marked recommended, which hangs the FlowJo tree beneath the CyTOF one.
     expect(mode("replace")!.checked).toBe(true);
     expect(mode("merge")!.checked).toBe(false);

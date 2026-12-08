@@ -12,6 +12,7 @@ import { proportionsFactorTitle } from "./PlottingTab";
 import { arrangeStatisticPanels, statisticChannelsFrame, statisticChartFrame } from "./StatisticChart";
 import { columnValueOrder } from "../engine/levelOrder";
 import { chartXAxis } from "./chart/chartXAxis";
+import { isCompositionChart } from "./chart/compositionChart";
 
 export interface PlottingPanelBlock {
   panel: LayoutProportionsPanel;
@@ -84,7 +85,7 @@ export function plottingPanelBlocks(
     return cellsOf(arrangeCellPanels(shown, chartXAxis(settings), cellModel.hasFacet, settings, {}, keys), (panel) => selector(panel, cellModel.hasFacet));
   }
   if (!model) return [];
-  const plotType = settings.plotType === "stacked" ? "stacked" : "box";
+  const plotType = isCompositionChart(settings.plotType) ? "stacked" : "box";
   const facets = model.hasFacet ? columnValueOrder(model.perSample.map((s) => s.facet ?? ""), order.facets) : [null];
   const list: PanelValues[] = plotType === "box"
     ? facets.flatMap((facet) => model.catLevels.map((population, cat) => ({ facet, group: null, population, populationId: model.levels?.[cat]?.popId ?? null })))

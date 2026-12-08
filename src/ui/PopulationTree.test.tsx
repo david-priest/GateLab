@@ -736,8 +736,7 @@ describe("the tree row", () => {
     sourceLabel: "the tree",
     fileTailored: false,
     onRename: vi.fn(),
-    onSwitchTree: vi.fn(),
-    onDeleteTree: vi.fn(),
+    onManageTrees: vi.fn(),
     checkedCount: 3,
     tailoredFiles: 0,
     onRevertFile: vi.fn(),
@@ -749,7 +748,7 @@ describe("the tree row", () => {
   });
   const item = (cls: string) => host.querySelector<HTMLButtonElement>(`.population-tree-hierarchy .${cls}`);
 
-  it("names the one tree, offers Rename, and nothing that would make a second tree", () => {
+  it("names the current tree, offers Rename, and makes no other tree from the row itself", () => {
     const { state, derived } = makeInteractionFixture();
     const perFile = controls();
     act(() => root.render(<PopulationTree state={state} derived={derived} dispatch={vi.fn()} perFile={perFile} />));
@@ -855,21 +854,22 @@ describe("the tree row", () => {
     expect(item("population-tree-revert-checked")!.disabled).toBe(false); // the confirmation says which change
   });
 
-  it("keeps the trees of an older workspace reachable, and deletable, until one is left", () => {
+  it("with several trees, names the current one and leaves the others to the tree manager", () => {
     const { state, derived } = makeInteractionFixture();
     state.hierarchies = [{ id: "main", name: "Scheme A" }, { id: "h2", name: "Scheme B" }];
     state.active_hierarchy_id = "main";
     const perFile = controls();
     act(() => root.render(<PopulationTree state={state} derived={derived} dispatch={vi.fn()} perFile={perFile} />));
     expect(host.querySelector(".population-tree-name-menu")!.textContent).toContain("Scheme A");
-    expect(host.querySelector(".population-tree-legacy-note")!.textContent).toBe("also here: Scheme B · switch or delete from the Populations ⋯ menu");
+    expect(host.querySelectorAll(".population-tree-hierarchy-row")).toHaveLength(1);
+    expect(host.textContent).not.toContain("also here");
     expect(host.querySelector(".population-tree-hierarchy-count")!.textContent).toBe("3 files · all following");
-    const sw = item("population-tree-switch")!;
-    expect(sw.textContent).toBe("Switch to Scheme B");
-    act(() => sw.click());
-    expect(perFile.onSwitchTree).toHaveBeenCalledWith("h2");
-    act(() => item("population-tree-delete")!.click());
-    expect(perFile.onDeleteTree).toHaveBeenCalledTimes(1);
+    expect(item("population-tree-switch")).toBeNull();
+    expect(item("population-tree-delete")).toBeNull();
+    const manage = item("population-tree-manage")!;
+    expect(manage.textContent).toBe("Trees…");
+    act(() => manage.click());
+    expect(perFile.onManageTrees).toHaveBeenCalledTimes(1);
   });
 
   it("rings the badge of a gate the copy has tailored", () => {

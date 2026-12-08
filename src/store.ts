@@ -472,6 +472,22 @@ export type Action =
   | { type: "unlinkHierarchy"; id: string }
   | { type: "renameHierarchy"; id: string; name: string }
   | { type: "deleteHierarchy"; id: string }
+  /**
+   * Make a tree the current one: every file is gated with it from now on, each with its own
+   * tailoring of that tree where it has any, and the tree it leaves keeps the tailoring it had.
+   * One undo entry.
+   */
+  | { type: "makeCurrentHierarchy"; id: string }
+  /**
+   * Add a tree, with any group trees and file copies that belong to it, without making it
+   * current: a new tree, a duplicate (duplicateHierarchyFamily) or a suggested one.
+   */
+  | { type: "addHierarchyFamily"; template: StoredHierarchy; copies?: StoredHierarchy[] }
+  /**
+   * Delete a tree with every group tree and file copy that belongs to it. The last tree stays;
+   * deleting the current tree makes the first of the others current. One undo entry.
+   */
+  | { type: "deleteHierarchyFamily"; id: string }
   | { type: "duplicateSelectedPopulations"; popIds: string[] }
   | { type: "deleteGates"; gateIds: string[] }
   | { type: "clearGateSelection" }
@@ -619,10 +635,13 @@ function propagateToLockedCopies(before: CoreState, after: CoreState): CoreState
  */
 function dropOrphanCopies(state: CoreState): CoreState {
   const assigned = state.file_hierarchies;
+  // Only within one tree: a file's copy of a tree that is not the current one is that tree's
+  // tailoring for the file, kept for when the tree is made current again (makeCurrentHierarchy).
   const orphans = state.hierarchies.filter((h) =>
     h.owner_sample_id !== undefined &&
     assigned[h.owner_sample_id] !== undefined &&
     assigned[h.owner_sample_id] !== h.id &&
+    familyOf(state, assigned[h.owner_sample_id]) === familyOf(state, h.id) &&
     !state.hierarchies.some((other) => other.source_hierarchy_id === h.id));
   if (!orphans.length) return state;
   const orphanIds = new Set(orphans.map((h) => h.id));
@@ -755,12 +774,127 @@ function templateOfRef(state: CoreState, id: string): HierarchyRef | null {
   return cur;
 }
 
+/** The tree a hierarchy belongs to: itself, or for a group's tree or a file's copy the tree it follows. */
+function familyOf(state: CoreState, id: string): string {
+  return templateOfRef(state, id)?.id ?? id;
+}
+
+/**
+ * The current tree: the one every file is gated with, each through its own tailoring where it
+ * has any. A workspace may hold several trees; the others are kept with their tailoring until one
+ * of them is made current (makeCurrentHierarchy).
+ */
+export function currentHierarchyId(state: Pick<CoreState, "hierarchies" | "active_hierarchy_id">): string {
+  return familyOf(state as CoreState, state.active_hierarchy_id);
+}
+
+/**
+ * The current tree of a workspace's gating as loadWorkspace opens it: the tree its active
+ * hierarchy belongs to, the first listed when that is not listed, the default for none listed.
+ */
+export function openedHierarchyId(gating: { hierarchies?: HierarchyRef[]; active_hierarchy_id?: string }): string {
+  const hierarchies = gating.hierarchies?.length ? gating.hierarchies : [{ id: DEFAULT_HIERARCHY_ID, name: DEFAULT_HIERARCHY_NAME }];
+  const active = gating.active_hierarchy_id && hierarchies.some((h) => h.id === gating.active_hierarchy_id) ? gating.active_hierarchy_id : hierarchies[0].id;
+  return currentHierarchyId({ hierarchies, active_hierarchy_id: active });
+}
+
+/** A group's working tree under the current tree; every tree has its own for each group. */
+export function groupTreeRef(state: CoreState, groupId: string): HierarchyRef | undefined {
+  const current = currentHierarchyId(state);
+  return state.hierarchies.find((h) => h.owner_group_id === groupId && familyOf(state, h.id) === current);
+}
+
 /** A hierarchy's tree, live or parked. */
 function treeOfId(state: CoreState, id: string): StoredHierarchy | null {
   const ref = state.hierarchies.find((h) => h.id === id);
   if (!ref) return null;
   if (id === state.active_hierarchy_id) return storeHierarchy(ref, state);
   return state.stored_hierarchies[id] ?? null;
+}
+
+/** A locked copy of `template` for a group, as addGroup makes one: the group's own gates under that tree. */
+function groupTreeOf(template: StoredHierarchy, groupId: string, name: string): StoredHierarchy | null {
+  if (!template.root_population_id) return null;
+  const clone = cloneHierarchyTree(template.populations, template.root_population_id, template.gates, template.gate_order);
+  return {
+    id: newHierarchyId(),
+    name,
+    owner_group_id: groupId,
+    structure_locked: true,
+    source_hierarchy_id: template.id,
+    source_gate_ids: invertMap(clone.gateIdMap),
+    source_population_ids: invertMap(clone.idMap),
+    gates: clone.gates,
+    gate_order: clone.gate_order,
+    populations: clone.populations,
+    root_population_id: clone.root_population_id,
+    active_population_id: clone.root_population_id,
+    selected_pop_ids: [],
+  };
+}
+
+/**
+ * A duplicate of a tree with everything that belongs to it: the tree under fresh ids, and each
+ * group's tree and each file's copy of it under fresh ids too, following the duplicate as the
+ * originals follow the original, so the duplicate gates every file as the original does. Nothing
+ * is added to the state; addHierarchyFamily takes the result. Null for anything but a tree.
+ */
+export function duplicateHierarchyFamily(state: CoreState, id: string, name: string): { template: StoredHierarchy; copies: StoredHierarchy[] } | null {
+  const ref = state.hierarchies.find((h) => h.id === id);
+  const source = ref && !isCopyRef(ref) ? treeOfId(state, id) : null;
+  if (!ref || !source?.root_population_id) return null;
+  const cloneOf = (tree: StoredHierarchy) => cloneHierarchyTree(tree.populations, tree.root_population_id!, tree.gates, tree.gate_order);
+  const top = cloneOf(source);
+  const template: StoredHierarchy = {
+    id: newHierarchyId(),
+    name: name.trim() || DEFAULT_HIERARCHY_NAME,
+    gates: top.gates,
+    gate_order: top.gate_order,
+    populations: top.populations,
+    root_population_id: top.root_population_id,
+    active_population_id: (source.active_population_id && top.idMap[source.active_population_id]) || top.root_population_id,
+    selected_pop_ids: [],
+  };
+  // Old id → what it became, so a copy made after its source is pointed at the source's duplicate.
+  const made = new Map<string, { id: string; gateIdMap: Record<string, string>; idMap: Record<string, string> }>([
+    [id, { id: template.id, gateIdMap: top.gateIdMap, idMap: top.idMap }],
+  ]);
+  const through = (map: Record<string, string> | undefined, own: Record<string, string>, theirs: Record<string, string>) =>
+    Object.fromEntries(Object.entries(map ?? {}).flatMap(([o, s]) => (own[o] && theirs[s] ? [[own[o], theirs[s]]] : [])));
+  const copies: StoredHierarchy[] = [];
+  let pending = state.hierarchies.filter((h) => h.id !== id && isCopyRef(h) && familyOf(state, h.id) === id);
+  while (pending.length) {
+    const ready = pending.filter((h) => h.source_hierarchy_id && made.has(h.source_hierarchy_id));
+    if (!ready.length) break;
+    for (const h of ready) {
+      const tree = treeOfId(state, h.id);
+      const src = made.get(h.source_hierarchy_id!)!;
+      // A copy with no tree, or whose own source had none, is left out, and so is what follows it.
+      if (!src.id || !tree?.root_population_id) { made.set(h.id, { id: "", gateIdMap: {}, idMap: {} }); continue; }
+      const c = cloneOf(tree);
+      const copy: StoredHierarchy = withSwitchedOn({
+        id: newHierarchyId(),
+        // A copy named after the tree ("D2.fcs · Main") is named after the duplicate.
+        name: h.name.endsWith(ref.name) ? `${h.name.slice(0, h.name.length - ref.name.length)}${template.name}` : h.name,
+        ...(h.owner_sample_id ? { owner_sample_id: h.owner_sample_id } : {}),
+        ...(h.owner_group_id ? { owner_group_id: h.owner_group_id } : {}),
+        ...(h.structure_locked !== undefined ? { structure_locked: h.structure_locked } : {}),
+        source_hierarchy_id: src.id,
+        source_gate_ids: through(tree.source_gate_ids, c.gateIdMap, src.gateIdMap),
+        source_population_ids: through(tree.source_population_ids, c.idMap, src.idMap),
+        gates: c.gates,
+        gate_order: c.gate_order,
+        populations: c.populations,
+        root_population_id: c.root_population_id,
+        active_population_id: c.root_population_id,
+        selected_pop_ids: [],
+      }, switchedOnGateIds(tree).flatMap((g) => (c.gateIdMap[g] ? [c.gateIdMap[g]] : [])));
+      copies.push(copy);
+      made.set(h.id, { id: copy.id, gateIdMap: c.gateIdMap, idMap: c.idMap });
+    }
+    pending = pending.filter((h) => !made.has(h.id));
+  }
+  return { template, copies };
 }
 
 /** Whether a copy's every gate still has its source's coordinates. */
@@ -779,7 +913,7 @@ function copyFollows(copy: StoredHierarchy, source: StoredHierarchy): boolean {
  * goes, and the file follows the new source. Membership is recorded alongside.
  */
 function moveFilesToGroup(state: CoreState, fileIds: readonly string[], groupId: string | null): CoreState {
-  const groupCopyRef = groupId ? state.hierarchies.find((h) => h.owner_group_id === groupId) : undefined;
+  const groupCopyRef = groupId ? groupTreeRef(state, groupId) : undefined;
   if (groupId && !groupCopyRef) return state;
   let next = state;
   const assignments: Record<string, string> = {};
@@ -831,6 +965,46 @@ function moveFilesToGroup(state: CoreState, fileIds: readonly string[], groupId:
   if (Object.keys(assignments).length) next = reduceCore(next, { type: "assignFileHierarchies", assignments, silent: true });
   if (next === state) return state;
   return { ...next, gate_version: state.gate_version + 1, tree_version: state.tree_version + 1 };
+}
+
+/**
+ * A group's trees under the trees that are not current, removed with the group. A file's copy
+ * that followed one goes with it where it tailored nothing, and is otherwise re-based onto the
+ * tree itself with its ids kept, as moveFilesToGroup does under the current tree.
+ */
+function withoutGroupTreesElsewhere(state: CoreState, groupId: string, keepId: string): CoreState {
+  const elsewhere = state.hierarchies.filter((h) => h.owner_group_id === groupId && h.id !== keepId && h.id !== state.active_hierarchy_id);
+  if (!elsewhere.length) return state;
+  let hierarchies = state.hierarchies;
+  const stored_hierarchies = { ...state.stored_hierarchies };
+  const gone = new Set(elsewhere.map((h) => h.id));
+  for (const groupTree of elsewhere) {
+    const tree = stored_hierarchies[groupTree.id];
+    const rebased = <T extends HierarchyRef>(h: T): T => {
+      if (h.source_hierarchy_id !== groupTree.id) return h;
+      if (!groupTree.source_hierarchy_id) return unlinkedRef(h);
+      return {
+        ...h,
+        source_hierarchy_id: groupTree.source_hierarchy_id,
+        source_gate_ids: Object.fromEntries(Object.entries(h.source_gate_ids ?? {}).map(([own, src]) => [own, tree?.source_gate_ids?.[src] ?? src])),
+        source_population_ids: Object.fromEntries(Object.entries(h.source_population_ids ?? {}).map(([own, src]) => [own, tree?.source_population_ids?.[src] ?? src])),
+      };
+    };
+    for (const h of state.hierarchies) {
+      if (h.source_hierarchy_id !== groupTree.id || h.id === state.active_hierarchy_id) continue;
+      const copy = stored_hierarchies[h.id];
+      if (copy && tree && copyFollows(copy, tree) && !switchedOnGateIds(h).length) { gone.add(h.id); delete stored_hierarchies[h.id]; continue; }
+      if (copy) stored_hierarchies[h.id] = rebased(copy);
+    }
+    hierarchies = hierarchies.map(rebased);
+    delete stored_hierarchies[groupTree.id];
+  }
+  return {
+    ...state,
+    hierarchies: hierarchies.filter((h) => !gone.has(h.id)),
+    stored_hierarchies,
+    file_hierarchies: Object.fromEntries(Object.entries(state.file_hierarchies).filter(([, id]) => !gone.has(id))),
+  };
 }
 
 /** The structural edits a copy passes up to its template: things added, which is where a drawn gate goes. */
@@ -1451,15 +1625,18 @@ function reduceCore(state: CoreState, action: Action): CoreState {
       const name = action.name.trim();
       const group = state.groups.find((g) => g.id === action.id);
       if (!group || !name || group.name === name || state.groups.some((g) => g.name === name)) return state;
-      const copyRef = state.hierarchies.find((h) => h.owner_group_id === action.id);
+      // The group's tree under every tree of the workspace takes the name.
       const hierarchies = state.hierarchies.map((h) => (h.owner_group_id === action.id ? { ...h, name } : h));
-      const stored = copyRef ? state.stored_hierarchies[copyRef.id] : undefined;
+      const stored_hierarchies = { ...state.stored_hierarchies };
+      for (const h of state.hierarchies) {
+        if (h.owner_group_id === action.id && stored_hierarchies[h.id]) stored_hierarchies[h.id] = { ...stored_hierarchies[h.id], name };
+      }
       return {
         ...state,
         ...pushUndo(state, false),
         groups: state.groups.map((g) => (g.id === action.id ? { ...g, name } : g)),
         hierarchies,
-        stored_hierarchies: stored ? { ...state.stored_hierarchies, [stored.id]: { ...stored, name } } : state.stored_hierarchies,
+        stored_hierarchies,
         tree_version: state.tree_version + 1,
       };
     }
@@ -1516,10 +1693,11 @@ function reduceCore(state: CoreState, action: Action): CoreState {
 
     case "deleteGroup": {
       const group = state.groups.find((g) => g.id === action.id);
-      const copyRef = state.hierarchies.find((h) => h.owner_group_id === action.id);
+      const copyRef = groupTreeRef(state, action.id) ?? state.hierarchies.find((h) => h.owner_group_id === action.id);
       if (!group || !copyRef) return state;
       const members = Object.entries(state.file_groups).filter(([, gid]) => gid === action.id).map(([fileId]) => fileId);
       let next = members.length ? moveFilesToGroup(state, members, null) : state;
+      next = withoutGroupTreesElsewhere(next, action.id, copyRef.id);
       if (next.active_hierarchy_id === copyRef.id) {
         const to = copyRef.source_hierarchy_id ?? next.hierarchies.find((h) => !isCopyRef(h))?.id;
         if (!to) return state;
@@ -2165,6 +2343,127 @@ function reduceCore(state: CoreState, action: Action): CoreState {
         stored_hierarchies,
         tree_version: state.tree_version + 1,
       };
+    }
+
+    case "makeCurrentHierarchy": {
+      const target = state.hierarchies.find((h) => h.id === action.id);
+      if (!target || isCopyRef(target)) return state;
+      const parked = parkActiveHierarchy(state);
+      const all: Record<string, StoredHierarchy> = { ...state.stored_hierarchies, [parked.id]: parked };
+      const tree = all[target.id];
+      if (!tree?.root_population_id) return state;
+      const inFamily = (h: HierarchyRef) => familyOf(state, h.id) === target.id;
+      // Each group has its own gates under every tree: a group that has none under this one yet
+      // gets a tree in step with it, as a new group gets one under the current tree.
+      const groupTrees: StoredHierarchy[] = [];
+      for (const group of state.groups) {
+        if (state.hierarchies.some((h) => h.owner_group_id === group.id && inFamily(h))) continue;
+        const made = groupTreeOf(tree, group.id, group.name);
+        if (made) groupTrees.push(made);
+      }
+      for (const made of groupTrees) all[made.id] = made;
+      const groupTreeId = new Map<string, string>([
+        ...state.hierarchies.filter((h) => h.owner_group_id && inFamily(h)).map((h) => [h.owner_group_id!, h.id] as [string, string]),
+        ...groupTrees.map((made) => [made.owner_group_id!, made.id] as [string, string]),
+      ]);
+      // A file with tailoring of this tree is gated with its own copy of it, a file in a group
+      // with the group's tree, and any other file with the tree itself, which an absent
+      // assignment means once the tree is first in the list.
+      const file_hierarchies: Record<string, string> = {};
+      for (const [fileId, groupId] of Object.entries(state.file_groups)) {
+        const id = groupTreeId.get(groupId);
+        if (id) file_hierarchies[fileId] = id;
+      }
+      for (const h of state.hierarchies) {
+        if (h.owner_sample_id && inFamily(h)) file_hierarchies[h.owner_sample_id] = h.id;
+      }
+      const hierarchies = [
+        target,
+        ...state.hierarchies.filter((h) => h.id !== target.id),
+        ...groupTrees.map(hierarchyRefFromStored),
+      ];
+      const sameAssignments = Object.keys(file_hierarchies).length === Object.keys(state.file_hierarchies).length
+        && Object.entries(file_hierarchies).every(([fileId, id]) => state.file_hierarchies[fileId] === id);
+      if (currentHierarchyId(state) === target.id && state.hierarchies[0]?.id === target.id && !groupTrees.length && sameAssignments) return state;
+      // A tree already current stays in view as it is (a file's copy of it may be the live one).
+      const live = currentHierarchyId(state) === target.id ? state.active_hierarchy_id : target.id;
+      let next = withTrees({ ...state, hierarchies, file_hierarchies }, all, live);
+      // A file that moved to another group, or out of one, while this tree was parked has a copy
+      // that still follows the group it left: it follows what it is under now, re-based with its
+      // tailoring kept or, where it tailors nothing, replaced, as a move under the current tree does.
+      const moved = new Map<string | null, string[]>();
+      for (const h of next.hierarchies) {
+        if (!h.owner_sample_id || !h.source_hierarchy_id || next.file_hierarchies[h.owner_sample_id] !== h.id) continue;
+        const source = next.hierarchies.find((s) => s.id === h.source_hierarchy_id);
+        if (!source || (source.owner_group_id === undefined && source.id !== target.id)) continue;
+        const groupId = next.file_groups[h.owner_sample_id] ?? null;
+        const expected = groupId ? groupTreeId.get(groupId) : target.id;
+        if (!expected || source.id === expected) continue;
+        moved.set(groupId, [...(moved.get(groupId) ?? []), h.owner_sample_id]);
+      }
+      for (const [groupId, fileIds] of moved) next = moveFilesToGroup(next, fileIds, groupId);
+      return { ...next, ...pushUndo(state), gate_version: state.gate_version + 1, tree_version: state.tree_version + 1 };
+    }
+
+    case "addHierarchyFamily": {
+      const incoming = [action.template, ...(action.copies ?? [])];
+      const known = new Set(state.hierarchies.map((h) => h.id));
+      const ids = new Set<string>();
+      if (isCopyRef(action.template) || action.template.source_hierarchy_id) return state;
+      const added: StoredHierarchy[] = [];
+      for (const h of incoming) {
+        if (!h.id || known.has(h.id) || ids.has(h.id) || !h.root_population_id || !h.populations[h.root_population_id]) return state;
+        // Every reference resolves in the tree's own gates, and a copy follows a tree that arrives with it.
+        if (Object.values(h.populations).some((pop) => pop.gate_refs.some((r) => !h.gates[r.gate_id]))) return state;
+        if (h !== action.template && (!isCopyRef(h) || !h.source_hierarchy_id || !ids.has(h.source_hierarchy_id))) return state;
+        ids.add(h.id);
+        const populations = clonePops(h.populations);
+        ensurePopColorSlots(populations, h.root_population_id);
+        added.push({
+          ...h,
+          name: h.name.trim() || DEFAULT_HIERARCHY_NAME,
+          gates: { ...h.gates },
+          gate_order: h.gate_order.filter((id) => h.gates[id]),
+          populations,
+          active_population_id: h.active_population_id && populations[h.active_population_id] ? h.active_population_id : h.root_population_id,
+          selected_pop_ids: h.selected_pop_ids.filter((id) => populations[id]),
+        });
+      }
+      const stored_hierarchies = { ...state.stored_hierarchies };
+      for (const h of added) stored_hierarchies[h.id] = h;
+      // The tree in view and every file's gating stay as they are, so no membership changes.
+      return {
+        ...state,
+        ...pushUndo(state, false),
+        hierarchies: [...state.hierarchies, ...added.map(hierarchyRefFromStored)],
+        stored_hierarchies,
+        tree_version: state.tree_version + 1,
+      };
+    }
+
+    case "deleteHierarchyFamily": {
+      const ref = state.hierarchies.find((h) => h.id === action.id);
+      if (!ref || isCopyRef(ref)) return state;
+      const others = state.hierarchies.filter((h) => !isCopyRef(h) && h.id !== ref.id);
+      if (!others.length) return state;
+      // The current tree hands over first, so that what is deleted is parked and no file is on it.
+      const base = currentHierarchyId(state) === ref.id ? reduceCore(state, { type: "makeCurrentHierarchy", id: others[0].id }) : state;
+      const gone = new Set(base.hierarchies.filter((h) => familyOf(base, h.id) === ref.id).map((h) => h.id));
+      if (gone.has(base.active_hierarchy_id)) return state;
+      const hierarchies = base.hierarchies.filter((h) => !gone.has(h.id));
+      const stored_hierarchies = { ...base.stored_hierarchies };
+      for (const id of gone) delete stored_hierarchies[id];
+      // A group whose only tree went with this one is no group (as on loading a workspace).
+      const groups = base.groups.filter((g) => hierarchies.some((h) => h.owner_group_id === g.id));
+      return withOneUndoEntry(state, {
+        ...base,
+        hierarchies,
+        stored_hierarchies,
+        file_hierarchies: Object.fromEntries(Object.entries(base.file_hierarchies).filter(([, id]) => !gone.has(id))),
+        groups,
+        file_groups: Object.fromEntries(Object.entries(base.file_groups).filter(([, gid]) => groups.some((g) => g.id === gid))),
+        tree_version: state.tree_version + 1,
+      });
     }
 
     case "deleteHierarchy": {

@@ -171,7 +171,6 @@ describe("GateLab UI localization", () => {
       "{name}: actions; it was proposed",
       "{title} actions",
       "The tree is called {name}.",
-      "also here: {names} · switch or delete from the Populations ⋯ menu",
       "The selected files join it and follow the tree's gates. To tailor a gate for every file in the group, choose Tailor for the group from the gate's ⋯ menu, then drag it.",
     ];
     expect(keys.filter((key) => !hasUiTranslation("ja", key))).toEqual([]);
@@ -275,6 +274,23 @@ describe("GateLab UI localization", () => {
       "Select its files",
       "The group goes; its files move to No group, each keeping its own tailoring.",
       "{name}: group actions",
+    ];
+    expect(keys.filter((key) => !hasUiTranslation("ja", key))).toEqual([]);
+  });
+
+  it("has Japanese for the tree manager, its dialogs and the Help text on several trees", () => {
+    const keys = [
+      "Trees", "Trees…", "New", "Import…", "Make current", "current", "{count} files tailored", "{name} copy",
+      "Trees: make one current, add, duplicate, rename, export, import or delete one",
+      "Every file is gated with the current tree, each with its own tailoring of its gates. The other trees keep their gates and their files' tailoring until one is made current.",
+      "A workspace keeps at least one tree, so the last one cannot be deleted.",
+      "New tree", "Duplicate tree", "Rename tree", "Delete tree", "Another tree already has that name.",
+      "Delete the tree \"{name}\"? Its populations and gates go with it, and so does every file's tailoring of it. This can be undone.",
+      "Add a tree from a gating template",
+      "The tree is added beside the current one and does not become current. The files' compensation and axis scales stay as they are.",
+      "Added the tree \"{tree}\" from {file}: {gates} gate(s), {populations} population(s). It is not current; make it current from Trees.",
+      "The current tree: every file is gated with it, and a file can tailor a gate's coordinates without leaving it.",
+      "A workspace can hold several trees. One is the current tree, and every file is gated with it at the same time: its populations and gates apply to every file. An edit changes the current tree for every file, or, with \"this file only\", tailors a gate's coordinates for the viewed file alone until it is reverted or applied back to the tree. The tree's structure is the same for every file. The tree's name in the Populations header opens the tree manager, where a tree is made current, added, duplicated, renamed, exported, imported or deleted.",
     ];
     expect(keys.filter((key) => !hasUiTranslation("ja", key))).toEqual([]);
   });

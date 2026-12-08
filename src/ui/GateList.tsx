@@ -18,6 +18,7 @@ import { BranchIcon, MoreIcon } from "./icons";
 import { MenuButton, type MenuEntry } from "./MenuButton";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import { useGateSwatch } from "../plots/gateInk";
+import { storeCurrentProps } from "./storeCurrentProps";
 
 /**
  * A gate's tailoring switch for the viewed file. `on` while the file uses a version of its own or
@@ -237,7 +238,7 @@ export function GateList({ state, derived, dispatch, labelForKey = (k) => k, bad
             {/* The switch has its own column at the same x on every row, its label truncated in a
                 fixed width after it, so neither the name before it nor the label changes the row. */}
             {tailorSwitchOf && (
-              <span className="gate-tailor-col">
+              <span className="gate-tailor-col" {...storeCurrentProps()}>
                 {tailorSwitch && (
                   <label
                     className={"gate-tailor-switch" + (tailorSwitch.on ? " is-on" : "") + (tailorSwitch.pending ? " is-pending" : "") + (tailorSwitch.colour ? " is-group" : "")}

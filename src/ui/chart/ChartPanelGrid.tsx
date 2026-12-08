@@ -44,6 +44,19 @@ export function chartGridCells<T>(
 ): { template: string; cells: ReactNode[] } {
   const panelCell = (panel: T | null, i: number) => (panel ? renderPanel(panel) : <div key={`empty-${i}`} className="gl-prop-panel-empty" aria-hidden="true" />);
   const headings = placed.headings;
+  // Wrapped panels in more than one row: a row per grid line, its panels side by side at their own
+  // widths. In shared columns, one wide panel (a facet with many bars) widened its column in every
+  // row and left a gap beside each narrower panel above or below it.
+  if (placed.wrapped && placed.cells.length > placed.columns) {
+    const rows: ReactNode[] = [];
+    for (let start = 0; start < placed.cells.length; start += placed.columns)
+      rows.push(
+        <div key={`row-${start / placed.columns}`} className="gl-prop-panel-row">
+          {placed.cells.slice(start, start + placed.columns).map((panel, i) => panelCell(panel, start + i))}
+        </div>,
+      );
+    return { template: "max-content", cells: rows };
+  }
   if (!headings) return { template: `repeat(${placed.columns}, max-content)`, cells: placed.cells.map(panelCell) };
   const size = headingSizes(placed, options.font);
   const cells: ReactNode[] = [<div key="corner" className="gl-prop-panel-empty" aria-hidden="true" />];

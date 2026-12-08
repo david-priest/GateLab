@@ -1,3 +1,5 @@
+import { METAL_MASSES } from "../engine/channelMatch";
+
 export function significantNumber(value: number, significantDigits: number): string {
   if (!Number.isFinite(value)) return String(value);
   if (Object.is(value, -0) || value === 0) return "0";
@@ -57,8 +59,18 @@ export function compensationMatrixCellAppearance(
   };
 }
 
-/** An isotope written mass first (141Pr) or element first (Pr141), with the "Di" mass-cytometry suffix. */
-const ISOTOPE = /(?:\d{2,3}[A-Z][a-z]?|[A-Z][a-z]?\d{2,3})(?:Di)?(?![a-z])/g;
+/**
+ * A candidate isotope written mass first (141Pr) or element first (Pr141), with the "Di"
+ * mass-cytometry suffix. It is an isotope only where the letters are an element and the mass one
+ * of its natural isotopes (isIsotope): "Ki67" and "Ox40" have the same shape and are markers.
+ */
+const ISOTOPE = /(?:(\d{2,3})([A-Z][a-z]?)|([A-Z][a-z]?)(\d{2,3}))(?:Di)?(?![a-z])/g;
+
+function isIsotope(element: string, mass: string): boolean {
+  const range = METAL_MASSES[element];
+  const value = Number(mass);
+  return range !== undefined && value >= range[0] && value <= range[1];
+}
 
 /**
  * Whether a mass-cytometry channel carries a marker name: its name (a Panel-tab rename, else
@@ -68,5 +80,7 @@ const ISOTOPE = /(?:\d{2,3}[A-Z][a-z]?|[A-Z][a-z]?\d{2,3})(?:Di)?(?![a-z])/g;
 export function isMarkerNamedChannel(name: string | null | undefined, pnn: string): boolean {
   const text = (name ?? "").trim();
   if (!text || text === pnn.trim()) return false;
-  return /[A-Za-z0-9]/.test(text.replace(ISOTOPE, " "));
+  const rest = text.replace(ISOTOPE, (match, massFirst, elementAfter, elementFirst, massAfter) =>
+    (isIsotope(elementAfter ?? elementFirst, massFirst ?? massAfter) ? " " : match));
+  return /[A-Za-z0-9]/.test(rest);
 }

@@ -192,7 +192,7 @@ export function ChorusTimelineModal({ experimentName, timeline, hasSample, targe
               {t("Import each file's own tree")} ({recordings.length} {t("files")}, {timeline.treeGroups} {t("trees")})
             </button>
           )}
-          {recordings.length > 0 && <div className="gl-hint">{t("One tree for the workspace, the viewed file's recording, tailored per file where the recordings differ; a file recorded under a different tree is reported.")}</div>}
+          {recordings.length > 0 && <div className="gl-hint">{t("One tree for every file, the viewed file's recording, tailored per file where the recordings differ; a file recorded under a different tree is reported.")}</div>}
           <div className="gl-hint">{t("A snapshot or the current gates can go to all files, the selected files or the viewed file; you choose after Import.")}</div>
         </div>
         <div className="gl-modal-actions">

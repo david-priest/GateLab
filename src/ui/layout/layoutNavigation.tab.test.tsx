@@ -24,6 +24,8 @@ const draws = vi.hoisted(() => ({
   moveable: null as Record<string, any> | null,
   selecto: null as Record<string, any> | null,
   written: [] as { format: string; sheets: { name: string; pages: number }[]; shown: string | null }[],
+  /** Every call of the writer, also one whose pages fail the check below. */
+  writes: 0,
 }));
 vi.mock("../../plots/loadPlots", () => ({
   loadMiniPlots: () => ({
@@ -39,6 +41,7 @@ vi.mock("../../plots/layoutExport", () => ({
 }));
 vi.mock("./layoutExportAll", () => ({
   writeAllSheets: async (sheets: { sheet: { name: string }; pages: { shown: string }[] }[], format: string) => {
+    draws.writes += 1;
     // Each sheet's pages were composed while that sheet was the one on the canvas.
     for (const { sheet, pages } of sheets) for (const page of pages) expect(page.shown).toBe(sheet.name);
     draws.written.push({ format, sheets: sheets.map(({ sheet, pages }) => ({ name: sheet.name, pages: pages.length })), shown: document.querySelector(".gl-layout-canvas")?.getAttribute("aria-label") ?? null });
@@ -68,6 +71,7 @@ beforeEach(() => {
   draws.moveable = null;
   draws.selecto = null;
   draws.written = [];
+  draws.writes = 0;
   try { localStorage.clear(); } catch { /* none */ }
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -424,6 +428,19 @@ describe("Export all sheets", () => {
       expect(changes.at(-1)!.sheets.map((sheet) => sheet.name)).toEqual(["S1", "S2", "S3"]);
     });
   }
+
+  it("abandons the export, writing nothing, when the tab is left while it runs", async () => {
+    mount(threeSheets());
+    await flush();
+    act(() => button("Export").click());
+    act(() => { button("Export all sheets").click(); });
+    // Another tab opened while the export waits for the first sheet to draw: the Layout tab unmounts.
+    act(() => root.unmount());
+    root = createRoot(host);
+    for (let i = 0; i < 100; i++) await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    // Not written, not even from the page as it was when the tab was left.
+    expect(draws.writes).toBe(0);
+  });
 });
 
 describe("The list of keys", () => {

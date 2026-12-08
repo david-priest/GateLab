@@ -69,3 +69,32 @@ export function plottingGroupColours(palette: PaletteName, groups: readonly stri
 export function plottingDivisionLevels(fileIds: readonly string[], divisionProfiles: Readonly<Record<string, DivisionProfileLike>>): string[] {
   return divisionLevels(Math.max(0, ...fileIds.map((id) => divisionProfiles[id]?.n ?? 0)));
 }
+
+/**
+ * A metadata column's value for each replicate unit or each group a proportion chart draws, as its
+ * files give it: the value the files of a unit (or a group) share, "mixed" where they differ; and the
+ * values in the column's order of its levels. For points drawn in a shape per value, or a dashed
+ * line between blocks of groups.
+ */
+export function plottingColumnBy(
+  settings: Pick<ProportionsSettings, "files" | "groupSel" | "unitSel">,
+  by: "unit" | "group",
+  column: string,
+  files: readonly { id: string; name: string }[],
+  metadata: Readonly<Record<string, Readonly<Record<string, string>> | undefined>>,
+  columnLevels?: ColumnLevels,
+): { byKey: Map<string, string>; levels: string[] } {
+  const factor = by === "unit" ? settings.unitSel : settings.groupSel;
+  const spec: PerSampleFactor =
+    factor === PROPORTIONS_NO_FACTOR || factor === PROPORTIONS_SAMPLE_FACTOR ? { kind: "sample" } : { kind: "metadata", field: factor };
+  const byKey = new Map<string, string>();
+  for (const entry of fileListOrder(files, settings.files)) {
+    const row = { ...metadata[entry.id], [SAMPLE_ID_FIELD]: sampleDisplayId(entry.name, metadata[entry.id]) };
+    // As the Plotting models key them: a unit that is the file by its id, a group by its file name.
+    const key = by === "unit" && spec.kind === "sample" ? entry.id : resolvePerSampleValue(spec, entry.name, row);
+    const value = resolvePerSampleValue({ kind: "metadata", field: column }, entry.name, row);
+    const held = byKey.get(key);
+    byKey.set(key, held === undefined || held === value ? value : "mixed");
+  }
+  return { byKey, levels: columnValueOrder(byKey.values(), columnLevels?.[column]) };
+}

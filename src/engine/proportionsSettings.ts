@@ -38,11 +38,12 @@ export interface ProportionsSettings extends ProportionsHeatmapSettings {
    */
   valueKind: "proportion" | "cells" | "statistic" | "heatmap";
   /**
-   * A stacked bar, a boxplot, bars and points draw proportions; a violin, a split violin (two
+   * A stacked bar, a boxplot, bars, points, lines (each replicate unit joined across the groups)
+   * and donuts (a group's composition as a ring) draw proportions; a violin, a split violin (two
    * groups' halves side by side), a boxplot and ridgelines draw cells; a boxplot, bars and points
    * draw a statistic.
    */
-  plotType: "stacked" | "box" | "violin" | "bar" | "dots" | "splitViolin" | "ridgeline" | "heatmap";
+  plotType: "stacked" | "box" | "violin" | "bar" | "dots" | "splitViolin" | "ridgeline" | "heatmap" | "lines" | "donut";
   /** The channel a per-cell or statistic chart draws, by key; empty until one is chosen. The first of `channels`. */
   channel: string;
   /**
@@ -160,6 +161,125 @@ export interface ProportionsSettings extends ProportionsHeatmapSettings {
   followFigureStyle?: boolean;
   /** How a ridgeline chart draws its ridges and their labels; absent, as DEFAULT_RIDGELINE_STYLE. */
   ridgeline?: RidgelineStyle;
+  /**
+   * How a proportion chart's p values are adjusted. "panel", or absent: each panel's own, the
+   * overall test as it is and the pairs Holm-adjusted over the panel's pairs. "chart": every p of
+   * the chart's panels adjusted together by Benjamini–Hochberg, a false discovery rate over the
+   * populations as differential abundance tests report one.
+   */
+  pAdjust?: "panel" | "chart";
+  /**
+   * Comparisons tested outside GateLab and drawn as given, in place of the chart's own tests: for
+   * a category named as the chart labels it, two groups and their adjusted p, with the name of the
+   * file they were read from. Absent or null: the chart's own tests.
+   */
+  importedTests?: ImportedTests | null;
+  /** A line chart's groups drawn as grey open points beside the lines and never joined, as controls or donors beside a time axis. */
+  referenceGroups?: string[];
+  /**
+   * The summary a points or line chart draws over each group's units: the mean with its error bar,
+   * the median as a line, or none. Absent: the mean for points, none for lines.
+   */
+  summaryMark?: "mean" | "median" | "none";
+  /**
+   * A boxplot's, bars', points' or lines' value as each replicate unit's change from its own value
+   * in this group, which is then left off the x axis; absent or "": the value itself.
+   */
+  baselineGroup?: string;
+  /** The change from the baseline group: the difference (percentage points, or events), or log2 of the ratio. Absent: the difference. */
+  changeKind?: "difference" | "log2ratio";
+  /** The points' shape by a column's value (a donor's shape in every panel); absent or "": one shape. */
+  shapeSel?: string;
+  /** A column whose value marks blocks of adjacent groups along x, a dashed line drawn between two blocks (conditions along a time axis); absent or "": none. */
+  groupBlockSel?: string;
+  /** A stacked bar's events written above each bar. */
+  barCounts?: boolean;
+  /** With `barCounts`, the events below which a bar's count is written in red; absent or 0: none in red. */
+  countFloor?: number;
+  /**
+   * The categories from a source other than the tree, as the module that provides them names
+   * them; absent or null: the tree's populations, or a division, as `categoryKind` says. A chart
+   * naming a source nothing provides draws nothing and says so.
+   */
+  categorySource?: CategorySource | null;
+}
+
+/** Comparisons read from a file: per category and pair of groups, the adjusted p. */
+export interface ImportedTests {
+  /** The file's name, as the chart says where its p values came from. */
+  file: string;
+  rows: ImportedTestRow[];
+}
+
+export interface ImportedTestRow {
+  /** The category (a population or other category) as the chart labels it. */
+  category: string;
+  group1: string;
+  group2: string;
+  /** The adjusted p. */
+  p: number;
+}
+
+/** Categories provided by a module other than the tree: its kind of source, the source by id, a level within it, and how its categories are grouped and ordered. */
+export interface CategorySource {
+  kind: string;
+  id: string;
+  level: string;
+  grouping: string;
+  order: string;
+}
+
+/** The optional chart fields that are absent at their default (pAdjust onwards in ProportionsSettings). */
+export const CHART_OPTION_KEYS = [
+  "pAdjust", "importedTests", "referenceGroups", "summaryMark", "baselineGroup", "changeKind", "shapeSel", "groupBlockSel", "barCounts", "countFloor", "categorySource",
+] as const satisfies readonly (keyof ProportionsSettings)[];
+
+/** At most this many rows of imported tests are kept with a chart. */
+export const IMPORTED_TESTS_MAX_ROWS = 5000;
+
+/** Imported tests from anything saved: a file name and rows each with a category, two groups and a p in [0, 1]; null when none is valid. */
+export function normalizeImportedTests(value: unknown): ImportedTests | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const held = value as Record<string, unknown>;
+  if (typeof held.file !== "string" || !Array.isArray(held.rows)) return null;
+  const rows: ImportedTestRow[] = [];
+  for (const row of held.rows.slice(0, IMPORTED_TESTS_MAX_ROWS)) {
+    if (!row || typeof row !== "object") continue;
+    const { category, group1, group2, p } = row as Record<string, unknown>;
+    if (typeof category === "string" && typeof group1 === "string" && typeof group2 === "string" && typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1)
+      rows.push({ category, group1, group2, p });
+  }
+  return rows.length ? { file: held.file, rows } : null;
+}
+
+/** A category source from anything saved: five strings, the kind and id not empty; null otherwise. */
+export function normalizeCategorySource(value: unknown): CategorySource | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { kind, id, level, grouping, order } = value as Record<string, unknown>;
+  if (typeof kind !== "string" || !kind || typeof id !== "string" || !id) return null;
+  if (typeof level !== "string" || typeof grouping !== "string" || typeof order !== "string") return null;
+  return { kind, id, level, grouping, order };
+}
+
+/** The new optional fields' own normalisation, set on `out` only where the saved value is valid and not the default. */
+function normalizeChartOptions(candidate: Record<string, unknown>, out: ProportionsSettings): void {
+  // A key the saved settings hold replaces the default's, a default value by its absence.
+  for (const key of CHART_OPTION_KEYS) if (key in candidate) delete out[key];
+  if (candidate.pAdjust === "chart") out.pAdjust = "chart";
+  const imported = normalizeImportedTests(candidate.importedTests);
+  if (imported) out.importedTests = imported;
+  if (Array.isArray(candidate.referenceGroups) && candidate.referenceGroups.every((group) => typeof group === "string") && candidate.referenceGroups.length)
+    out.referenceGroups = [...new Set(candidate.referenceGroups as string[])];
+  if (candidate.summaryMark === "mean" || candidate.summaryMark === "median" || candidate.summaryMark === "none") out.summaryMark = candidate.summaryMark;
+  for (const key of ["baselineGroup", "shapeSel", "groupBlockSel"] as const) {
+    if (typeof candidate[key] === "string" && candidate[key]) out[key] = candidate[key] as string;
+  }
+  if (candidate.changeKind === "log2ratio") out.changeKind = "log2ratio";
+  if (candidate.barCounts === true) out.barCounts = true;
+  if (typeof candidate.countFloor === "number" && Number.isFinite(candidate.countFloor) && candidate.countFloor > 0)
+    out.countFloor = Math.round(Math.min(1e9, candidate.countFloor));
+  const source = normalizeCategorySource(candidate.categorySource);
+  if (source) out.categorySource = source;
 }
 
 /** How a ridgeline chart draws its ridges and the labels of its rows. */
@@ -285,7 +405,7 @@ export function normalizeProportionsSettings(value: unknown, defaults: Proportio
   if (out.channels.length) out.channel = out.channels[0];
   if (candidate.categoryKind === "population" || candidate.categoryKind === "division") out.categoryKind = candidate.categoryKind;
   if (candidate.valueKind === "proportion" || candidate.valueKind === "cells" || candidate.valueKind === "statistic" || candidate.valueKind === "heatmap") out.valueKind = candidate.valueKind;
-  if (["stacked", "box", "violin", "bar", "dots", "splitViolin", "ridgeline", "heatmap"].includes(candidate.plotType as string)) out.plotType = candidate.plotType as ProportionsSettings["plotType"];
+  if (["stacked", "box", "violin", "bar", "dots", "splitViolin", "ridgeline", "heatmap", "lines", "donut"].includes(candidate.plotType as string)) out.plotType = candidate.plotType as ProportionsSettings["plotType"];
   if (["none", "column_quantile", "column_minmax", "row_minmax", "column_zscore"].includes(candidate.heatmapScale as string)) out.heatmapScale = candidate.heatmapScale as ProportionsSettings["heatmapScale"];
   if (["rdylbu", "blue_white_yellow_red", "viridis", "heat"].includes(candidate.heatmapPalette as string)) out.heatmapPalette = candidate.heatmapPalette as ProportionsSettings["heatmapPalette"];
   if (candidate.statistic === "median" || candidate.statistic === "mean" || candidate.statistic === "geomean") out.statistic = candidate.statistic;
@@ -314,6 +434,7 @@ export function normalizeProportionsSettings(value: unknown, defaults: Proportio
   if (candidate.populationsTogether === true) out.populationsTogether = true;
   const ridgeline = normalizeRidgelineStyle(candidate.ridgeline);
   if (ridgeline) out.ridgeline = ridgeline;
+  normalizeChartOptions(candidate, out);
   for (const [key, [min, max]] of Object.entries(PROPORTIONS_NUMERIC_RANGES)) {
     const number = candidate[key];
     if (typeof number === "number" && Number.isFinite(number)) (out as unknown as Record<string, number>)[key] = Math.max(min, Math.min(max, number));
@@ -372,14 +493,14 @@ export function normalizePanelWidth(value: unknown, fallback = 0): number {
 
 /** The plot types each value kind draws, its default first. */
 export const PLOT_TYPES_BY_VALUE: Record<ProportionsSettings["valueKind"], readonly ProportionsSettings["plotType"][]> = {
-  proportion: ["stacked", "box", "bar", "dots"],
+  proportion: ["stacked", "box", "bar", "dots", "lines", "donut"],
   cells: ["violin", "box", "splitViolin", "ridgeline"],
   statistic: ["box", "bar", "dots"],
   heatmap: ["heatmap"],
 };
 
 /**
- * The plot type the value kind can draw: a proportion chart is a stacked bar, a boxplot, bars or points, a
+ * The plot type the value kind can draw: a proportion chart is a stacked bar, a boxplot, bars, points, lines or donuts, a
  * per-cell chart a violin, a split violin, a boxplot or ridgelines, a statistic chart a boxplot, bars or points. A mismatch,
  * from a hand-edited file or a settings object put together from parts, takes the kind's first type.
  */

@@ -78,6 +78,7 @@ describe("Plotting chart data", () => {
     expect(perFile.fileColumns).toEqual([0]);
     const perUnit = proportionsDataTable(proportions, titles, (id) => `${id}.fcs`, false);
     expect(perUnit.header.slice(0, 2)).toEqual(["Files", "File"]);
+    expect(perUnit.header.at(-1)).toBe("Unit percent (boxplot)");
     expect(perUnit.fileColumns).toEqual([]);
     const raw = buildCellValuesModel({ ...settings, valueKind: "cells" }, fx.files, fx.state, METADATA, { values: "raw" });
     const drawn = buildCellValuesModel({ ...settings, valueKind: "cells" }, fx.files, fx.state, METADATA);
@@ -102,6 +103,34 @@ describe("Plotting chart data", () => {
     expect(table).toContainEqual(["D1.fcs", "control", "Small", "2", "5", "40", "2", "40"]);
     expect(table).toContainEqual(["D3.fcs", "control", "Large", "1", "3", "33.3333", "1", "33.3333"]);
     expect(table).toHaveLength(1 + 4 * 2);
+  });
+
+  it("gives each pooled replicate unit's value as the boxplot draws it, not the mean of its files'", () => {
+    // Donor B1 pools D1 and D3 (control), B2 pools D2 and D4 (treated). B1's Small: 2 + 2 of 5 + 3
+    // events, 50%; its files' own whole percents are 40 and 66.67, whose mean is 53.3.
+    const fx = fixture();
+    const metadata = { D1: { condition: "control", donor: "B1" }, D3: { condition: "control", donor: "B1" }, D2: { condition: "treated", donor: "B2" }, D4: { condition: "treated", donor: "B2" } };
+    const model = buildProportionsModel({ ...fx.settings, unitSel: "donor" }, fx.files, fx.state, metadata, {});
+    const table = proportionsDataTable(model, { group: "condition", unit: "donor" }, (id) => `${id}.fcs`, false);
+    expect(table.header.at(-1)).toBe("Unit percent (boxplot)");
+    const unitAt = table.header.indexOf("donor");
+    const popAt = table.header.indexOf("Population");
+    const b1Small = table.rows.filter((row) => row[unitAt] === "B1" && row[popAt] === "Small");
+    expect(b1Small).toHaveLength(2);
+    for (const row of b1Small) expect(Number(row.at(-1))).toBeCloseTo(50, 6);
+    // Every value the boxplot draws is its unit's rows' last column.
+    const boxes = computeBoxes(perUnitProps(model.perSample, model.catLevels.length), model.catLevels.length, false);
+    for (const box of boxes) {
+      box.units.forEach((unit, i) => {
+        const rows = table.rows.filter((row) => row[unitAt] === unit && row[popAt] === model.catLevels[box.cat]);
+        expect(rows.length).toBeGreaterThan(0);
+        for (const row of rows) expect(Number(row.at(-1))).toBeCloseTo(box.values[i] * 100, 4);
+      });
+    }
+    // Counts: the unit's events pooled.
+    const counts = proportionsDataTable(buildProportionsModel({ ...fx.settings, unitSel: "donor" }, fx.files, fx.state, metadata, {}), { group: "condition", unit: "donor" }, (id) => `${id}.fcs`, false, {}, "count");
+    expect(counts.header.at(-1)).toBe("Unit count (boxplot)");
+    expect(counts.rows.filter((row) => row[unitAt] === "B1" && row[popAt] === "Small").map((row) => row.at(-1))).toEqual([4, 4]);
   });
 
   it("gives both the stacked bar's share and the boxplot's whole share with a population and its child selected", () => {

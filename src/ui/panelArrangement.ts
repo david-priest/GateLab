@@ -8,6 +8,7 @@ import type { ProportionsSettings } from "../engine/proportionsSettings";
 import type { LayoutProportionsPanel } from "../engine/layout";
 import { CHART_TITLE_CHARS } from "./chart/chartFormat";
 import { longestLabelWidth } from "./chart/chartLayout";
+import { isCompositionChart } from "./chart/compositionChart";
 
 export type PanelDimension = Exclude<ProportionsSettings["panelColumns"], "">;
 
@@ -23,6 +24,11 @@ export interface PanelArrangement<T> {
    * beside each row, which the panels' titles then leave out.
    */
   headings?: { column: PanelDimension; row: PanelDimension; columns: string[]; rows: string[] };
+  /**
+   * The panels wrap a set number to a row rather than standing in columns of a dimension's values,
+   * so a column holds no one thing and each row is drawn panel against panel at its own widths.
+   */
+  wrapped?: boolean;
 }
 
 /** The channels a chart draws: its list, or a chart made before the list its one channel. */
@@ -42,8 +48,8 @@ export function chartPanelDimensions(
   const dims: PanelDimension[] = hasFacet ? ["facet"] : [];
   if (settings.valueKind !== "proportion" && (settings.channels?.length ?? 0) > 1) dims.unshift("channels");
   if (settings.valueKind === "proportion") {
-    // A stacked bar is a panel per facet; a boxplot a panel per facet and population.
-    if (settings.plotType !== "stacked") dims.push("populations");
+    // A stacked bar or a donut is a panel per facet; a boxplot a panel per facet and population.
+    if (!isCompositionChart(settings.plotType)) dims.push("populations");
     return dims;
   }
   // A per-cell or statistic chart has a panel per facet and per whatever is not along x; with the
@@ -74,7 +80,7 @@ export function arrangePanels<T>(
   const row = rowDimension && rowDimension !== column && dimensions.includes(rowDimension) ? rowDimension : "";
   if (!column && !row) {
     const columns = Math.max(1, Math.min(Math.round(perRow) || 1, panels.length));
-    return { columns, cells: [...panels] };
+    return { columns, cells: [...panels], wrapped: true };
   }
   const others = dimensions.filter((dimension) => dimension !== column && dimension !== row);
   const keyOf = (panel: T, of: readonly PanelDimension[]) => of.map((dimension) => dimensionValue(panel, dimension)).join("\0");

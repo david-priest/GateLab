@@ -1147,7 +1147,7 @@ export function withLegacyPopulationColors<
 >(ws: T): T {
   const configsOf = (w: T): Partial<IllustrationConfig>[] => [
     ...(w.illustration ? [w.illustration] : []),
-    ...(w.layout?.sheets ?? []).flatMap((sheet) => (Array.isArray(sheet?.items) ? sheet.items : [])
+    ...(Array.isArray(w.layout?.sheets) ? w.layout.sheets : []).flatMap((sheet) => (Array.isArray(sheet?.items) ? sheet.items : [])
       .flatMap((item) => (item?.recipe?.kind === "figure" && item.recipe.illustration ? [item.recipe.illustration] : []))),
     ...(w.illustrationPresets ?? []).flatMap((preset) => (preset?.config ? [preset.config] : [])),
   ];

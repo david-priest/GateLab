@@ -5,7 +5,8 @@
 // way. The inspector, the sheet's hover note, the source placeholders of titles and text, and the
 // generated legend all read these descriptions.
 
-import { figureHierarchies, resolvePopulationInTree, type FigureSample } from "../engine/figure";
+import { resolvePopulationInTree, type FigureSample } from "../engine/figure";
+import { currentTreeHierarchies } from "./currentTrees";
 import type { DivisionProfileLike } from "../engine/factors";
 import { followsIteration, type LayoutChartRecipe, type LayoutFigureRecipe, type LayoutItem, type LayoutPlotRecipe, type LayoutProportionsPanel, type LayoutProportionsRecipe, type LayoutStrategyRecipe } from "../engine/layout";
 import type { DescribeBoundPlot } from "../engine/layoutBatch";
@@ -19,13 +20,14 @@ import { plottingBlockModels } from "./LayoutProportions";
 import { chartPageDimension, matchingPanels, onlyPanelText, pageAsPanels, panelDimensionText, selectorPage } from "./panelArrangement";
 import { divisionWithinName, proportionsFactorTitle, proportionsValueTitle } from "./PlottingTab";
 import { statisticChartFrame, statisticTitle } from "./StatisticChart";
-import { comparisonDescription, comparisonPaired, shownComparisons, type PanelComparison, type PanelOverallTest } from "./chart/chartComparisons";
-import { proportionPanelTests } from "./ProportionsChart";
+import { chartChangeOf, comparisonDescription, comparisonOptionsOf, comparisonPaired, pairsAdjustedOver, shownComparisons, type GroupChangeTest, type PanelComparison, type PanelOverallTest } from "./chart/chartComparisons";
+import { changeFromBaseline, log2RatioLeftOut, proportionPanelTests } from "./ProportionsChart";
 import { columnValueOrder } from "../engine/levelOrder";
 import { cellPanels, cellReplicateFrame } from "./CellValuesChart";
 import { chartXAxis } from "./chart/chartXAxis";
 import type { StoredHierarchy } from "../engine/hierarchies";
 import { computePooledGatingStrategy, computePooledMultiPopStrategy, type StrategyMember, type StrategyLeftOut } from "../engine/pooledStrategy";
+import { isCompositionChart } from "./chart/compositionChart";
 
 /** The requested strategy files, reference first, with the target followed into each tree. */
 export function strategyPoolMembers(
@@ -89,14 +91,19 @@ export interface SourceTest {
   p: number;
 }
 
-/** A pair of groups compared on the block, drawn as a bracket: in which panel, which test, and its Holm-adjusted p. */
+/** A pair of groups compared on the block, drawn as a bracket: in which panel, which test, and its adjusted p. */
 export interface SourceComparison {
   panel: string;
   groupA: string;
   groupB: string;
   name: PanelComparison["test"];
-  p: number;
+  /** The pair's own p; null for a comparison imported from a file, which gives only its adjusted p. */
+  p: number | null;
   pAdjusted: number;
+  /** How `pAdjusted` was made, as PanelComparison gives it; absent, Holm over the panel's pairs. */
+  adjustment?: PanelComparison["adjustment"];
+  /** For an imported comparison, the file it was read from. */
+  source?: string;
 }
 
 export type BlockSourceKind = "plot" | "overlay" | "pool" | "strategy" | "figure" | "proportion" | "cells" | "statistic" | "chart" | "legend";
@@ -203,7 +210,7 @@ function plotSource(item: SourceItem, recipe: LayoutPlotRecipe, ctx: BlockSource
   let populations: string[] = context?.population ? [context.population] : [];
   let counts: number[] | undefined = typeof context?.count === "number" ? [context.count] : undefined;
   if (recipe.populationIds && recipe.populationIds.length > 1 && view && context?.counts?.length) {
-    const trees = figureHierarchies(ctx.state);
+    const trees = currentTreeHierarchies(ctx.state, ctx.samples.map((view) => view.tree.id));
     const templateTreeId = item.templateSampleId && item.templateSampleId !== recipe.sampleId ? ctx.samples.find((entry) => entry.id === item.templateSampleId)?.tree.id : undefined;
     populations = recipe.populationIds.flatMap((asked) => {
       const found = resolvePopulationInTree(asked, view.tree, trees, templateTreeId);
@@ -231,7 +238,7 @@ function plotSource(item: SourceItem, recipe: LayoutPlotRecipe, ctx: BlockSource
 function strategySource(item: SourceItem, recipe: LayoutStrategyRecipe, ctx: BlockSourceContext): BlockSource {
   const view = ctx.samples.find((entry) => entry.id === recipe.sampleId) ?? null;
   const name = fileNamer(ctx);
-  const trees = figureHierarchies(ctx.state);
+  const trees = currentTreeHierarchies(ctx.state, ctx.samples.map((view) => view.tree.id));
   const templateTreeId = item.templateSampleId && item.templateSampleId !== recipe.sampleId ? ctx.samples.find((entry) => entry.id === item.templateSampleId)?.tree.id : undefined;
   const asked = recipe.populationIds?.length ? recipe.populationIds : [recipe.populationId];
   // A pooled strategy counts each population over the files the drawing actually admits.
@@ -340,7 +347,7 @@ function plottingSource(item: SourceItem, recipe: LayoutProportionsRecipe, ctx: 
   if (recipe.panel && "legend" in recipe.panel) {
     return { kind: "legend", shows: "Legend of a Plotting chart", files, populations: [], channels: [], follows };
   }
-  const { model, cellModel: firstModel, channels: channelModels } = plottingBlockModels(settings, ctx.files, ctx.state, ctx.metadataById, ctx.divisionProfiles, ctx.dataRevision);
+  const { model, cellModel: firstModel, channels: channelModels, source } = plottingBlockModels(settings, ctx.files, ctx.state, ctx.metadataById, ctx.divisionProfiles, ctx.dataRevision);
   const groupTitle = proportionsFactorTitle(settings.groupSel);
   const perFile = settings.groupSel === PROPORTIONS_SAMPLE_FACTOR;
   const unit = unitNoun(settings.unitSel);
@@ -400,7 +407,7 @@ function plottingSource(item: SourceItem, recipe: LayoutProportionsRecipe, ctx: 
       ...(pairwise
         ? {
             comparisons: panels.flatMap((p) => sourceComparisons(p.title, shownComparisons(p.comparisons, settings.comparisonsShow))),
-            testDescription: comparisonDescription(settings, frame.groups.length),
+            testDescription: comparisonDescription(settings, frame.groups.length, pairsAdjustedOver(panels.map((p) => p.comparisons))),
           }
         : {}),
     };
@@ -445,12 +452,14 @@ function plottingSource(item: SourceItem, recipe: LayoutProportionsRecipe, ctx: 
   }
 
   // A proportion chart: each population's share, per replicate unit for a boxplot or an averaged stacked bar.
-  const box = settings.plotType !== "stacked";
+  const box = !isCompositionChart(settings.plotType);
+  const mark = settings.plotType === "donut" ? "ring" : "bar";
   const populationsMap = proportionsPopulations(settings, ctx.state);
   const parentName = settings.categoryKind === "division"
     ? divisionWithinName(model.divisionWithin)
     : populationsMap[settings.parent]?.parent_id ? populationsMap[settings.parent].name : null;
-  const value = proportionsValueTitle(settings.categoryKind, parentName, settings.includeUngated);
+  // Categories from a source say what their values are themselves.
+  const value = source?.valueTitle ?? proportionsValueTitle(settings.categoryKind, parentName, settings.includeUngated);
   const cats = model.catLevels.map((population, cat) => ({ population, cat, populationId: model.levels?.[cat]?.popId ?? null }))
     // The populations alone: the facet picks the rows below, and a population has none.
     .filter((entry) => inPanel(only && !("legend" in only) ? { ...only, facet: undefined } : only, { facet: null, group: null, population: entry.population, populationId: entry.populationId }));
@@ -462,29 +471,40 @@ function plottingSource(item: SourceItem, recipe: LayoutProportionsRecipe, ctx: 
     ? groupLabels.map((label) => ({ label, n: rows.filter((row) => row.group === label).reduce((total, row) => total + row.catCounts.reduce((a, b) => a + b, 0), 0) }))
     : groupLabels.map((label) => ({ label, n: units.filter((u) => u.group === label).length }));
   const populations = cats.map((entry) => entry.population);
-  const centre = box
+  const references = settings.plotType === "lines" ? settings.referenceGroups ?? [] : [];
+  const centre = settings.plotType === "lines"
+    ? `Lines join each ${unit.one}'s values across the groups${references.length ? `; ${listWords(references)} ${references.length === 1 ? "is a reference group" : "are reference groups"}, drawn as grey open points` : ""}.`
+    : box
     ? BOX_UNITS(unit.many)
     : pooled
-      ? "Each bar shows the composition of its group's events, pooled over its files."
-      : `Each bar shows the mean composition of the ${unit.many} in its group.`;
+      ? `Each ${mark} shows the composition of its group's events, pooled over its files.`
+      : `Each ${mark} shows the mean composition of the ${unit.many} in its group.`;
   const tested = box && settings.test;
   const allGroups = columnValueOrder(model.perSample.map((row) => row.group));
+  // A change from a baseline group the chart's groups still hold, as the block draws it.
+  const drawn = settings.baselineGroup && !allGroups.includes(settings.baselineGroup) ? { ...settings, baselineGroup: undefined } : settings;
+  const change = chartChangeOf(drawn);
+  // The units a log2 ratio leaves out, as the chart's control names them.
+  const leftOut = change?.kind === "log2ratio" ? log2RatioLeftOut(rows, model.catLevels, settings.proportionValue, change.group) : [];
   const facets = model.hasFacet ? columnValueOrder(model.perSample.map((row) => row.facet ?? "")) : [null];
-  const options = { comparisons: settings.comparisons, comparisonsShow: settings.comparisonsShow, paired: comparisonPaired(settings) };
+  const options = comparisonOptionsOf(drawn, comparisonPaired(settings));
   const panelTests = tested ? proportionPanelTests(model, facets, allGroups, settings.proportionValue, options) : new Map();
   const testPanels = facets.flatMap((facet, fi) => cats.map((entry) => ({ title: [entry.population, model.hasFacet ? facet || "(NA)" : null].filter(Boolean).join(" · "), facet, tests: panelTests.get(`p${fi}-${entry.cat}`) })))
     .filter((entry) => entry.tests && (!only || "legend" in only || only.facet === undefined || (entry.facet ?? "") === only.facet));
-  const described = settings.comparisons === "pairwise" || options.paired;
+  const described = settings.comparisons === "pairwise" || options.paired || !!options.imported || options.pAdjust === "chart" || !!change;
   return {
     ...base,
     ...(tested
       ? {
           testAsked: true,
-          tests: testPanels.flatMap((entry) => (entry.tests.overall ? [{ panel: testPanels.length > 1 ? entry.title : "", name: entry.tests.overall.name, p: entry.tests.overall.p }] : [])),
+          tests: testPanels.flatMap((entry) => (entry.tests.overall ? [{ panel: testPanels.length > 1 ? entry.title : "", name: entry.tests.overall.name, p: entry.tests.overall.pAdjusted ?? entry.tests.overall.p }] : [])),
           ...(described
             ? {
-                comparisons: testPanels.flatMap((entry) => sourceComparisons(testPanels.length > 1 ? entry.title : "", shownComparisons(entry.tests.pairs, settings.comparisonsShow))),
-                testDescription: comparisonDescription(settings, allGroups.length),
+                comparisons: testPanels.flatMap((entry) => [
+                  ...sourceComparisons(testPanels.length > 1 ? entry.title : "", shownComparisons(entry.tests.pairs, settings.comparisonsShow)),
+                  ...changeComparisons(testPanels.length > 1 ? entry.title : "", entry.tests.perGroup ?? []),
+                ]),
+                testDescription: comparisonDescription(drawn, allGroups.length - (change ? 1 : 0), pairsAdjustedOver(testPanels.map((entry) => entry.tests.pairs))),
               }
             : {}),
         }
@@ -496,14 +516,41 @@ function plottingSource(item: SourceItem, recipe: LayoutProportionsRecipe, ctx: 
     value,
     statistic: "percentage",
     unit: pooled ? "events" : unit.many,
-    groups,
-    centre,
+    groups: change ? groups.filter((group) => changeFromBaseline(units, change).some((u) => u.group === group.label)) : groups,
+    centre: [
+      centre,
+      change ? `Each value is a ${unit.one}'s change from its own value in ${change.group}${change.kind === "log2ratio" ? ", as log2 of the ratio" : ""}.${leftOut.length ? ` Left out of the log2 ratio, with 0 in ${change.group} or in their own group: ${leftOut.join("; ")}.` : ""}` : "",
+      box && settings.shapeSel ? `Each ${unit.one}'s points are shaped by its ${settings.shapeSel}.` : "",
+      settings.groupBlockSel ? `Dashed lines separate the groups by ${settings.groupBlockSel}.` : "",
+      !box && settings.barCounts ? `The number above each ${mark} is its events${settings.countFloor ? `, in red below ${settings.countFloor.toLocaleString("en-US")}` : ""}.` : "",
+    ].filter(Boolean).join(" "),
   };
+}
+
+/** A panel's changes from the baseline tested against 0, as a block's source gives its comparisons. */
+function changeComparisons(panel: string, tests: readonly GroupChangeTest[]): SourceComparison[] {
+  return tests.flatMap((test) => (test.p !== null && test.pAdjusted !== null ? [{ panel, groupA: test.group, groupB: test.baseline, name: "Wilcoxon signed-rank", p: test.p, pAdjusted: test.pAdjusted }] : []));
 }
 
 /** A panel's brackets as a block's source gives them. */
 function sourceComparisons(panel: string, pairs: readonly PanelComparison[]): SourceComparison[] {
-  return pairs.flatMap((pair) => (pair.p !== null && pair.pAdjusted !== null ? [{ panel, groupA: pair.groupA, groupB: pair.groupB, name: pair.test, p: pair.p, pAdjusted: pair.pAdjusted }] : []));
+  // An imported comparison has no p of its own, only the adjusted p it was read with.
+  return pairs.flatMap((pair) => ((pair.p !== null || pair.adjustment === "imported") && pair.pAdjusted !== null
+    ? [{ panel, groupA: pair.groupA, groupB: pair.groupB, name: pair.test, p: pair.p, pAdjusted: pair.pAdjusted, ...(pair.adjustment ? { adjustment: pair.adjustment } : {}), ...(pair.source ? { source: pair.source } : {}) }]
+    : []));
+}
+
+/** How a block's pairs were adjusted, as the legend says it: Holm within each panel, Benjamini–Hochberg over the chart, or as read from a file. */
+function pairsAdjustedWords(pairs: readonly SourceComparison[]): string {
+  const kinds = new Set(pairs.map((pair) => pair.adjustment ?? "holm"));
+  if (kinds.size !== 1) return "Pairs, adjusted";
+  const [kind] = kinds;
+  if (kind === "chart") return "Pairs, Benjamini–Hochberg-adjusted over the chart";
+  if (kind === "imported") {
+    const files = [...new Set(pairs.map((pair) => pair.source).filter((file): file is string => !!file))];
+    return `Pairs, adjusted p as read from ${files.length === 1 ? files[0] : "the file imported"}`;
+  }
+  return "Pairs, Holm-adjusted";
 }
 
 /** A per-cell chart's units pooled for its replicate marks, as the block draws them. */
@@ -531,7 +578,7 @@ function replicateTestFrame(
     ...(settings.comparisons === "pairwise"
       ? {
           comparisons: shown.flatMap((panel) => sourceComparisons(title(panel), frame.comparisons.get(panel.key) ?? [])),
-          testDescription: comparisonDescription(settings, groups.length),
+          testDescription: comparisonDescription(settings, groups.length, pairsAdjustedOver(panels.map((panel) => frame.comparisons.get(panel.key) ?? []))),
         }
       : {}),
   };
@@ -557,7 +604,8 @@ export function exactP(p: number): string {
 }
 
 /** A test's name as a legend gives it. */
-export function testName(name: SourceTest["name"]): string {
+export function testName(name: SourceTest["name"] | PanelComparison["test"]): string {
+  if (name === "Imported") return "tests read from a file";
   return name === "Wilcoxon rank-sum" ? "Wilcoxon rank-sum test" : name === "Wilcoxon signed-rank" ? "Wilcoxon signed-rank test" : "Kruskal–Wallis test";
 }
 
@@ -574,7 +622,7 @@ export function testSentence(source: Pick<BlockSource, "tests" | "testAsked"> & 
     const parts = [`${source.testDescription}.`];
     const overall = testSentence({ tests, testAsked: false });
     if (overall) parts.push(overall);
-    if (pairs.length) parts.push(`Pairs, Holm-adjusted: ${pairs.map((pair) => `${pair.panel ? `${pair.panel}, ` : ""}${pair.groupA} against ${pair.groupB}, ${exactP(pair.pAdjusted)}`).join("; ")}.`);
+    if (pairs.length) parts.push(`${pairsAdjustedWords(pairs)}: ${pairs.map((pair) => `${pair.panel ? `${pair.panel}, ` : ""}${pair.groupA} against ${pair.groupB}, ${exactP(pair.pAdjusted)}`).join("; ")}.`);
     else if (!overall && source.testAsked) parts.push("No pair could be tested: each group needs two or more values.");
     return parts.join(" ");
   }

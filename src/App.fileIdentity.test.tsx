@@ -294,11 +294,11 @@ describe("the open dialog with \"One hierarchy per file\" cleared", () => {
     ), [fileOf("D1.fcs", Uint8Array.from([1])), fileOf("D2.fcs", Uint8Array.from([2]))]);
     const perFileLabel = [...dialog()!.querySelectorAll<HTMLLabelElement>("label")]
       .find((l) => l.textContent?.includes("One hierarchy per file"))!;
-    // What the option does: one tree for the workspace, each file keeping its own sample's gates.
+    // What the option does: one tree for every file, each file keeping its own sample's gates.
     // It said each file's strategy went "into its own hierarchy", which no import has done since
     // the one-tree rule.
     expect(perFileLabel.textContent).not.toContain("into its own hierarchy");
-    expect(perFileLabel.textContent).toContain("The workspace keeps one tree");
+    expect(perFileLabel.textContent).toContain("They share one tree");
     const perFile = perFileLabel.querySelector<HTMLInputElement>("input")!;
     await act(async () => { perFile.click(); });
     await settle();
@@ -337,7 +337,7 @@ describe("a .wsp imported onto the viewed file, with other files of the workspac
       ),
     );
     // The dialog says what happens to each file, and does not offer "All 3 files" following one tree.
-    expect(said).toContain("Each of these 2 files gets its own sample's tree: one tree for the workspace, tailored per file where they differ: D2.fcs, D1.fcs.");
+    expect(said).toContain("Each of these 2 files gets its own sample's tree: one tree for every file, tailored per file where they differ: D2.fcs, D1.fcs.");
     expect(said).not.toContain("Which files should be gated with it?");
     expect(hint()).toMatch(/Imported one tree, "[^"]*", from D2\.fcs for 3 files: 2 follow it, 1 tailored/);
     expect(hint()).toContain('following the tree without a tree of their own: D3.fcs (sample 3 "D3.fcs" records $DATE 01-JAN-2024');

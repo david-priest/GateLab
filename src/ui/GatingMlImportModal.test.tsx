@@ -243,7 +243,7 @@ describe("GatingMlImportModal", () => {
     render("diva", true);
     expect(host.textContent).toContain("Replace the current strategy to give each of the 2 files its own tube's tree.");
     render("flowjo");
-    expect(host.textContent).toContain("Each of these 2 files gets its own sample's tree: one tree for the workspace, tailored per file where they differ: D1.fcs, D2.fcs.");
+    expect(host.textContent).toContain("Each of these 2 files gets its own sample's tree: one tree for every file, tailored per file where they differ: D1.fcs, D2.fcs.");
   });
 });
 

@@ -1314,7 +1314,7 @@ export function IllustrationTab({
                   </button>
                 </div>
               )}
-              {/* Under one tree per workspace every population matches by provenance; the mapping
+              {/* With every file gated with the current tree every population matches by provenance; the mapping
                   controls only appear when something does not, or an explicit choice was made. */}
               {mappingNeedsAttention ? (
               <details open>

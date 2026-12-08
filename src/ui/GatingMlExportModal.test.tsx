@@ -65,7 +65,7 @@ describe("the Gating-ML export dialog", () => {
     const button = [...host.querySelectorAll("button")].find((b) => b.textContent === "Export")!;
     expect(button.disabled).toBe(false);
     act(() => button.click());
-    expect(onExport).toHaveBeenCalledWith("cytobank");
+    expect(onExport).toHaveBeenCalledWith("cytobank", { acknowledgeProfileCompensation: false });
   });
 
   it("says that tailored coordinates are not written, naming the tree and the files, and only then", () => {
@@ -130,5 +130,81 @@ describe("the Gating-ML export dialog", () => {
     expect(arcsinh[0]).toMatch(/The standard format keeps logicle and Hyperlog\./);
     expect(alerts().filter((a) => /written in raw units/.test(a))).toHaveLength(1);
     expect(alerts().join(" ")).not.toMatch(/Cells/);
+  });
+
+  describe("a file with a compensation profile's layer", () => {
+    /** D1 on two mass channels, with an NNLS profile under which the third event's CD4 falls from 10 to 2. */
+    function onProfile(active: boolean): { sample: Sample; state: CoreState } {
+      const sample = new Sample({
+        version: "FCS3.1", nEvents: 8, instrument: "cytof", keywords: {}, spillover: null,
+        channels: [
+          { index: 0, name: "Nd142Di", marker: "CD4", bits: 32, range: 1e6 },
+          { index: 1, name: "Nd144Di", marker: "CD19", bits: 32, range: 1e6 },
+        ],
+        columns: [[0, 5, 10, 20, 40, 80, 160, 320], [100, 100, 100, 100, 3, 3, 3, 3]].map((c) => Float32Array.from(c)),
+      } as never);
+      const digest = (c: string) => `sha256:${c.repeat(64)}`;
+      sample.installCompensatedLayer({
+        metadata: {
+          profileId: "cytof-p1", profileHash: digest("a"), matrixHash: digest("b"), kind: "cytof-spillover", method: "nnls",
+          includedPnns: ["Nd142Di", "Nd144Di"],
+          channelBindings: [
+            { pnn: "Nd142Di", fcsColumnIndex: 0, matrixSourceIndex: 0, matrixReceiverIndex: 0, included: true },
+            { pnn: "Nd144Di", fcsColumnIndex: 1, matrixSourceIndex: 1, matrixReceiverIndex: 1, included: true },
+          ],
+          transformBinding: { kind: "cytof-asinh", cofactor: sample.arcsinhCofactor },
+        },
+        columns: [
+          { pnn: "Nd142Di", fcsColumnIndex: 0, values: Float32Array.from([0, 0, 2, 15, 38, 60, 150, 300]) },
+          { pnn: "Nd144Di", fcsColumnIndex: 1, values: Float32Array.from([90, 95, 2, 98, 0, 1, 2, 0]) },
+        ],
+      } as never);
+      if (active) sample.setActiveLayer("compensated");
+      const a = (v: number) => Math.asinh(v / sample.arcsinhCofactor);
+      const gate = {
+        gate_id: "g1", name: "CD4_positive", gate_type: "rectangle", x_channel: "CD4", y_channel: "CD19", color: "#000000", label_offset: null,
+        vertices: [[a(8), a(50)], [a(400), a(50)], [a(400), a(1000)], [a(8), a(1000)]],
+        ...sample.newGateSpaceFields("display", "CD4", "CD19"),
+      } as Gate;
+      const rootPop = newRootPopulation();
+      let populations: PopulationMap = { [rootPop.population_id]: rootPop };
+      const p = newPopulation("CD4_positive", [newGateRef("g1", true)], rootPop.population_id);
+      populations[p.population_id] = p;
+      populations = linkChildToParent(populations, p.population_id, rootPop.population_id);
+      return { sample, state: { ...initialCoreState(), gates: { g1: gate }, gate_order: ["g1"], populations, root_population_id: rootPop.population_id } };
+    }
+    const exportButton = () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Export")!;
+    const notice = () => host.querySelector('[data-testid="gatingml-profile-notice"]')?.textContent ?? "";
+
+    it("on the profile: says what the file is written for and how many events move, and exports only once confirmed", () => {
+      const { sample, state } = onProfile(true);
+      const onExport = vi.fn();
+      act(() => root.render(
+        <I18nProvider><GatingMlExportModal state={state} sample={sample} profileName="D1 NNLS" onCancel={vi.fn()} onExport={onExport} /></I18nProvider>,
+      ));
+      expect(notice()).toMatch(/gated on the values of compensation profile "D1 NNLS", computed by non-negative least squares \(NNLS\)/);
+      expect(notice()).toMatch(/NNLS is not one/);
+      expect(notice()).toMatch(/they place 1 of this file's 8 events \(12\.5%\) in a different population: CD4_positive 1 → 2/);
+      expect(exportButton().disabled).toBe(true);
+      const box = host.querySelector<HTMLInputElement>('[data-testid="gatingml-profile-notice"] input[type="checkbox"]')!;
+      act(() => box.click());
+      expect(exportButton().disabled).toBe(false);
+      act(() => exportButton().click());
+      expect(onExport).toHaveBeenCalledWith("standard", { acknowledgeProfileCompensation: true });
+    });
+
+    it("on Original: says the file is written for the original values and what the profile would move", () => {
+      const { sample, state } = onProfile(false);
+      const onExport = vi.fn();
+      act(() => root.render(
+        <I18nProvider><GatingMlExportModal state={state} sample={sample} onCancel={vi.fn()} onExport={onExport} /></I18nProvider>,
+      ));
+      expect(notice()).toMatch(/gated on its original values\. Compensation profile "cytof-p1" \(non-negative least squares \(NNLS\)\) is installed on it but not active/);
+      expect(notice()).toMatch(/On the profile's values, 1 of this file's 8 events \(12\.5%\) are in a different population: CD4_positive 2 → 1/);
+      expect(exportButton().disabled).toBe(true);
+      act(() => host.querySelector<HTMLInputElement>('[data-testid="gatingml-profile-notice"] input[type="checkbox"]')!.click());
+      act(() => exportButton().click());
+      expect(onExport).toHaveBeenCalledWith("standard", { acknowledgeProfileCompensation: false });
+    });
   });
 });
