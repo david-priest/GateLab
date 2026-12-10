@@ -3,9 +3,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BarcodeSchemeImportModal, type BarcodeImportDraft } from "./BarcodeSchemeImportModal";
+import { BarcodeSchemeImportModal, qcOnlyTableOf, type BarcodeImportDraft } from "./BarcodeSchemeImportModal";
 import { I18nProvider } from "./i18n";
-import { parseBarcodeTable, previewQcChain, resolveBarcodeScheme, type BarcodeChannelLike, type BarcodePlane } from "../engine/barcodeScheme";
+import { buildBarcodeGating, parseBarcodeTable, previewQcChain, resolveBarcodeScheme, type BarcodeChannelLike, type BarcodePlane } from "../engine/barcodeScheme";
 import { DEFAULT_BARCODE_TEMPLATE } from "../engine/barcodeTemplate";
 import type { CoreState } from "../store";
 
@@ -163,5 +163,49 @@ describe("BarcodeSchemeImportModal", () => {
     ]);
     const reset = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Reset to proposed")!;
     expect(reset.disabled).toBe(true);
+  });
+
+  it("imports the QC populations alone when the barcode columns do not match the sample", () => {
+    // 113In is not a channel of the sample: the barcode part has problems, the QC part has none.
+    const text = "# gate: SingletsGate | rectangle | Event_length x 103Rh | linear, asinh | x 0..60 | y 1..8\n" +
+      "# population: Cells = SingletsGate\n" +
+      "name,89Y,113In,194Pt\nD1,1,0,0\nD2,0,1,0\n";
+    const draft = { ...draftFor(text, [{ x: "89Y_CD45", y: "194Pt_CD45", xIsBarcode: false, yIsBarcode: false }]), qcTable: qcOnlyTableOf(text) };
+    const qcScheme = resolveBarcodeScheme(draft.qcTable, CHANNELS);
+    expect(qcScheme.problems).toEqual([]);
+    const props = mount(draft, {
+      qcPreview: { populations: [{ name: "Cells", gates: [{ name: "SingletsGate", x: "Event_length", y: "103Rh_DNA" }] }], skipped: [], source: "file" },
+      qcOnlyProblems: qcScheme.problems,
+      onImportQcOnly: vi.fn(),
+    });
+    expect(importButton().disabled).toBe(true);
+    const qcOnly = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Import QC populations only")!;
+    expect(qcOnly.disabled).toBe(false);
+    act(() => qcOnly.click());
+    expect(props.onImportQcOnly).toHaveBeenCalledTimes(1);
+    expect(props.onImport).not.toHaveBeenCalled();
+
+    const built = buildBarcodeGating(qcScheme, DEFAULT_BARCODE_TEMPLATE, 5, { qc: true, channels: CHANNELS as never });
+    expect(Object.values(built.populations).map((p) => p.name).sort()).toEqual(["All Events", "Cells"].sort());
+    expect(built.nPopulations).toBe(0);
+  });
+
+  it("reads the QC hierarchy alone: declarations above the header, their line numbers, the template's chain when none", () => {
+    const declared = qcOnlyTableOf("\uFEFF# population: Cells = G1\n# gate: bad\nname,89Y\nD1,1\n# population: Late = G2\n");
+    expect(declared.hierarchyOnly).toBe(true);
+    expect(declared.rows).toEqual([]);
+    expect(declared.populationDeclarations.map((p) => p.name)).toEqual(["Cells"]);
+    expect(declared.problems).toHaveLength(1);
+    expect(declared.problems[0]).toMatch(/^Line 2:/);
+    const quoted = qcOnlyTableOf('"# population: Cells = G1"\nname,89Y\nD1,1\n');
+    expect(quoted.populationDeclarations.map((p) => p.name)).toEqual(["Cells"]);
+    const none = qcOnlyTableOf("name,89Y\nD1,1\n");
+    expect(none.hierarchyOnly).toBe(true);
+    expect(none.problems).toEqual([]);
+  });
+
+  it("offers no QC-only import without its callback, or for a hierarchy-only file", () => {
+    mount(draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"));
+    expect(Array.from(host.querySelectorAll("button")).some((b) => b.textContent === "Import QC populations only")).toBe(false);
   });
 });
