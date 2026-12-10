@@ -98,3 +98,30 @@ describe("a Cytobank Boolean gate naming other populations", () => {
     expect(res.warnings.filter((w) => w.includes("notCD4_CD8"))).toHaveLength(1);
   });
 });
+
+describe("a Cytobank population with no gate of its own", () => {
+  // Cytobank writes such a population (definition gates [], expression "pop_1") as a BooleanGate
+  // with no Boolean operation, which Gating-ML 2.0 does not allow; the whole file was refused.
+  const xml = gml(`
+      <gating:RectangleGate gating:id="G1">${cb("g1")}${dim("FL1-A", 10, 100)}</gating:RectangleGate>
+      <gating:RectangleGate gating:id="G2">${cb("g2")}${dim("FL2-A", 10, 100)}</gating:RectangleGate>
+      <gating:BooleanGate gating:id="B1">${cb("P1", `<gate_set_id>1</gate_set_id><definition>{"gates":[1],"negGates":[],"booleanExpression":"gate_1"}</definition>`)}
+        <gating:and><gating:gateReference gating:ref="G1"/><gating:gateReference gating:ref="G1"/></gating:and></gating:BooleanGate>
+      <gating:BooleanGate gating:id="B2">${cb("P2", `<gate_set_id>2</gate_set_id><definition>{"gates":[2],"negGates":[],"booleanExpression":"pop_1 AND gate_2"}</definition>`)}
+        <gating:and><gating:gateReference gating:ref="G2"/><gating:gateReference gating:ref="G2"/></gating:and></gating:BooleanGate>
+      <gating:BooleanGate gating:id="B3">${cb("Empty", `<gate_set_id>3</gate_set_id><definition>{"gates":[],"negGates":[],"booleanExpression":"pop_1"}</definition>`)}
+      </gating:BooleanGate>`);
+
+  it("is left out by name, and the rest of the file is imported and counted (3 events)", () => {
+    const { byName, res } = evaluate(xml, sampleOf({ "FL1-A": [50, 50, 5], "FL2-A": [50, 5, 50] }));
+    expect(byName("P1")).toEqual([1, 1, 0]);
+    expect(byName("P2")).toEqual([1, 0, 0]);
+    expect(Object.values(res.populations).some((p) => p.name === "Empty")).toBe(false);
+    expect(res.warnings.filter((w) => w.includes('"Empty"'))).toHaveLength(1);
+  });
+
+  it("is still refused when its definition lists a gate", () => {
+    const bad = xml.replace(`{"gates":[],"negGates":[],"booleanExpression":"pop_1"}`, `{"gates":[2],"negGates":[],"booleanExpression":"pop_1 AND gate_2"}`);
+    expect(() => evaluate(bad, sampleOf({ "FL1-A": [50], "FL2-A": [50] }))).toThrow(/non-empty Boolean operation/);
+  });
+});
