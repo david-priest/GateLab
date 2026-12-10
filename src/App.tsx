@@ -197,7 +197,7 @@ import {
   normalizeBarcodeTemplate,
   type LearnedBarcodeTemplate,
 } from "./engine/barcodeTemplate";
-import { BarcodeSchemeImportModal, type BarcodeImportDraft } from "./ui/BarcodeSchemeImportModal";
+import { BarcodeSchemeImportModal, qcOnlyTableOf, type BarcodeImportDraft } from "./ui/BarcodeSchemeImportModal";
 import { BarcodeSaveModal, type BarcodeSaveChoice, type BarcodeSaveSummary } from "./ui/BarcodeSaveModal";
 import { HierarchyModal, type HierarchyModalMode } from "./ui/HierarchyModal";
 import type { GroupAction } from "./ui/SampleManager";
@@ -4525,6 +4525,7 @@ export default function App({ hostProposals = null }: {
     setBarcodeImport({
       fileName: file.name,
       table,
+      qcTable: qcOnlyTableOf(text),
       planes: null,
       template: DEFAULT_BARCODE_TEMPLATE,
       templateLabel: "GateLab default",
@@ -4543,6 +4544,12 @@ export default function App({ hostProposals = null }: {
   const barcodeScheme = useMemo(() => {
     if (!barcodeImport || !sample) return null;
     return resolveBarcodeScheme(barcodeImport.table, sample.channels, barcodeImport.planes ?? undefined);
+  }, [barcodeImport, sample]);
+
+  /** The file's QC hierarchy alone, for importing the QC populations when the barcodes do not match. */
+  const barcodeQcOnlyScheme = useMemo(() => {
+    if (!barcodeImport?.qcTable || !sample) return null;
+    return resolveBarcodeScheme(barcodeImport.qcTable, sample.channels);
   }, [barcodeImport, sample]);
 
   const barcodeQcPreview = useMemo(() => {
@@ -4649,9 +4656,10 @@ export default function App({ hostProposals = null }: {
     setImportMsg(`Saved ${written.join(" and ")}.${notes.length ? ` ${notes.join(" ")}` : ""}`);
   }
 
-  function applyBarcodeImport() {
+  function applyBarcodeImport(qcOnly = false) {
     const draft = barcodeImport;
-    const scheme = barcodeScheme;
+    // QC only: the file's QC hierarchy alone, whatever its barcode columns hold.
+    const scheme = qcOnly ? barcodeQcOnlyScheme : barcodeScheme;
     if (!draft || !scheme || !sample || draft.sampleId !== activeSampleId) {
       setBarcodeImport(null);
       setError("The active sample changed before the barcode scheme could be imported. Please import the file again.");
@@ -4660,7 +4668,8 @@ export default function App({ hostProposals = null }: {
     try {
       // Gates drawn against Time span the sample's own Time range.
       const ranges: Record<string, [number, number]> = {};
-      if (draft.qc) {
+      const qc = qcOnly || draft.qc;
+      if (qc) {
         for (const g of draft.template.qc.flatMap((p) => p.gates)) {
           if (!g.xFull) continue;
           const key = resolveQcChannel(g.x, sample.channels);
@@ -4678,7 +4687,7 @@ export default function App({ hostProposals = null }: {
         }
       }
       const result = buildBarcodeGating(scheme, draft.template, sample.arcsinhCofactor, {
-        qc: draft.qc,
+        qc,
         channels: sample.channels,
         ranges,
         existingGates: Object.values(state.gates),
@@ -20602,7 +20611,9 @@ export default function App({ hostProposals = null }: {
           onTemplateFile={(f) => void loadBarcodeTemplateFile(f)}
           onDownloadTemplateCsv={() => downloadBlob("barcode-scheme-template.csv", new Blob([barcodeSchemeTemplateCsv()], { type: "text/csv;charset=utf-8" }))}
           onCancel={() => setBarcodeImport(null)}
-          onImport={applyBarcodeImport}
+          onImport={() => applyBarcodeImport()}
+          qcOnlyProblems={barcodeQcOnlyScheme?.problems ?? null}
+          onImportQcOnly={() => applyBarcodeImport(true)}
         />
       )}
       {groupModal?.mode === "fromMetadata" && (

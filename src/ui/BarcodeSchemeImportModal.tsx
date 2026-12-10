@@ -6,7 +6,7 @@ import { useRef } from "react";
 import { SearchableSelect } from "./SearchableSelect";
 import type { CoreState } from "../store";
 import { populationTreeOrder } from "../engine/populations";
-import type { BarcodeChannelLike, BarcodePlane, BarcodeScheme, BarcodeTable, QcChainPreview } from "../engine/barcodeScheme";
+import { parseBarcodeTable, type BarcodeChannelLike, type BarcodePlane, type BarcodeScheme, type BarcodeTable, type QcChainPreview } from "../engine/barcodeScheme";
 
 type QcPreviewWithSource = QcChainPreview & { source?: "file" | "template" | "none" };
 import type { BarcodeTemplate } from "../engine/barcodeTemplate";
@@ -14,10 +14,27 @@ import { useI18n } from "./i18n";
 import { ModalEscape } from "./useModalEscape";
 import { pickFilesOrInput } from "../engine/fsAccess";
 
+/**
+ * The file's QC hierarchy alone: its "# gate:" and "# population:" lines (everything above the
+ * header row) read as a hierarchy with no sample table, so the QC chain can be built when the
+ * barcode columns do not match the sample. A file that declares no population takes the
+ * template's QC chain, as a full import does.
+ */
+export function qcOnlyTableOf(text: string): BarcodeTable {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  // A comment line, also as Excel quotes it; the first other non-blank line is the header row.
+  const header = lines.findIndex((l) => l.trim() !== "" && !/^"?\s*#/.test(l.trim()));
+  const table = parseBarcodeTable((header < 0 ? lines : lines.slice(0, header)).join("\n"));
+  if (table.hierarchyOnly) return table;
+  return { ...table, hierarchyOnly: true, problems: table.problems.filter((p) => !p.startsWith("The file has no header row")) };
+}
+
 export interface BarcodeImportDraft {
   /** Name of the table file, for the summary line. */
   fileName: string;
   table: BarcodeTable;
+  /** The file's QC hierarchy alone (qcOnlyTableOf), for "Import QC populations only". */
+  qcTable?: BarcodeTable;
   /** Edited plane layout; null means the layout the scheme proposed or declared. */
   planes: BarcodePlane[] | null;
   template: BarcodeTemplate;
@@ -52,6 +69,8 @@ export function BarcodeSchemeImportModal({
   onDownloadTemplateCsv,
   onCancel,
   onImport,
+  qcOnlyProblems = null,
+  onImportQcOnly,
 }: {
   draft: BarcodeImportDraft;
   scheme: BarcodeScheme;
@@ -72,6 +91,10 @@ export function BarcodeSchemeImportModal({
   onDownloadTemplateCsv: () => void;
   onCancel: () => void;
   onImport: () => void;
+  /** Problems of the QC hierarchy alone (qcOnlyTableOf); null when there is no QC-only import. */
+  qcOnlyProblems?: string[] | null;
+  /** Build only the QC populations, without the sample populations or barcode gates. */
+  onImportQcOnly?: () => void;
 }) {
   const { t } = useI18n();
   const templateFileRef = useRef<HTMLInputElement>(null);
@@ -83,6 +106,9 @@ export function BarcodeSchemeImportModal({
   const canImport =
     problems.length === 0 &&
     (hierarchyOnly ? !!qcPreview && qcPreview.populations.length > 0 && draft.qc : scheme.samples.length > 0 && planes.length > 0);
+
+  const showQcOnly = !hierarchyOnly && qcOnlyProblems !== null && !!onImportQcOnly;
+  const canImportQcOnly = showQcOnly && qcOnlyProblems?.length === 0 && !!qcPreview && qcPreview.populations.length > 0;
 
   const setPlane = (i: number, patch: Partial<BarcodePlane>) => {
     const next = planes.map((p, j) => (j === i ? { ...p, ...patch } : p));
@@ -255,6 +281,18 @@ export function BarcodeSchemeImportModal({
         <div className="gl-modal-actions">
           <button className="gl-btn-ghost" onClick={onDownloadTemplateCsv}>{t("Download scheme template CSV")}</button>
           <button className="gl-btn-ghost" onClick={onCancel}>{t("Cancel")}</button>
+          {showQcOnly && (
+            <button
+              className="gl-btn-ghost"
+              disabled={!canImportQcOnly}
+              title={canImportQcOnly
+                ? t("Create the QC populations only, without the barcode gates and sample populations.")
+                : qcOnlyProblems?.length ? qcOnlyProblems.join(" ") : t("The file and the template declare no QC population that can be placed on this sample.")}
+              onClick={onImportQcOnly}
+            >
+              {t("Import QC populations only")}
+            </button>
+          )}
           <button className="gl-btn" disabled={!canImport} onClick={onImport}>{t("Import")}</button>
         </div>
       </div>

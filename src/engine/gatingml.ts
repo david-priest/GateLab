@@ -235,6 +235,18 @@ export function cytobankDocumentForFile(xmlText: string, fileName: string | null
   return new XMLSerializer().serializeToString(doc);
 }
 
+/**
+ * A Cytobank population with no gate of its own (definition gates [] and negGates [], expression
+ * "pop_1"): Cytobank writes it as a BooleanGate with no Boolean operation, which Gating-ML 2.0
+ * does not allow. It is read as a population that references no gate, which the import names and
+ * leaves out, with anything beneath it; until 2026-12 it cancelled the whole file.
+ */
+function isEmptyCytobankPopulation(node: Element): boolean {
+  if (Array.from(node.children).some((k) => k.localName === "and" || k.localName === "or" || k.localName === "not")) return false;
+  const defn = parseCytobankDefinition(node);
+  if (!defn || !Array.isArray(defn.gates) || defn.gates.length !== 0) return false;
+  return defn.negGates === undefined || (Array.isArray(defn.negGates) && defn.negGates.length === 0);
+}
 function parsePopParentIndices(node: Element): number[] {
   const defn = parseCytobankDefinition(node);
   const expr = defn?.booleanExpression;
@@ -1732,9 +1744,9 @@ function parseGateNode(node: Element): RawGate | null {
         break;
       }
     }
-    if (!op || !opEl) return null;
+    if ((!op || !opEl) && !isEmptyCytobankPopulation(node)) return null;
     const refs: { gate_id: string; complement: boolean }[] = [];
-    for (const r of childrenLocal(opEl, "gateReference")) {
+    for (const r of opEl ? childrenLocal(opEl, "gateReference") : []) {
       const rid = attrLocal(r, "ref");
       if (!rid) continue; // refused before any gate is built (see importGatingML)
       refs.push({ gate_id: rid, complement: complementOf(r).value });
@@ -1743,7 +1755,7 @@ function parseGateNode(node: Element): RawGate | null {
       gml_id: gmlId ?? uuid(),
       name: nm,
       gate_type: "boolean",
-      operation: op,
+      operation: op ?? "and",
       refs,
       channels: [],
       pop_parent_indices: parsePopParentIndices(node),
@@ -2771,11 +2783,11 @@ export function importGatingML(
         child.localName === "and" || child.localName === "or" || child.localName === "not",
       );
       const refs = operations.length === 1 ? childrenLocal(operations[0], "gateReference") : [];
-      if (operations.length !== 1 || refs.length === 0) {
+      if ((operations.length !== 1 || refs.length === 0) && !isEmptyCytobankPopulation(el)) {
         importProblems.push(`${gateLabel(el)} must contain one non-empty Boolean operation.`);
         continue;
       }
-      if (operations[0].localName === "not" && refs.length !== 1) {
+      if (operations[0]?.localName === "not" && refs.length !== 1) {
         importProblems.push(`${gateLabel(el)} uses NOT with ${refs.length} references; unary NOT requires exactly one.`);
         continue;
       }
