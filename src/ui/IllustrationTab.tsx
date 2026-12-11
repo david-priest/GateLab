@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { platformKeys } from "./platformKeys";
+import { historyShortcutAction } from "./historyShortcuts";
 import { useI18n } from "./i18n";
 import { FoldSummary } from "./FoldSummary";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
@@ -314,6 +315,37 @@ export function IllustrationTab({
   function style(patch: Partial<IllustrationConfig>) {
     change({ ...config, ...patch });
   }
+  function undoFigure() {
+    if (!history.length) return;
+    setFuture((f) => [config, ...f]);
+    setConfig(history.at(-1)!);
+    setHistory((h) => h.slice(0, -1));
+  }
+  function redoFigure() {
+    if (!future.length) return;
+    setHistory((h) => [...h, config]);
+    setConfig(future[0]);
+    setFuture((f) => f.slice(1));
+  }
+  const figureHistoryRef = useRef({ undoFigure, redoFigure, exporting });
+  figureHistoryRef.current = { undoFigure, redoFigure, exporting };
+  // Undo and redo belong to the figure while this tab is shown, as on the Plotting and Layout
+  // tabs: taken on the window in the capture phase, before the app's own listener would undo the
+  // last gating edit. A text field keeps its own undo (historyShortcutAction leaves it alone).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const action = historyShortcutAction(event);
+      if (!action) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Taken but not acted on while an export runs, as the Undo and Redo buttons are disabled then.
+      if (figureHistoryRef.current.exporting) return;
+      if (action === "undo") figureHistoryRef.current.undoFigure();
+      else figureHistoryRef.current.redoFigure();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   // A figure saved before placements were the gates' own kept them for itself; they move into
   // the store once, under the gate they descend from, so the Gating tab shows them too and
   // every tab agrees from then on. A placement whose gate is gone has nowhere to go.
@@ -1102,11 +1134,7 @@ export function IllustrationTab({
           type="button"
           className="gl-mini-btn"
           disabled={!history.length || exporting}
-          onClick={() => {
-            setFuture((f) => [config, ...f]);
-            setConfig(history.at(-1)!);
-            setHistory((h) => h.slice(0, -1));
-          }}
+          onClick={undoFigure}
         >
           {t("Undo")}
         </button>
@@ -1114,11 +1142,7 @@ export function IllustrationTab({
           type="button"
           className="gl-mini-btn"
           disabled={!future.length || exporting}
-          onClick={() => {
-            setHistory((h) => [...h, config]);
-            setConfig(future[0]);
-            setFuture((f) => f.slice(1));
-          }}
+          onClick={redoFigure}
         >
           {t("Redo")}
         </button>

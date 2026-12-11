@@ -14,7 +14,7 @@ import {
   type MultiStrategyLayoutNode,
   type MultiStrategyNode,
 } from "./multiStrategy";
-import { gateGeometryKey, poolCompatibility } from "./pooledPlot";
+import { gateGeometryKey, onReferenceAxes, poolCompatibility } from "./pooledPlot";
 import type { Sample } from "./sample";
 import {
   displayValues,
@@ -48,7 +48,10 @@ export interface StrategyLeftOut {
 
 export interface PooledStrategy {
   steps: StrategyStep[];
-  /** The files drawn, the first the reference for axes, labels and gate boundaries. */
+  /**
+   * The files drawn, the first the reference for axes, labels and gate boundaries; each other
+   * file's sample is on the reference's display transforms (`onReferenceAxes`).
+   */
   drawn: StrategyMember[];
   /** Gates whose boundary is not drawn, by name: the files do not hold them alike. */
   omittedGates: string[];
@@ -110,7 +113,10 @@ export function computePooledGatingStrategy(
       leftOut.push({ name: member.name, reason: incompatible });
       continue;
     }
-    drawn.push(member);
+    // Drawn on the reference's axes: a file whose display transform differs (a CyTOF cofactor
+    // of 50 against 5) would otherwise put its events at other coordinates under the same ticks.
+    const channels = referencePath.flatMap((step) => [step.gate.x_channel, step.gate.y_channel]);
+    drawn.push({ ...member, sample: onReferenceAxes(reference.sample, member.sample, channels) });
     paths.push(path);
   }
 
@@ -200,7 +206,9 @@ export function computePooledMultiPopStrategy(
       leftOut.push({ name: member.name, reason: incompatible });
       continue;
     }
-    drawn.push(member);
+    // Drawn on the reference's axes, as on the single path.
+    const channels = referenceNodes.flatMap((node) => [node.x_channel, node.y_channel]);
+    drawn.push({ ...member, sample: onReferenceAxes(reference.sample, member.sample, channels) });
     layouts.push(layoutOf(member));
   }
 

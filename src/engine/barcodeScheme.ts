@@ -1526,10 +1526,27 @@ export function exportHierarchyCsv(
   const order = rootPopulationId ? populationTreeOrder(populations, rootPopulationId).map((r) => r.popId) : Object.keys(populations);
   const populationLines: string[] = [];
   let nPopulations = 0;
+  /** A population left out for combining its gates with OR, and each beneath it: by id, that population's name. */
+  const orLeftOut = new Map<string, string>();
   for (const id of order) {
     const pop = populations[id];
     if (!pop || id === rootPopulationId) continue;
     const parentName = pop.parent_id ? populations[pop.parent_id]?.name ?? "All Events" : "All Events";
+    // A "# population:" line has one operator: the gates it lists are all required. A population
+    // combining gates with OR -- a complemented intersection, NOT (A AND B), is held as "not A OR
+    // not B" -- read back as the AND of them, with no word on either side. It is left out, and so
+    // is each population beneath it, whose line would name a parent the file does not declare.
+    const above = pop.parent_id ? orLeftOut.get(pop.parent_id) : undefined;
+    if (above !== undefined) {
+      orLeftOut.set(id, above);
+      notes.push(`${pop.name}: it is beneath ${above}, which was left out, so the population is left out.`);
+      continue;
+    }
+    if (pop.gate_logic === "or" && pop.gate_refs.length > 1) {
+      orLeftOut.set(id, pop.name);
+      notes.push(`${pop.name}: it combines its gates with OR, which a "# population:" line cannot carry (it requires every gate it lists), so the population is left out.`);
+      continue;
+    }
     const refs: string[] = [];
     for (const r of pop.gate_refs) {
       const g = gateById.get(r.gate_id);

@@ -34,7 +34,7 @@ import { ChartPlotMarks } from "./chart/ChartPlotMarks";
 import { ChartLegendKey, chartLegendGridStyle } from "./chart/ChartLegend";
 import { PointMark, ShapeKey, shapeOfUnit, type UnitShapes } from "./chart/pointShapes";
 import { isCompositionChart } from "./chart/compositionChart";
-import { adjustedOverChart, bracketRowHeight, ChartBrackets, changePanelTests, changeTestTooltip, comparisonPaired, comparisonSpace, importedPanelTests, panelTests, shownComparisons, withBracketRows, type ChartChange, type ComparisonOptions, type PanelTests } from "./chart/chartComparisons";
+import { adjustedOverChart, bracketRowHeight, ChartBrackets, changePanelTests, changeTestTooltip, comparisonPaired, comparisonSpace, importedChartTests, panelTests, shownComparisons, withBracketRows, type ChartChange, type ComparisonOptions, type ImportedTestsPanel, type PanelTests } from "./chart/chartComparisons";
 
 interface ChartProps {
   /** A stacked bar, or a panel per population of one value per replicate unit: a boxplot, bars of the mean, or points with the mean. */
@@ -277,7 +277,8 @@ export function changeValueTitle(title: string, change: ChartChange, counts: boo
 /**
  * The rank tests of a boxplot's, bars' or points' panels, by panel key (`p<facet>-<category>`):
  * each panel's groups compared on their replicate units' values, as the chart draws them. With
- * imported tests, those naming the panel's category and two of its groups, as given; with the
+ * imported tests, those naming the panel's category and two groups observed in it, as given and
+ * placed as importedChartTests places them (never in more than one facet); with the
  * chart adjusting over its panels, every p adjusted together (Benjamini–Hochberg).
  */
 export function proportionPanelTests(
@@ -287,7 +288,26 @@ export function proportionPanelTests(
   proportionValue: ProportionsSettings["proportionValue"],
   options: ComparisonOptions,
 ): Map<string, PanelTests> {
+  const panels = proportionTestPanels(model, facets, groups, proportionValue, options);
+  if (options.imported) return importedChartTests(panels, options.imported.tests).tests;
   const out = new Map<string, PanelTests>();
+  for (const { key, slots } of panels) out.set(key, options.change ? changePanelTests(slots, options.change.group) : panelTests(slots, options));
+  return options.pAdjust === "chart" ? adjustedOverChart(out) : out;
+}
+
+/**
+ * The panels of a boxplot, bars or points as their tests take them, by panel key
+ * (`p<facet>-<category>`): each group's replicate units' values, as the chart draws them, and the
+ * names the panel's category goes by.
+ */
+export function proportionTestPanels(
+  model: { catLevels: readonly string[]; perSample: SampleComposition[]; hasFacet: boolean },
+  facets: readonly (string | null)[],
+  groups: readonly string[],
+  proportionValue: ProportionsSettings["proportionValue"],
+  options: Pick<ComparisonOptions, "untested" | "change" | "imported">,
+): ImportedTestsPanel[] {
+  const out: ImportedTestsPanel[] = [];
   const nCat = model.catLevels.length;
   facets.forEach((facet, i) => {
     const sub = model.hasFacet ? model.perSample.filter((s) => (s.facet ?? "") === facet) : model.perSample;
@@ -300,10 +320,10 @@ export function proportionPanelTests(
         return { label: group, values: box ? box.values.map((value, vi) => ({ unit: box.units[vi], value })) : [] };
       });
       const keys = [model.catLevels[ci], ...(options.imported?.categoryKeys?.[ci] ?? [])];
-      out.set(`p${i}-${ci}`, options.imported ? importedPanelTests(slots, keys, options.imported.tests) : options.change ? changePanelTests(slots, options.change.group) : panelTests(slots, options));
+      out.push({ key: `p${i}-${ci}`, facet: i, slots, keys });
     }
   });
-  return options.pAdjust === "chart" && !options.imported ? adjustedOverChart(out) : out;
+  return out;
 }
 
 /** A value axis from 0 to a round number just above `highest` (a fraction), with three to five ticks. */

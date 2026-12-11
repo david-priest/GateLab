@@ -75,9 +75,15 @@ export function DivisionTab({
   const [section, setSection] = usePersistedTabState<"data" | "fit" | "display">("div.section", "data");
   const intro = useTabIntro("division");
   const keys = sample.channels.map((c) => c.key);
-  const [dyeIdx, setDyeIdx] = useState(() => guessChannel(keys, /CFSE|CTV|CellTrace|Violet|Tag/i, 0));
+  // A file's saved profile is where the tab starts (it mounts per file): its dye, division count,
+  // boundaries (seeded below) and column, so an unchanged Apply stores the same profile again.
+  // Otherwise the first dye-looking channel.
+  const [dyeIdx, setDyeIdx] = useState(() => {
+    const saved = savedProfile ? keys.indexOf(savedProfile.channelKey) : -1;
+    return saved >= 0 ? saved : guessChannel(keys, /CFSE|CTV|CellTrace|Violet|Tag/i, 0);
+  });
   const [yMarker, setYMarker] = usePersistedTabState<string>("div.yMarker", ""); // "" = none
-  const [n, setN] = useState(6);
+  const [n, setN] = useState(() => savedProfile?.n ?? 6);
   const [bins, setBins] = usePersistedTabState("div.bins", 120);
   const [subsample, setSubsample] = usePersistedTabState("div.subsample", 50000); // 0 = every event
   /** The subsample "All events" goes back to when switched off: the last one set above zero. */
@@ -86,7 +92,13 @@ export function DivisionTab({
     if (subsample > 0) lastSubsample.current = subsample;
   }, [subsample]);
   const [pointAlpha, setPointAlpha] = usePersistedTabState("div.pointAlpha", 0.4);
-  const [colName, setColName] = usePersistedTabState("div.colName", "div");
+  // The column last typed carries to a file with no profile; a saved profile keeps its own.
+  const [lastColName, setLastColName] = usePersistedTabState("div.colName", "div");
+  const [colName, setOwnColName] = useState(() => savedProfile?.colName ?? lastColName);
+  const setColName = (value: string) => {
+    setOwnColName(value);
+    setLastColName(value);
+  };
   const [xmin, setXmin] = useState<number | "">("");
   const [xmax, setXmax] = useState<number | "">("");
   const [boundaries, setBoundaries] = useState<number[]>([]);

@@ -18,7 +18,7 @@ const maxOf = (text: string) => {
 
 describe("a Cytobank file's per-file tailored gates", () => {
   it("names the files it tailors gates for", () => {
-    expect(cytobankTailoredFiles(CYTOBANK_TAILORED)).toEqual([{ fileName: "D2.fcs", gates: 1 }]);
+    expect(cytobankTailoredFiles(CYTOBANK_TAILORED)).toEqual([{ fileName: "D2.fcs", gates: 1, fileId: "101" }]);
   });
 
   it("imports the experiment's gate once, and never a file's tailored copy as another gate", () => {

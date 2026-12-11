@@ -69,12 +69,13 @@ export type AgentCommand =
   | {
       /**
        * A population from gates already drawn, each taken or excluded: the AND of them (a NOT for
-       * an excluded one), as the tree's "+" does. The gates stay where they are.
+       * an excluded one), as the tree's "+" does. The gates stay where they are. A quadrant gate
+       * is taken one quadrant at a time, so its reference names the quadrant, 1 to 4.
        */
       type: "definePopulation";
       name: string;
       parentId: string;
-      gates: { gateId: string; include: boolean }[];
+      gates: { gateId: string; include: boolean; quadrant?: 1 | 2 | 3 | 4 }[];
     }
   | {
       /** Move a population in the tree: onto another as its child, or beside it. */
@@ -277,7 +278,17 @@ export function commandToAction(command: AgentCommand, ctx: CommandContext): Act
       const gateRefs = command.gates.map((ref, i) => {
         const gate = checkGate(ctx, (ref as { gateId?: unknown })?.gateId);
         if (typeof (ref as { include?: unknown }).include !== "boolean") refuse(`gates[${i}].include must be true or false.`);
-        return { gate_id: gate.gate_id, include: (ref as { include: boolean }).include };
+        const include = (ref as { include: boolean }).include;
+        // The engine reads a quadrant gate without a quadrant as Q1, so a bare reference is refused
+        // rather than taken as the upper-left quadrant.
+        const quadrant = (ref as { quadrant?: unknown }).quadrant;
+        if (gate.gate_type !== "quadrant") {
+          if (quadrant !== undefined) refuse(`gates[${i}]: “${gate.name}” is a ${gate.gate_type}, not a quadrant gate; leave quadrant out.`);
+          return { gate_id: gate.gate_id, include };
+        }
+        if (quadrant === undefined) refuse(`gates[${i}]: “${gate.name}” is a quadrant gate; name its quadrant, 1 to 4 (Q1 = x− y+, Q2 = x+ y+, Q3 = x+ y−, Q4 = x− y−).`);
+        if (quadrant !== 1 && quadrant !== 2 && quadrant !== 3 && quadrant !== 4) refuse(`gates[${i}].quadrant must be 1, 2, 3 or 4.`);
+        return { gate_id: gate.gate_id, include, quadrant: quadrant as number };
       });
       return { type: "addPopulation", name, parentId, gateRefs };
     }

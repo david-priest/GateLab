@@ -4,9 +4,10 @@
 // drawn only where every pooled file has it alike, with the percentage pooled over the files.
 
 import type { GatingDerived } from "../store";
+import { figureDisplaySample } from "./figure";
 import { canonicalGateId, type StoredHierarchy } from "./hierarchies";
 import { buildIllustrationPayload, type GateOverlay, type IllustrationOptions } from "./illustration";
-import type { Gate } from "./models";
+import type { Gate, TransformSpec } from "./models";
 import { allocateCombinedSampleCaps } from "./multiSamplePlot";
 import type { Sample } from "./sample";
 
@@ -123,6 +124,24 @@ export function poolCompatibility(reference: Sample, other: Sample, x: string, y
   return null;
 }
 
+/**
+ * `other` drawn on the reference's axes: on each of `channels` whose display transform differs
+ * from the reference's (CyTOF cofactors 5 and 50, two logicle widths), the file's own values are
+ * put through the reference's transform, as the Population review does, so one raw value lands
+ * on one coordinate whichever file it comes from. Drawing only: membership, counts and the
+ * gates' raw boundaries stay the file's own.
+ */
+export function onReferenceAxes(reference: Sample, other: Sample, channels: readonly string[]): Sample {
+  if (other === reference) return other;
+  const project: Record<string, TransformSpec> = {};
+  for (const channel of new Set(channels)) {
+    if (reference.index(channel) === undefined || other.index(channel) === undefined) continue;
+    const spec = reference.transformSpec(channel);
+    if (JSON.stringify(other.transformSpec(channel)) !== JSON.stringify(spec)) project[channel] = spec;
+  }
+  return Object.keys(project).length ? figureDisplaySample(other, project) : other;
+}
+
 /** One file of a pool, prepared: gated under its tree, with the population the plot shows resolved in that tree. */
 export interface PooledMember {
   id: string;
@@ -148,7 +167,8 @@ export interface PooledPlotPayload {
  * A plot of the members' events pooled. The point cap is shared out in proportion to each
  * member's population by largest remainders (`allocateCombinedSampleCaps`), so the pool never
  * exceeds it; the counts use every event. The first member is the reference: its axes, ticks
- * and labels, and its gates where the others agree.
+ * and labels, and its gates where the others agree. The other members' events are drawn on the
+ * reference's display transforms (`onReferenceAxes`).
  */
 export function buildPooledPlotPayload(
   members: readonly PooledMember[],
@@ -167,7 +187,7 @@ export function buildPooledPlotPayload(
   const parts: { member: PooledMember; config: Record<string, unknown>; gates: GateOverlay[] }[] = [];
   members.forEach((member, index) => {
     const result = buildIllustrationPayload(
-      member.sample,
+      onReferenceAxes(members[0].sample, member.sample, y ? [x, y] : [x]),
       member.tree.gates,
       member.tree.gate_order,
       member.tree.populations,

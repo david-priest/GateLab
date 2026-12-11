@@ -60,6 +60,15 @@ export const WSP_GATE_AXES_ATTR = "gatelabGateAxes";
 export const WSP_FLOWJO11_ATTR = "gatelabFlowJo11";
 
 /**
+ * The attribute the FlowJo 11 reader writes (flowjo11Workbench.ts) on every population element and
+ * on every Dependent: FlowJo 11's population UUID. FlowJo 11 names a Boolean operand by that UUID;
+ * FlowJo 10 names it by its path, which two siblings of one name share, and a NOT of the first of
+ * two populations called "Cells" negated the second on import. A Dependent carrying the attribute
+ * names the population carrying the same value, whatever its path.
+ */
+export const WSP_POPULATION_ID_ATTR = "gatelabPopulationId";
+
+/**
  * The attribute on a PolygonGate the FlowJo 11 reader writes (flowjo11Workbench.ts): its vertices as
  * FlowJo 11 saved them, in the display units of its axes, as JSON `[[x, y], ...]`. On FlowJo 11's
  * grid they are the gate's vertices, in place of the raw ones taken forward again.
@@ -3490,32 +3499,62 @@ export function flowJoWorkspaceToGatingML(
   if (booleanNodes.length) {
     // FlowJo names a dependent by its FULL path from the tree root, so the index is keyed the
     // same way. Names are taken verbatim; nothing here depends on gate ids or on custom_info.
-    const indexTrees = (trees: Element[]): Map<string, Element> => {
-      const index = new Map<string, Element>();
+    // Siblings can share a name, and so a path: such a path names no one population (`repeated`).
+    // The FlowJo 11 reader also writes each population's UUID (WSP_POPULATION_ID_ATTR), and a
+    // dependent carrying one is found by it (`byId`).
+    /** A Dependent: the path it names, and the population UUID the FlowJo 11 reader wrote with it. */
+    type Operand = { path: string; id: string | null };
+    type TreeIndex = { byPath: Map<string, Element>; byId: Map<string, Element>; repeated: Set<string> };
+    const indexTrees = (trees: Element[]): TreeIndex => {
+      const index: TreeIndex = { byPath: new Map(), byId: new Map(), repeated: new Set() };
+      const add = (path: string, el: Element): void => {
+        if (index.byPath.has(path)) index.repeated.add(path);
+        index.byPath.set(path, el);
+        const id = el.getAttribute(WSP_POPULATION_ID_ATTR);
+        if (id) index.byId.set(id, el);
+      };
       const indexFrom = (node: Element, prefix: string): void => {
         for (const child of populationChildren(node)) {
           const path = `${prefix}${child.getAttribute("name") ?? ""}`;
-          index.set(path, child);
+          add(path, child);
           indexFrom(child, `${path}/`);
         }
       };
       for (const rootPop of trees) {
         const rootPath = rootPop.getAttribute("name") ?? "";
-        index.set(rootPath, rootPop);
+        add(rootPath, rootPop);
         indexFrom(rootPop, `${rootPath}/`);
       }
       return index;
     };
-    const byPath = indexTrees(selectedRoots);
+    const treeIndexed = indexTrees(selectedRoots);
+    /** The population an operand names in an index: null when its path is shared by several. */
+    const namedIn = (index: TreeIndex, op: Operand): Element | null | undefined =>
+      op.id ? index.byId.get(op.id) : index.repeated.has(op.path) ? null : index.byPath.get(op.path);
     // The sample's other trees, indexed only when a reference leaves the imported one. Imported
     // one tree at a time, as the app imports a picked tree, a population named from another tree
-    // is not in byPath; it must still be told apart from one the workspace does not hold at all.
-    let sampleByPath: Map<string, Element> | null = null;
-    const inAnotherTree = (path: string): Element | undefined => {
-      if (treeIndex === null) return undefined; // every tree is in byPath already
-      sampleByPath ??= indexTrees(roots);
-      return sampleByPath.get(path);
+    // is not in the tree's index; it must still be told apart from one the workspace does not hold at all.
+    let sampleIndexed: TreeIndex | null = null;
+    const inAnotherTree = (op: Operand): Element | null | undefined => {
+      if (treeIndex === null) return undefined; // every tree is in the tree's index already
+      sampleIndexed ??= indexTrees(roots);
+      return namedIn(sampleIndexed, op);
     };
+    /**
+     * What an operand names: the population in the tree imported (`target`) or in another of the
+     * sample's trees (`elsewhere`), or neither; `shared` when its path is shared by several
+     * populations and it carries no UUID, so which one it means cannot be told.
+     */
+    const lookUp = (op: Operand): { target?: Element; elsewhere?: Element; shared?: true } => {
+      const own = namedIn(treeIndexed, op);
+      if (own === null) return { shared: true };
+      if (own) return { target: own };
+      const other = inAnotherTree(op);
+      if (other === null) return { shared: true };
+      return other ? { elsewhere: other } : {};
+    };
+    const sharedPath = (label: string): string =>
+      `more than one population is named "${label}" there, and which one it means cannot be told`;
 
     // An operand resolves to gate references. A gated population is its own gate -- excluded for
     // a NotNode, whose population is the complement of the gate it carries. A nested AndNode is
@@ -3532,9 +3571,9 @@ export function flowJoWorkspaceToGatingML(
     const readable = new Set(booleanNodes);
     const resolved = new Map<Element, Resolution>();
     const inProgress = new Set<Element>();
-    const operandsOf = (node: Element): string[] => childrenByLocalName(node, "Dependents")
+    const operandsOf = (node: Element): Operand[] => childrenByLocalName(node, "Dependents")
       .flatMap((d) => childrenByLocalName(d, "Dependent"))
-      .map((d) => d.getAttribute("name") ?? "");
+      .map((d) => ({ path: d.getAttribute("name") ?? "", id: d.getAttribute(WSP_POPULATION_ID_ATTR) || null }));
     const resolveAnd = (node: Element): Resolution => {
       const done = resolved.get(node);
       if (done) return done;
@@ -3544,12 +3583,16 @@ export function flowJoWorkspaceToGatingML(
       const deps = operandsOf(node);
       const refs: WspDerivedPopulation["refs"] = [];
       let why: string | null = deps.length ? null : "it names no operand";
-      for (const path of deps) {
+      for (const op of deps) {
         if (why) break;
-        const target = byPath.get(path);
+        const path = op.path;
+        const found = lookUp(op);
+        const target = found.target;
         const label = path.split("/").pop() || path;
-        if (!target) {
-          why = inAnotherTree(path)
+        if (found.shared) {
+          why = sharedPath(label);
+        } else if (!target) {
+          why = found.elsewhere
             ? `"${label}" is in another of this sample's trees, which was not imported with this one`
             : `"${label}" does not exist in this tree`;
         } else if ((target.parentElement?.parentElement ?? null) !== parentNode) {
@@ -3618,7 +3661,7 @@ export function flowJoWorkspaceToGatingML(
       return top;
     };
     // A NotNode can name a population in another of the sample's trees, and imported one tree
-    // at a time that population is not in byPath. The complement is still the exclusion of its
+    // at a time that population is not in the tree's index. The complement is still the exclusion of its
     // CURRENT gate, ancestors or not, which is imported as the NotNode's own gate, beneath the
     // NotNode's container. A Boolean node there is refused.
     //
@@ -3679,15 +3722,18 @@ export function flowJoWorkspaceToGatingML(
         // A NOT of several populations is refused by name. Where any population it names is in
         // the sample, the stored copy is not read in its place: that copy is used only for a
         // population nowhere in the sample, and read here it was the stale gate FlowJo keeps.
-        named = deps.some((path) => byPath.has(path) || Boolean(inAnotherTree(path)));
+        named = deps.some((op) => { const f = lookUp(op); return Boolean(f.target || f.elsewhere || f.shared); });
         res = { why: deps.length ? `it names ${deps.length} populations` : "it names no population" };
       } else {
-        const path = deps[0];
-        const target = byPath.get(path);
+        const path = deps[0].path;
+        const found = lookUp(deps[0]);
+        const target = found.target;
         const label = path.split("/").pop() || path;
-        const elsewhere = target ? undefined : inAnotherTree(path);
-        named = Boolean(target || elsewhere);
-        if (elsewhere) {
+        const elsewhere = found.elsewhere;
+        named = Boolean(target || elsewhere || found.shared);
+        if (found.shared) {
+          res = { why: sharedPath(label) };
+        } else if (elsewhere) {
           res = complementAcrossTrees(node, elsewhere, label);
         } else if (!target) {
           res = { why: `"${label}" does not exist in this tree` };

@@ -121,6 +121,7 @@ import {
 } from "./engine/multiSamplePlot";
 import {
   cytobankDocumentForFile,
+  cytobankSourceForLoadedFile,
   cytobankTailoredFiles,
   fcsDeclaresCompensation,
   gatingMLImportOptionsFor,
@@ -2058,7 +2059,7 @@ export default function App({ hostProposals = null }: {
     text: string;
     pairs: { fileName: string; entryId: string; gatingMl: string }[];
     notes: string[];
-    ambiguous: { fileName: string; gates: number; entryIds: string[] }[];
+    ambiguous: { fileName: string; fileId?: string; gates: number; entryIds: string[] }[];
     /** The answer per ambiguous name: the loaded file's id, or null for none of them. */
     answers: Record<string, string | null>;
   } | null>(null);
@@ -3677,7 +3678,11 @@ export default function App({ hostProposals = null }: {
     return () => window.removeEventListener("keydown", onWorkspaceShortcut);
   }, []);
 
+  // The gating history is undone from the keyboard on the Gating tab only. Another tab's own undo
+  // (Plotting, Strategy, Illustration, Layout) takes the key first; a tab without one leaves it,
+  // never undoing a gating edit made out of sight.
   useEffect(() => {
+    if (activeTab !== "gating") return;
     const onHistoryShortcut = (event: KeyboardEvent) => {
       const action = historyShortcutAction(event);
       if (!action) return;
@@ -3687,7 +3692,7 @@ export default function App({ hostProposals = null }: {
     };
     window.addEventListener("keydown", onHistoryShortcut);
     return () => window.removeEventListener("keydown", onHistoryShortcut);
-  }, [state.undo.length, state.redo.length]);
+  }, [activeTab, state.undo.length, state.redo.length]);
 
   // Delete or Backspace on the Gating tab deletes what the gate toolbar's trash button would, the
   // way its confirmation does (a checkpoint, then deleteGates) but without asking: Undo restores
@@ -3947,13 +3952,23 @@ export default function App({ hostProposals = null }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkpointRequest]);
 
+  // Bumped when a write finished after a newer edit: the workspace stays unsaved and is written again.
+  const [autosaveRetry, setAutosaveRetry] = useState(0);
   useEffect(() => {
     if (!dirty || !wsHandle || wsStorage === "bundle" || handleWritesRefused()) return;
     const t = setTimeout(async () => {
+      // The edit the file will hold: an edit made while it is written is not in it.
+      const editRevision = workspaceEditRevisionRef.current;
+      const writtenWorkspaceId = workspaceIdRef.current;
       const ws = buildWsRef.current();
       if (!ws) return;
       try {
         await writeHandle(wsHandle, packReferenceWorkspace(ws) as BlobPart);
+        if (workspaceIdRef.current !== writtenWorkspaceId) return;
+        if (workspaceEditRevisionRef.current !== editRevision) {
+          setAutosaveRetry((count) => count + 1);
+          return;
+        }
         setDirty(false);
         setStatusLine(`Autosaved · ${wsName}`);
       } catch {
@@ -3962,7 +3977,7 @@ export default function App({ hostProposals = null }: {
     }, 15000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, wsHandle, wsName, wsStorage]);
+  }, [dirty, wsHandle, wsName, wsStorage, autosaveRetry]);
   const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement | null>(null);
   const tiffFolderRef = useRef<HTMLInputElement | null>(null);
@@ -5254,13 +5269,23 @@ export default function App({ hostProposals = null }: {
         }
         const notes: string[] = [];
         const pairs: { fileName: string; entryId: string; gatingMl: string }[] = [];
-        const ambiguous: { fileName: string; gates: number; entryIds: string[] }[] = [];
+        const ambiguous: { fileName: string; fileId?: string; gates: number; entryIds: string[] }[] = [];
         for (const f of tailored) {
           const hits = samples.filter((e) => sameFileName(e.name, f.fileName));
           if (hits.length === 1) {
-            pairs.push({ fileName: f.fileName, entryId: hits[0].id, gatingMl: cytobankDocumentForFile(text, f.fileName) });
+            // Cytobank can tailor for "D2.fcs" and "d2.fcs" as two files: the loaded file takes
+            // the one spelled as it is, or the only one matching ignoring case, never a guess.
+            const own = cytobankSourceForLoadedFile(tailored, hits[0].name);
+            if (own.file === f) {
+              pairs.push({ fileName: f.fileName, entryId: hits[0].id, gatingMl: cytobankDocumentForFile(text, f) });
+            } else {
+              notes.push(`Cytobank tailored ${f.gates} gate(s) for "${f.fileName}"; the loaded "${hits[0].name}" ` +
+                (own.file ? `is Cytobank's "${own.file.fileName}", another file whose name differs only in case`
+                  : `could be any of ${own.candidates.map((c) => `"${c.fileName}"`).join(", ")}, whose names differ only in case`) +
+                `, so they were not imported.`);
+            }
           } else if (hits.length > 1) {
-            ambiguous.push({ fileName: f.fileName, gates: f.gates, entryIds: hits.map((e) => e.id) });
+            ambiguous.push({ fileName: f.fileName, ...(f.fileId ? { fileId: f.fileId } : {}), gates: f.gates, entryIds: hits.map((e) => e.id) });
           } else {
             notes.push(`Cytobank tailored ${f.gates} gate(s) for "${f.fileName}", which is not loaded; they were not imported.`);
           }
@@ -7458,14 +7483,18 @@ export default function App({ hostProposals = null }: {
       setChorusSource(source);
     }
     setError(null);
+    // The viewed file's own tree: a file that tailors the tree, or follows a group's copy, is
+    // exported under the gates it is drawn and counted with, not the live tree's.
+    const tree = (activeSampleId ? treeStateForFile(activeSampleId)?.treeState : null) ?? state;
+    if (tree.root_population_id === null) return;
     try {
       const result = exportChorusExperiment({
         source: source.bytes,
         channels: sample.channels.map((c) => ({ key: c.key, pnn: c.pnn })),
         keywords: sample.fcs.keywords,
-        gates: state.gates,
-        populations: state.populations,
-        root_population_id: state.root_population_id,
+        gates: tree.gates,
+        populations: tree.populations,
+        root_population_id: tree.root_population_id,
       });
       const stem = source.name.replace(/\.cef$/i, "");
       const name = `${stem} (GateLab).cef`;
@@ -10008,8 +10037,9 @@ export default function App({ hostProposals = null }: {
     setExcludedSampleIds((previous) => new Set([...previous].filter((id) => !removed.has(id))));
     setMetadata((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !removed.has(id))));
     setDivisionProfiles((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !removed.has(id))));
-    // Bookkeeping, not an edit: no undo entry, and a removed file's copy stays as a record.
-    dispatch({ type: "assignFileHierarchies", assignments: Object.fromEntries([...removed].map((id) => [id, null])), silent: true });
+    // Bookkeeping, not an edit: no undo entry. A removed file's copies go with it, from the history
+    // too: a saved workspace refuses a tree whose owner file is not in it.
+    dispatch({ type: "removeFiles", fileIds: [...removed] });
     if (next.length === 0) setPoolSelection(false);
     if (activeSampleId !== null && removed.has(activeSampleId)) {
       skipDirtyRef.current = true;
@@ -11153,6 +11183,8 @@ export default function App({ hostProposals = null }: {
       await saveToDrive();
       return driveSavedEditRevisionRef.current === workspaceEditRevisionRef.current;
     }
+    // The edit the file will hold: an edit made while it is written leaves the workspace unsaved.
+    const editRevision = workspaceEditRevisionRef.current;
     const ws = buildWorkspaceFile();
     if (!ws) return false;
     setBusy(true);
@@ -11187,12 +11219,14 @@ export default function App({ hostProposals = null }: {
           return false;
         }
         await rememberAllHandles();
-        setDirty(false);
+        const unchanged = workspaceEditRevisionRef.current === editRevision;
+        if (unchanged) setDirty(false);
+        else setAutosaveRetry((count) => count + 1);
         setImportMsg(`Saved ${wsStorage === "bundle" ? `bundle · ${wsName}${storedLeftOutNote()}` : `workspace · ${wsName}`}`);
         // The bundle was written over the file its stored values were read from.
         if (wsStorage === "bundle") void rebindStoredAssays(wsHandle).catch(() => undefined);
         tourSignals.current.workspaceSaves++;
-        return true;
+        return unchanged;
       } else {
         return await saveWorkspaceAs();
       }
@@ -11206,6 +11240,8 @@ export default function App({ hostProposals = null }: {
 
   /** Resolves true when the workspace was written to the chosen file and is marked saved. */
   async function saveWorkspaceAs(): Promise<boolean> {
+    // The edit the file will hold: an edit made while it is written leaves the workspace unsaved.
+    const editRevision = workspaceEditRevisionRef.current;
     const ws = buildWorkspaceFile();
     if (!ws) return false;
     // Named after the workspace file it was opened from or last saved as, else the active file.
@@ -11244,11 +11280,13 @@ export default function App({ hostProposals = null }: {
           setWsName(f.name);
           setWsStorage("reference");
           await rememberAllHandles();
-          setDirty(false);
+          const unchanged = workspaceEditRevisionRef.current === editRevision;
+          if (unchanged) setDirty(false);
+          else setAutosaveRetry((count) => count + 1);
           noteRecentWorkspace(h, f.name);
           setImportMsg(`Saved · ${f.name}`);
           tourSignals.current.workspaceSaves++;
-          return true;
+          return unchanged;
         }
         return false;
       } else {
@@ -13299,9 +13337,12 @@ export default function App({ hostProposals = null }: {
     agentHandlerRef.current = handler;
     agentLinkRef.current = new AgentLink({ handler, info: () => agentAdapterRef.current.info(), onStatus: setAgentStatus });
   }
+  // The revision also follows the loaded files, their data and their display transforms (the
+  // handler's dataKey); these are the signals for those, so a cofactor change alone is announced.
+  // The handler compares its own key, so the notice is sent only when the revision moved.
   useEffect(() => {
     agentLinkRef.current?.notifyChanged();
-  }, [state, activeSampleId, pendingScopes]);
+  }, [state, activeSampleId, pendingScopes, samples, sampleDataRevisionKey, scalesVersion]);
   useEffect(() => {
     // A launcher can name the relay on the URL, so GateLabR opens connected.
     const fromUrl = new URLSearchParams(window.location.search).get("agent");
@@ -14151,6 +14192,27 @@ export default function App({ hostProposals = null }: {
     }
   }, [overlayBy, overlayChannelKey, sample]);
 
+  // For Colour by → Division: the population each shown file's profile was fitted in, found in the
+  // file's own tree as the colData write and the Plotting model find it (divisionFittedPopulation).
+  // Events outside it, and every event of a file whose tree lacks it ("excluded"), have no division.
+  // Worked out only while colouring by division; the trees' gates, not the selection, move it.
+  const divisionOverlayScopes = useMemo(() => {
+    if (overlayBy !== "division") return null;
+    const entries = includedSamples.some((entry) => entry.id === activeSampleId)
+      ? includedSamples
+      : [...includedSamples, ...samples.filter((entry) => entry.id === activeSampleId)];
+    const scopes: Record<string, Uint8Array | null | "excluded"> = {};
+    for (const entry of entries) {
+      const profile = compatibleDivisionProfiles[entry.id];
+      if (!profile) continue;
+      const fitted = divisionFittedPopulation({ ...entry, hierarchyId: hierarchyOfFile(entry.id) }, profile, state);
+      scopes[entry.id] = fitted === "excluded" ? "excluded" : fitted.mask;
+    }
+    return scopes;
+    // The gating the masks are read from is listed; the active population and selection are not read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlayBy, includedSamples, samples, activeSampleId, compatibleDivisionProfiles, hierarchyOfFile, state.gates, state.populations, state.root_population_id, state.hierarchies, state.active_hierarchy_id, state.stored_hierarchies, state.gate_version]);
+
   // Per-event colour index for the "Colour by" overlay (population Partition or division level).
   const overlaySpec = useMemo<OverlaySpec | null>(() => {
     if (!sample || overlayBy === "none") return null;
@@ -14242,13 +14304,21 @@ export default function App({ hostProposals = null }: {
     const prof = activeSampleId ? compatibleDivisionProfiles[activeSampleId] : undefined;
     const idx = prof ? sample.index(prof.channelKey) : undefined;
     if (!prof || idx === undefined) return null;
-    const dye = sample.displayColumn(idx);
     const nLevels = prof.boundaries.length + 1;
+    // An event outside the fitted population, or with no dye value, is unassigned, as pooled.
+    const scope = divisionOverlayScopes?.[activeSampleId!];
+    const codes = scope === "excluded"
+      ? new Uint8Array(n).fill(DIVISION_NA_CODE)
+      : divisionEventCodes(sample.displayColumn(idx), prof.boundaries, scope ?? null);
     const colors = new Uint8Array(n);
-    for (let e = 0; e < n; e++) colors[e] = assignDivisionLevel(dye[e], prof.boundaries);
-    return { colors, palette: divisionPalette(nLevels), labels: Array.from({ length: nLevels }, (_, i) => `Div${i}`) };
+    for (let e = 0; e < n; e++) colors[e] = codes[e] === DIVISION_NA_CODE ? nLevels : codes[e];
+    return {
+      colors,
+      palette: [...divisionPalette(nLevels), UNGATED_COLOR],
+      labels: [...Array.from({ length: nLevels }, (_, i) => `Div${i}`), "unassigned"],
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sample, activeDataRevision, overlayBy, overlayPalette, fileName, state.populations, state.root_population_id, state.gate_version, derived, activeSampleId, compatibleDivisionProfiles, activeEntry, overlayColDataValues, markerOverlay, imageObjects, cellClasses]);
+  }, [sample, activeDataRevision, overlayBy, overlayPalette, fileName, state.populations, state.root_population_id, state.gate_version, derived, activeSampleId, compatibleDivisionProfiles, divisionOverlayScopes, activeEntry, overlayColDataValues, markerOverlay, imageObjects, cellClasses]);
 
   // Hierarchy-scoped gate visibility; see branchScopedGateOrder for the rule.
   //
@@ -15758,13 +15828,20 @@ export default function App({ hostProposals = null }: {
         "unassigned",
       ];
       profiles.forEach((profile, index) => {
-        if (!profile) {
+        const entry = compatible[index].entry;
+        const scope = divisionOverlayScopes?.[entry.id];
+        if (!profile || scope === "excluded") {
           inputs[index].colorIndex = unassigned;
           return;
         }
-        const values = compatible[index].entry.sample.displayColumn(profile.channelIndex);
+        // Outside the population the profile was fitted in, or with no dye value: unassigned, as
+        // divisionEventCodes codes it, for only the events drawn.
+        const values = entry.sample.displayColumn(profile.channelIndex);
+        const within = scope ?? null;
         inputs[index].colorAt = (eventIndex) =>
-          assignDivisionLevel(values[eventIndex], profile.profile.boundaries);
+          (within && !within[eventIndex]) || Number.isNaN(values[eventIndex])
+            ? unassigned
+            : assignDivisionLevel(values[eventIndex], profile.profile.boundaries);
       });
     }
 
@@ -15826,6 +15903,7 @@ export default function App({ hostProposals = null }: {
     state.root_population_id,
     state.populations,
     compatibleDivisionProfiles,
+    divisionOverlayScopes,
     overlayColDataValues,
     fileName,
     controlEntry,
@@ -20491,7 +20569,7 @@ export default function App({ hostProposals = null }: {
             const named = `${a.entryIds.length} loaded files are named "${loadedName}"` +
               (loadedName !== a.fileName ? ` (Cytobank's "${a.fileName}")` : "");
             if (id) {
-              pairs.push({ fileName: a.fileName, entryId: id, gatingMl: cytobankDocumentForFile(ask.text, a.fileName) });
+              pairs.push({ fileName: a.fileName, entryId: id, gatingMl: cytobankDocumentForFile(ask.text, a) });
               notes.push(`${named}; Cytobank's ${a.gates} gate(s) tailored for it were applied to ${describe(id)}, as chosen.`);
             } else {
               notes.push(`${named}; Cytobank's ${a.gates} gate(s) tailored for it were applied to none of them, as chosen: they follow the tree.`);

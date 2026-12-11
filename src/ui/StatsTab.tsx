@@ -128,9 +128,18 @@ export function StatsTab({ samples, activeSampleId, state, derived, defaultChann
   const [compareMetric, setCompareMetric] = usePersistedTabState<"count" | "pct_parent" | "pct_total">("stats.compareMetric", "pct_total");
   const [copied, setCopied] = useState(false);
 
-  const isCompare = viewSampleId === COMPARE;
-  const viewEntry =
-    samples.find((s) => s.id === viewSampleId) ?? samples.find((s) => s.id === activeSampleId) ?? samples[0] ?? null;
+  // The file shown, one for the selector and the table alike: the chosen one while it is still
+  // loaded, else the viewed file, else the first. A removed file left the select on one file and
+  // the table on another.
+  const shownSampleId =
+    (viewSampleId === COMPARE && samples.length > 1) || samples.some((s) => s.id === viewSampleId)
+      ? viewSampleId
+      : samples.find((s) => s.id === activeSampleId)?.id ?? samples[0]?.id ?? "";
+  useEffect(() => {
+    if (shownSampleId !== viewSampleId) setViewSampleId(shownSampleId);
+  }, [shownSampleId, viewSampleId]);
+  const isCompare = shownSampleId === COMPARE;
+  const viewEntry = samples.find((s) => s.id === shownSampleId) ?? null;
   const labelSample = viewEntry?.sample ?? samples[0]?.sample ?? null;
   const allChannels = labelSample?.channels.map((c) => c.key) ?? [];
   const labelOf = (k: string) => labelSample?.labelForKey(k) ?? k;
@@ -323,7 +332,7 @@ export function StatsTab({ samples, activeSampleId, state, derived, defaultChann
       <aside className="gl-plotting-inspector" aria-label={t("Statistics controls")}>
         <section className="gl-stats-opt-group">
           <h3>{t("File")}</h3>
-          <select aria-label={t("Statistics file")} value={viewSampleId} onChange={(e) => setViewSampleId(e.target.value)}>
+          <select aria-label={t("Statistics file")} value={shownSampleId} onChange={(e) => setViewSampleId(e.target.value)}>
             {samples.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name}

@@ -218,6 +218,47 @@ describe("Plotting division categories against the gate list", () => {
     expect(model.perSample).toEqual([]);
     expect(model.excluded).toEqual(FILES.map((entry) => entry.name));
   });
+
+  // D1-control: 10 events, 5 in A (Div0 3, Div1 2). D2-treated: 10 events, 2 in A (Div0 1, Div1 1).
+  const fittedInA = (files: ProportionsSampleRef[], metadata: Record<string, Record<string, string>>, unitSel?: string) => {
+    const fx = tree();
+    const profiles = Object.fromEntries(files.map((entry) => [entry.id, { ...profile, populationId: fx.a, hierarchyId: DEFAULT_HIERARCHY_ID }]));
+    const settings = { ...defaultProportionsSettings(files, fx.state, unitSel ? [{ name: "unit" }] : []), categoryKind: "division" as const, ...(unitSel ? { unitSel } : {}) };
+    return { fx, model: buildProportionsModel(settings, files, fx.state, metadata, profiles) };
+  };
+
+  it("takes % of total over the file's root population, not the population the division was fitted in", () => {
+    const files = [FILES[0], FILES[3]];
+    const { fx, model } = fittedInA(files, { [files[0].id]: {}, [files[1].id]: {} });
+    expect(model.perSample.map((row) => row.catCounts)).toEqual([[3, 2], [1, 1]]);
+    for (const [index, entry] of files.entries()) {
+      expect(model.perSample[index].totalCount).toBe(recompute(entry.sample, fx.state).stats.event_count[fx.rootId]);
+    }
+    // % of parent (A) is unchanged: D1-control 60/40, D2-treated 50/50.
+    const ofParent = perUnitProps(model.perSample, 2, "parent");
+    expect(ofParent[0].shares).toEqual([0.6, 0.4]);
+    expect(ofParent[1].shares).toEqual([0.5, 0.5]);
+    // % of total, over each file's 10 events: D1-control 30/20, D2-treated 10/10.
+    const ofTotal = perUnitProps(model.perSample, 2, "total");
+    expect(ofTotal[0].shares[0]).toBeCloseTo(0.3, 12);
+    expect(ofTotal[0].shares[1]).toBeCloseTo(0.2, 12);
+    expect(ofTotal[1].shares[0]).toBeCloseTo(0.1, 12);
+    expect(ofTotal[1].shares[1]).toBeCloseTo(0.1, 12);
+  });
+
+  it("pools files with different parent frequencies over their summed root populations", () => {
+    const files = [FILES[0], FILES[3]];
+    // Both files are one replicate unit: (3 + 1) / 20 and (2 + 1) / 20.
+    const { model } = fittedInA(files, { [files[0].id]: { unit: "U1" }, [files[1].id]: { unit: "U1" } }, "unit");
+    const units = perUnitProps(model.perSample, 2, "total");
+    expect(units).toHaveLength(1);
+    expect(units[0].shares[0]).toBeCloseTo(4 / 20, 12);
+    expect(units[0].shares[1]).toBeCloseTo(3 / 20, 12);
+    // % of parent pools over A's 7 events: 4/7 and 3/7.
+    const parent = perUnitProps(model.perSample, 2, "parent");
+    expect(parent[0].shares[0]).toBeCloseTo(4 / 7, 12);
+    expect(parent[0].shares[1]).toBeCloseTo(3 / 7, 12);
+  });
 });
 
 describe("Division calls written to colData", () => {

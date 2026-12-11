@@ -17,7 +17,7 @@ export interface SampleComposition {
    * selection claims in `catCounts`. Absent for division categories, which are a partition.
    */
   popCounts?: number[];
-  /** The events in the file's root population, as the Statistics tab's "% of total" divides by; absent for division categories. */
+  /** The events in the file's root population, as the Statistics tab's "% of total" divides by. */
   totalCount?: number;
   /** The population categories the file does not draw (its tree lacks them, or holds them changed): no share is taken of them in it. Absent when it draws every one. */
   missing?: number[];

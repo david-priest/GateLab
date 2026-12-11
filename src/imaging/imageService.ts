@@ -110,6 +110,8 @@ interface Pending {
   readonly requestId: string;
   readonly lane: RenderLane;
   readonly cacheKey: string;
+  /** The file it renders from; a detach settles it, so its reply is not kept under the file's next source. */
+  readonly fileKey: string;
   readonly waiters: Waiter[];
   timer: ReturnType<typeof setTimeout> | null;
   /** Sent to the worker already; a cancel after this goes to the worker too. */
@@ -214,6 +216,18 @@ export class ImageService {
     if (running) {
       this.classifying.delete(fileKey);
       running.reject(new RenderCancelled());
+    }
+    // A render still out for the old source is cancelled: its reply, arriving after a new source is
+    // attached under the same key, would otherwise be cached and shown as the new source's picture.
+    for (const pending of [...this.pending.values()]) {
+      if (pending.fileKey !== fileKey) continue;
+      this.settle(pending);
+      for (const waiter of pending.waiters) waiter.reject(new RenderCancelled());
+      if (pending.sent) {
+        this.lanes[pending.lane].worker?.postMessage(
+          { protocol: CVW_WORKER_PROTOCOL, type: "cancel", requestIds: [pending.requestId] } satisfies CvwWorkerRequest,
+        );
+      }
     }
     for (const lane of Object.values(this.lanes)) {
       lane.opened.delete(fileKey);
@@ -349,7 +363,7 @@ export class ImageService {
     if (existing && existing.lane === lane) return this.join(existing);
     const requestId = `img-${++this.nextId}`;
     const hoverSeq = lane === "interactive" ? ++this.hoverSeq : undefined;
-    const pending: Pending = { requestId, lane, cacheKey, waiters: [], timer: null, sent: false };
+    const pending: Pending = { requestId, lane, cacheKey, fileKey, waiters: [], timer: null, sent: false };
     this.pending.set(requestId, pending);
     this.inflight.set(cacheKey, pending);
     const send = () => {

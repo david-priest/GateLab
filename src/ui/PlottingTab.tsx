@@ -38,7 +38,7 @@ import { BASE_PROPORTIONS_SETTINGS, consistentPlotType, DEFAULT_RIDGELINE_STYLE,
 import { buildCellValuesModel } from "../engine/cellValuesModel";
 import { CellValuesChart, cellChartAxis, cellPlotType, splitsViolins, type CellChannelPart } from "./CellValuesChart";
 import { sharesValueAxis, valueAxisOptions } from "./chart/valueAxis";
-import { comparisonDescription, comparisonPaired, importedRowsDrawn, pairsAdjustedOver } from "./chart/chartComparisons";
+import { comparisonDescription, comparisonPaired, importedChartTests, importedRowsDrawn, pairsAdjustedOver } from "./chart/chartComparisons";
 import { isCompositionChart } from "./chart/compositionChart";
 import { columnValueOrder } from "../engine/levelOrder";
 import { importedTestsOf, readTestsTable, type ReadTestsTable } from "./chart/importedTests";
@@ -58,7 +58,7 @@ import { useEveryPageMenu } from "./layoutHandoff/useEveryPageMenu";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import type { MenuEntry } from "./MenuButton";
 import { chartShelfAllowed, chartShelves, placeChartDimension, type ChartDimension, type ChartShelf } from "./plottingShelves";
-import { composeProportionsChartSvg, divisionWithinName, log2RatioLeftOut, proportionPanelTests, ProportionsChart, proportionsFactorTitle, proportionsValueTitle } from "./ProportionsChart";
+import { composeProportionsChartSvg, divisionWithinName, log2RatioLeftOut, proportionPanelTests, ProportionsChart, proportionTestPanels, proportionsFactorTitle, proportionsValueTitle } from "./ProportionsChart";
 
 // The chart moved to ProportionsChart.tsx and its label format to chart/chartFormat.ts; their
 // names stay exported from here, where other files and tests import them.
@@ -188,6 +188,8 @@ const PLOT_TYPE_LABELS: Record<ProportionsSettings["plotType"], string> = {
 const PER_UNIT_PLOT_TYPES: readonly ProportionsSettings["plotType"][] = ["box", "bar", "dots", "lines"];
 /** A panel's height beyond its plot: the title above and the axis labels below. */
 const PANEL_MARGIN_HEIGHT = 68;
+/** The imported rows held in more than one facet that the inspector names one by one; the rest are counted. */
+const IMPORTED_SEVERAL_FACETS_LISTED = 10;
 
 /**
  * A value-axis limit: a number, or blank for automatic. Committed on Enter or leaving the field,
@@ -879,10 +881,11 @@ export function PlottingTab({
   }, [rankTest, comparisons, comparisonsShow, together, stat, cellModel, channelParts, statistic, errorBar, xAxis, unitSel, plotType, panelWidth, chartHeight, fontTick, fontAxis, groupLevels, facetLevels, unitLevels, channelChart, heatmap, model, proportionValue, valueKind, pairedLines, referenceGroups, changeBaseline]);
   const testDescription = comparisonDescription({ valueKind, plotType, test: rankTest, xAxis, populationsTogether: together, comparisons, paired: pairedLines, unitSel, statistic, proportionValue, replicateMarks, pAdjust, importedTests, referenceGroups, baselineGroup: changeBaseline, changeKind }, comparisonGroups - (changeBaseline ? 1 : 0), holmFamilies);
   const importedDrawn = useMemo(() => {
-    if (!importedTests || !proportionChart) return 0;
+    if (!importedTests || !proportionChart) return { drawn: 0, severalFacets: [] as number[] };
     const facets = model.hasFacet ? columnValueOrder(model.perSample.map((row) => row.facet ?? ""), facetLevels) : [null];
-    return importedRowsDrawn(proportionPanelTests(model, facets, chartGroups, proportionValue, { comparisons, comparisonsShow, paired: false, imported: { tests: importedTests } }).values());
-  }, [importedTests, proportionChart, model, facetLevels, chartGroups, proportionValue, comparisons, comparisonsShow]);
+    const placed = importedChartTests(proportionTestPanels(model, facets, chartGroups, proportionValue, { imported: { tests: importedTests } }), importedTests);
+    return { drawn: importedRowsDrawn(placed.tests.values(), comparisonsShow), severalFacets: placed.severalFacets };
+  }, [importedTests, proportionChart, model, facetLevels, chartGroups, proportionValue, comparisonsShow]);
   const takeTestsTable = (read: ReadTestsTable, groups?: [string, string]) => {
     setImportedTests(importedTestsOf(read, groups));
     setRankTest(true);
@@ -949,8 +952,19 @@ export function PlottingTab({
       {importMessage && <p className="gl-hint" role="status">{importMessage}</p>}
       {importedTests && (
         <p className="gl-hint">
-          {t("{drawn} of the {rows} imported comparisons are drawn in this chart; the others name a category or a group it does not have.", { drawn: importedDrawn, rows: importedTests.rows.length })}
+          {t("{drawn} of the {rows} imported comparisons are drawn in this chart; the others name a category or a group it does not have, two groups not both observed in any one panel, or an adjusted p of 0.05 or more where Brackets shows adjusted p < 0.05.", { drawn: importedDrawn.drawn, rows: importedTests.rows.length })}
         </p>
+      )}
+      {importedTests && importedDrawn.severalFacets.length > 0 && (
+        <ul className="gl-hint" aria-label={t("Imported comparisons not drawn")}>
+          {importedDrawn.severalFacets.slice(0, IMPORTED_SEVERAL_FACETS_LISTED).map((index) => {
+            const row = importedTests.rows[index];
+            return <li key={index}>{t("{category}, {group1} against {group2}: not drawn, because more than one facet holds both of its groups.", { category: row.category, group1: row.group1, group2: row.group2 })}</li>;
+          })}
+          {importedDrawn.severalFacets.length > IMPORTED_SEVERAL_FACETS_LISTED && (
+            <li>{t("{n} more rows are not drawn for the same reason.", { n: importedDrawn.severalFacets.length - IMPORTED_SEVERAL_FACETS_LISTED })}</li>
+          )}
+        </ul>
       )}
     </div>
   );

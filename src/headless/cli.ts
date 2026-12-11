@@ -23,7 +23,7 @@ import {
   type PopulationCount,
 } from "./headless";
 import { openWorkspace } from "./workspace";
-import { saveWorkspace } from "./saveWorkspace";
+import { saveWorkspace, savedFcs } from "./saveWorkspace";
 import { flowJo11WorkbenchToWorkspace, isFlowJo11WorkbenchBytes, readFlowJo11Workbench } from "../engine/flowjo11Workbench";
 import { strategyFigure, figureSvg, figurePdf } from "./strategyFigure";
 import type { FcsExportAssay } from "../engine/fcsExport";
@@ -284,7 +284,7 @@ export async function main(argv: readonly string[], info: RunInfo = {}): Promise
     // file checked, then counted), so that only one file's events are held at once.
     let gatedFiles: () => Iterable<GatedFile>;
     // A workspace to save holds every file at once, so the files are gated once and kept.
-    let toSave: { gated: GatedFile; bytes: Uint8Array }[] | null = null;
+    let toSave: { gated: GatedFile; bytes: Uint8Array; name: string }[] | null = null;
     const flowJo11 = isFlowJo11WorkbenchBytes(treeBytes);
     if (!flowJo11 && treeKind(treeBytes) === "workspace") {
       if (savePath) throw new HeadlessError("--save-workspace takes a FlowJo workspace or a Gating-ML file imported onto FCS files; the tree given is a GateLab workspace already.");
@@ -303,7 +303,10 @@ export async function main(argv: readonly string[], info: RunInfo = {}): Promise
         const kept = opts.fcs.map((p) => {
           const bytes = new Uint8Array(readFileSync(p));
           fcsInputs.push({ path: p, sha256: sha256(bytes) });
-          return { gated: importGatingOnto(openFcs(bytes, basename(p), opts.open), basename(p), text, opts.gating, opts.import), bytes: opts.portable ? bytes : new Uint8Array(0) };
+          const gated = importGatingOnto(openFcs(bytes, basename(p), opts.open), basename(p), text, opts.gating, opts.import);
+          // A data set of a multi-data-set file is saved under its own name and bytes.
+          const saved = savedFcs(bytes, basename(p), opts.open.dataSet);
+          return { gated, bytes: opts.portable ? saved.bytes : new Uint8Array(0), name: saved.name };
         });
         toSave = kept;
         gatedFiles = () => kept.map((k) => k.gated);

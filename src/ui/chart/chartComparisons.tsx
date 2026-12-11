@@ -118,6 +118,8 @@ export interface PanelComparison {
   adjustment?: "chart" | "imported";
   /** For an imported comparison, the file it was read from. */
   source?: string;
+  /** For an imported comparison, the index of the row it was read from among the imported rows. */
+  row?: number;
   /** The values of each group compared; for the signed-rank test, both are the units in both groups. */
   nA: number;
   nB: number;
@@ -289,29 +291,63 @@ function sameName(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-/**
- * A panel's imported comparisons: the rows naming its category (its label or one of `keys`) and
- * two of its slots' groups, each drawn with the p it was imported with.
- */
-export function importedPanelTests(slots: readonly ComparisonSlot[], keys: readonly string[], imported: ImportedTests): PanelTests {
-  const slotOf = (group: string) => slots.findIndex((slot) => sameName(slot.label, group));
-  const pairs: PanelComparison[] = [];
-  for (const row of imported.rows) {
-    if (!keys.some((key) => sameName(key, row.category))) continue;
-    const i = slotOf(row.group1);
-    const j = slotOf(row.group2);
-    if (i < 0 || j < 0 || i === j || pairs.some((pair) => pair.a === Math.min(i, j) && pair.b === Math.max(i, j))) continue;
-    const [a, b] = i < j ? [i, j] : [j, i];
-    pairs.push({ a, b, groupA: slots[a].label, groupB: slots[b].label, test: "Imported", statistic: null, p: null, pAdjusted: row.p, adjustment: "imported", source: imported.file, nA: slots[a].values.length, nB: slots[b].values.length, pairs: null });
-  }
-  return { overall: null, pairs };
+/** A panel of a chart as imported comparisons are placed in it: its key, its facet's index, its slots and the names its category goes by. */
+export interface ImportedTestsPanel {
+  key: string;
+  facet: number;
+  slots: readonly ComparisonSlot[];
+  /** The category's label and any other name a row may give it. */
+  keys: readonly string[];
 }
 
-/** The imported rows a chart draws, of all it was given: those naming one of its categories and two groups of a panel of it. */
-export function importedRowsDrawn(tests: Iterable<PanelTests>): number {
-  let n = 0;
-  for (const panel of tests) n += panel.pairs.filter((pair) => pair.adjustment === "imported").length;
-  return n;
+/** A chart's imported comparisons by panel key, and the rows drawn in no panel because more than one facet holds both of their groups. */
+export interface ImportedChartTests {
+  tests: Map<string, PanelTests>;
+  /** Indices of the imported rows left out because two or more facets hold observations of both groups. */
+  severalFacets: number[];
+}
+
+/**
+ * A chart's imported comparisons, each drawn with the p it was imported with. A row is drawn in a
+ * panel whose category it names (its label or one of `keys`) and where both of its groups have
+ * observations. A row has no facet, so it is drawn only where exactly one facet holds both
+ * groups; where more than one does, it is drawn in none of them and listed in `severalFacets`.
+ */
+export function importedChartTests(panels: readonly ImportedTestsPanel[], imported: ImportedTests): ImportedChartTests {
+  const pairsOf = new Map<string, PanelComparison[]>(panels.map((panel) => [panel.key, []]));
+  const severalFacets: number[] = [];
+  imported.rows.forEach((row, index) => {
+    const places: { panel: ImportedTestsPanel; a: number; b: number }[] = [];
+    for (const panel of panels) {
+      if (!panel.keys.some((key) => sameName(key, row.category))) continue;
+      const slotOf = (group: string) => panel.slots.findIndex((slot) => slot.values.length > 0 && sameName(slot.label, group));
+      const i = slotOf(row.group1);
+      const j = slotOf(row.group2);
+      if (i < 0 || j < 0 || i === j) continue;
+      places.push({ panel, a: Math.min(i, j), b: Math.max(i, j) });
+    }
+    if (new Set(places.map((place) => place.panel.facet)).size > 1) {
+      severalFacets.push(index);
+      return;
+    }
+    for (const { panel, a, b } of places) {
+      const pairs = pairsOf.get(panel.key)!;
+      if (pairs.some((pair) => pair.a === a && pair.b === b)) continue;
+      const { slots } = panel;
+      pairs.push({ a, b, groupA: slots[a].label, groupB: slots[b].label, test: "Imported", statistic: null, p: null, pAdjusted: row.p, adjustment: "imported", source: imported.file, row: index, nA: slots[a].values.length, nB: slots[b].values.length, pairs: null });
+    }
+  });
+  return { tests: new Map(panels.map((panel) => [panel.key, { overall: null, pairs: pairsOf.get(panel.key)! }])), severalFacets };
+}
+
+/**
+ * The imported rows a chart draws, of all it was given: the distinct rows with at least one bracket
+ * shown, with "significant", only those with an adjusted p below 0.05.
+ */
+export function importedRowsDrawn(tests: Iterable<PanelTests>, show: ComparisonOptions["comparisonsShow"]): number {
+  const rows = new Set<number>();
+  for (const panel of tests) for (const pair of shownComparisons(panel.pairs, show)) if (pair.adjustment === "imported" && pair.row !== undefined) rows.add(pair.row);
+  return rows.size;
 }
 
 /** The brackets a panel draws: each pair tested, or with "significant", those with an adjusted p below 0.05. */

@@ -19,11 +19,13 @@ import type { DisplaySpillover } from "../engine/compensation";
 import {
   importGatingML,
   resolveGatingMLCompensation,
+  resolveGatingMLProfile,
   restoreGatingMLScaleState,
   gatingMLImportOptionsFor,
   fcsDeclaresCompensation,
   cytobankTailoredFiles,
   cytobankDocumentForFile,
+  cytobankSourceForLoadedFile,
   type GatingMLResult,
   type GatingMLCompensationResolution,
 } from "../engine/gatingml";
@@ -261,10 +263,15 @@ export function importGatingOnto(sample: Sample, fileName: string, text: string,
   } else {
     // A Cytobank file can carry gates tailored per FCS file; the file's own go onto it, and no
     // file's go into the tree (App.tsx, the Cytobank branch of the gating open).
+    // Names differing only in case are distinct Cytobank files: a case-only match is taken only
+    // when it is the only one.
     const tailored = cytobankTailoredFiles(text);
-    const own = tailored.find((f) => sameFileName(f.fileName, fileName));
-    gatingMl = tailored.length ? cytobankDocumentForFile(text, own ? own.fileName : null) : text;
+    const { file: own, candidates } = cytobankSourceForLoadedFile(tailored, fileName);
+    gatingMl = tailored.length ? cytobankDocumentForFile(text, own) : text;
     if (own) notes.push(`Cytobank tailored ${own.gates} gate(s) for this file; its own coordinates were used.`);
+    else if (candidates.length > 1) {
+      notes.push(`Cytobank tailored gates for ${candidates.map((c) => `"${c.fileName}"`).join(", ")}, which differ only in case, and this file could be any of them; none of their coordinates were used.`);
+    }
     detail = `Gating-ML ${sourcePath}`;
   }
 
@@ -298,9 +305,29 @@ export function importGatingOnto(sample: Sample, fileName: string, text: string,
   if (external?.dropped.length) {
     notes.push(`The ${fileMatrix ? "Gating-ML file's" : "workspace's"} matrix names parameters the file lacks, left out of it: ${external.dropped.join(", ")}.`);
   }
-  const comp: GatingMLCompensationResolution = resolveGatingMLCompensation(
-    res.compensation, res.compensation_refs, sample.instrument === "flow",
-    external?.display ?? sample.spillover ?? null, { fcsHasSpillover: fcsDeclaresCompensation(sample.fcs) });
+  // Gates GateLab drew on a compensation profile's values (GatingMLResult.compensation_profile) are
+  // written for that profile's compensated FCS export; on any other file they hold other events.
+  // As the app resolves it: read as stored on the export, on the profile's layer where the file
+  // holds it, and refused where neither, since the app's import would not count them as drawn.
+  const profileLayer = res.compensation_profile ? resolveGatingMLProfile(res.compensation_profile, sample) : null;
+  if (profileLayer?.action === "absent") {
+    const p = profileLayer.record.profile;
+    throw new HeadlessError(
+      `${fileName}: the gates were drawn on the values of compensation profile "${p.name ?? p.id}" ` +
+      `(${p.method === "nnls" ? "NNLS" : "matrix inversion"}), which this file does not hold, so the gating strategy was not imported. ` +
+      "Give GateLab's compensated FCS export of that profile instead.");
+  }
+  if (profileLayer) {
+    const p = profileLayer.record.profile;
+    notes.push(profileLayer.action === "holds"
+      ? `The gates were drawn on the values of compensation profile "${p.name ?? p.id}", which this file holds as GateLab exported them; read as stored.`
+      : `The gates were drawn on the values of compensation profile "${p.name ?? p.id}", whose layer this file holds; that layer was made active.`);
+  }
+  const comp: GatingMLCompensationResolution = profileLayer?.action === "activate"
+    ? { target: null, source: "none", requiresConfirmation: false }
+    : resolveGatingMLCompensation(
+      res.compensation, res.compensation_refs, sample.instrument === "flow",
+      external?.display ?? sample.spillover ?? null, { fcsHasSpillover: fcsDeclaresCompensation(sample.fcs) });
   if (comp.note) notes.push(comp.note);
   // The app asks before a change of compensation its dialog cannot settle by itself; here it is
   // made, and said.
@@ -318,6 +345,7 @@ export function importGatingOnto(sample: Sample, fileName: string, text: string,
       throw new HeadlessError(`${fileName}: the spillover matrix could not be applied, so the gating strategy was not imported.`);
     }
   }
+  if (profileLayer?.action === "activate") sample.setActiveLayer("compensated");
   restoreGatingMLScaleState(sample, res.scales, res.cytof_cofactor);
 
   // The store's own import, replacing any tree, as applyGatingImport dispatches it.
