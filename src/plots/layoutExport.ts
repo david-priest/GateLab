@@ -266,8 +266,10 @@ export function composeLayoutSVG(
       continue;
     }
     // A Plotting chart block is the tab's card: its panels and legend composed as one SVG at the
-    // card's own scale, placed and scaled to where the card sits on the page.
-    const chart = host.querySelector<HTMLElement>(".gl-prop-chart");
+    // card's own scale, placed and scaled to where the card sits on the page. A chart drawn inside
+    // an Illustration figure's grid is one of the figure's panels, written by the figure branch below.
+    const chart = Array.from(host.querySelectorAll<HTMLElement>(".gl-prop-chart"))
+      .find((el) => !el.closest(".gl-figure-grid, .gl-figure-chart"));
     if (chart) {
       const composed = composeProportionsChartSvg(chart);
       if (composed) {

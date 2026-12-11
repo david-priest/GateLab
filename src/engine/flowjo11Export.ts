@@ -585,6 +585,8 @@ interface DefPlan {
   parentNumber: number;
   /** For not and and: the populations combined, as [definition key, population number]. */
   operands?: Array<[string, number]>;
+  /** For a helper (a gate no population holds alone): the GateLab population it is added under. */
+  helperParentId?: string;
 }
 
 const rootKey = "root";
@@ -623,7 +625,7 @@ function planTree(entry: FlowJo11ExportSample, warnings: string[], refusals: Map
       const g = gates[ref.gate_id];
       if (g?.gate_type === "quadrant") {
         const key = quadKey(ref.gate_id);
-        const quad = byKey.get(key) ?? add({ key, kind: "quad", gateId: ref.gate_id, names: quadNames(g), pops: [0, 1, 2, 3].map((n) => ({ number: n, populationId: null })), parentKey, parentNumber });
+        const quad = byKey.get(key) ?? add({ key, kind: "quad", gateId: ref.gate_id, names: quadNames(g), pops: [0, 1, 2, 3].map((n) => ({ number: n, populationId: null })), parentKey, parentNumber, helperParentId: parentId });
         const at: [string, number] = [quad.key, FJ11_QUADRANT[ref.quadrant ?? 1]];
         if (!ref.include) return notOf(at, `Not ${quad.names[at[1]]}`, beside);
         return at;
@@ -631,7 +633,7 @@ function planTree(entry: FlowJo11ExportSample, warnings: string[], refusals: Map
       const key = `helper:${parentId}:${ref.gate_id}`;
       const gatePlan = byKey.get(key) ?? (() => {
         warnings.push(`"${g?.name ?? ref.gate_id}" was added under "${parent.name}", as the workbench combines populations, not gates, in "${beside}".`);
-        return add({ key, kind: "gate", gateId: ref.gate_id, names: [g?.name ?? ref.gate_id], pops: [{ number: 0, populationId: null }], parentKey, parentNumber });
+        return add({ key, kind: "gate", gateId: ref.gate_id, names: [g?.name ?? ref.gate_id], pops: [{ number: 0, populationId: null }], parentKey, parentNumber, helperParentId: parentId });
       })();
       if (!ref.include) return notOf([gatePlan.key, 0], `Not gate of ${gatePlan.names[0]}`, beside);
       return [gatePlan.key, 0];
@@ -1078,16 +1080,41 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
     const s = samples[fileIndex];
     if (fileIndex === 0) return lead.gates[plan.gateId!] ?? null;
     const holder = plan.pops.find((p) => p.populationId)?.populationId;
-    if (!holder) {
-      // A helper: the gate of the same name, kind and axes under the matching parent.
-      const g = lead.gates[plan.gateId!];
-      return Object.values(s.gates).find((x) => x.name === g?.name && x.gate_type === g?.gate_type && x.x_channel === g?.x_channel && x.y_channel === g?.y_channel) ?? null;
-    }
+    if (!holder) return helperGateIn(fileIndex, plan);
     const path = leadPaths.get(holder);
     const id = path !== undefined ? filePaths[fileIndex].get(path) : undefined;
     const pop = id ? s.populations[id] : undefined;
     const ref = pop?.gate_refs.find((r) => r.include);
     return ref ? s.gates[ref.gate_id] ?? null : null;
+  };
+
+  /**
+   * A file's gate for a helper, which no population holds alone: the gate the file's populations
+   * under the matched parent name where the lead's name the lead's gate, at the same place in each
+   * population's references. It must be one gate, of the lead's name, kind and axes; otherwise there
+   * is none. Looking for a gate of that name, kind and axes anywhere in the file's tree took a
+   * same-named gate from another branch on every file after the first.
+   */
+  const helperGateIn = (fileIndex: number, plan: DefPlan): Gate | null => {
+    const s = samples[fileIndex];
+    const g = lead.gates[plan.gateId!];
+    const parent = plan.helperParentId ? lead.populations[plan.helperParentId] : undefined;
+    if (!g || !parent) return null;
+    const found = new Set<string>();
+    for (const kidId of parent.children) {
+      const kid = lead.populations[kidId];
+      const path = leadPaths.get(kidId);
+      const fileKidId = path !== undefined ? filePaths[fileIndex].get(path) : undefined;
+      const fileKid = fileKidId ? s.populations[fileKidId] : undefined;
+      if (!kid || !fileKid || fileKid.gate_refs.length !== kid.gate_refs.length) continue;
+      kid.gate_refs.forEach((r, j) => {
+        const fr = fileKid.gate_refs[j];
+        if (r.gate_id === g.gate_id && fr.include === r.include && (fr.quadrant ?? null) === (r.quadrant ?? null)) found.add(fr.gate_id);
+      });
+    }
+    if (found.size !== 1) return null;
+    const x = s.gates[[...found][0]];
+    return x && x.name === g.name && x.gate_type === g.gate_type && x.x_channel === g.x_channel && x.y_channel === g.y_channel ? x : null;
   };
 
   const sampleChans = samples.map((s) => sampleChannels(s.sample, warnings));

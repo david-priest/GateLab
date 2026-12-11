@@ -5,7 +5,7 @@
 // every change it asks for goes through the app's own reducer. This file has no imports beyond
 // types, so the relay can share it.
 
-import type { GateProvenance, GateSpace, GateTransforms, RectangleBounds, TransformSpec, Vertex } from "../engine/models";
+import type { GateProvenance, GateSpace, GateTransforms, QuadrantCurl, RectangleBounds, TransformSpec, Vertex } from "../engine/models";
 import type { AgentCommand } from "./commands";
 
 export const AGENT_PROTOCOL_VERSION = 1 as const;
@@ -136,6 +136,8 @@ export interface AgentGate {
   bounds?: RectangleBounds;
   /** Quadrants: the crosshair. */
   center?: Vertex;
+  /** A curly quadrant: the bend of its arms beyond the crosshair, in the gate's own space. */
+  curl?: QuadrantCurl;
   /** Ellipses: centre, covariance and the distance-square the boundary sits at. */
   ellipse?: { mean: Vertex; covariance: [[number, number], [number, number]]; distanceSquare: number };
   color: string;

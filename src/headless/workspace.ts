@@ -12,7 +12,7 @@
 // compensation manager on a worker, which is not here; such a workspace is refused, by sample,
 // unless it is a portable bundle that carries the compensated values (restorePortableAssayLayers).
 
-import { parseFcs, parseFcsDataSetFileName, FcsMultipleDataSetsError } from "../engine/fcs";
+import { parseFcs, parseFcsDataSetFileName, extractNamedFcsDataSet, FcsMultipleDataSetsError } from "../engine/fcs";
 import { Sample } from "../engine/sample";
 import {
   readWorkspaceEnvelope,
@@ -72,12 +72,15 @@ function treeOf(state: CoreState, id: string): GatingTree | null {
     : null;
 }
 
-function readSample(bytes: Uint8Array, declaredName: string, notes: string[]): Sample {
-  const ab = bytes.slice().buffer as ArrayBuffer;
-  // One data set of a multi-data-set file is declared by a name that says which (fcs.ts).
-  const dataSet = parseFcsDataSetFileName(declaredName);
+function readSample(bytes: Uint8Array, declaredName: string, linked: boolean, notes: string[]): Sample {
+  // One data set of a multi-data-set file is declared by a name that says which (fcs.ts). A
+  // portable bundle carries it as an FCS file of its own, as the app extracted it; a linked file is
+  // the whole file, from which that data set is taken, as the app relinks it (extractNamedFcsDataSet
+  // refuses a file that no longer holds as many data sets).
+  const dataSet = linked ? parseFcsDataSetFileName(declaredName) : null;
+  const ab = (dataSet ? extractNamedFcsDataSet(bytes.slice().buffer as ArrayBuffer, dataSet.index, dataSet.count) : bytes.slice()).buffer as ArrayBuffer;
   try {
-    return new Sample(dataSet ? parseFcs(ab, { dataSet: dataSet.index }) : parseFcs(ab));
+    return new Sample(parseFcs(ab));
   } catch (cause) {
     if (!(cause instanceof FcsMultipleDataSetsError)) throw cause;
     // A workspace saved before GateLab read every data set holds such a file as its first one.
@@ -188,7 +191,7 @@ export async function openWorkspaceState(bytes: Uint8Array, workspacePath: strin
     if (!fcsBytes) throw new HeadlessError(`${workspacePath}: ${wss.fileName} could not be resolved.`);
     let sample: Sample;
     try {
-      sample = readSample(fcsBytes, wss.fileName, notes);
+      sample = readSample(fcsBytes, wss.fileName, !fcsByPath?.[wss.dataPath], notes);
     } catch (cause) {
       throw new HeadlessError(`Could not read ${wss.fileName}: ${cause instanceof Error ? cause.message : String(cause)}`);
     }

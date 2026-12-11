@@ -105,12 +105,12 @@ export function PlottingChartsTab(props: Props) {
 
   // Undo and redo belong to the charts while this tab is shown, as on the Layout tab: taken on the
   // window in the capture phase, before the app's own listener would undo the last gating edit. A
-  // field keeps its own undo.
+  // text field keeps its own undo (historyShortcutAction leaves it alone); a select, a checkbox or
+  // a button has none, so the key undoes the charts from there too.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const action = historyShortcutAction(event);
       if (!action) return;
-      if ((event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable='true']")) return;
       event.preventDefault();
       event.stopPropagation();
       if (action === "undo") historyRef.current.undo();

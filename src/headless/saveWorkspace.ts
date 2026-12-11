@@ -14,6 +14,7 @@ import { templateNameFromOrigin, type TailoredFile } from "../engine/tailoredImp
 import { packWorkspace, packWorkspaceReference, type WorkspaceFile } from "../engine/workspace";
 import { exportGatingML } from "../engine/gatingmlExport";
 import { SAMPLE_ID_FIELD } from "../engine/metadata";
+import { listFcsDataSets, extractFcsDataSet, fcsDataSetFileName } from "../engine/fcs";
 import {
   DEFAULT_CONTOUR_THRESHOLD, DEFAULT_DISPLAY_MODE, DEFAULT_MAX_EVENTS, workspaceGatingRecord, workspaceSampleRecord,
 } from "../workspaceRecords";
@@ -62,6 +63,20 @@ function renamedPopulation(tree: GatingTree, selector: string): string {
 }
 
 const newId = () => globalThis.crypto.randomUUID();
+
+/**
+ * The name and bytes a file is saved under. One data set of a multi-data-set file (--data-set) is
+ * saved as the app opens it (App.tsx, the FcsMultipleDataSetsError branch of the FCS open): named
+ * after the file and its position (fcsDataSetFileName), so a linked workspace takes that data set
+ * out of the file again, and bundled as an FCS file of its own (extractFcsDataSet).
+ */
+export function savedFcs(bytes: Uint8Array, fileName: string, dataSet: number | undefined): { name: string; bytes: Uint8Array } {
+  if (dataSet === undefined) return { name: fileName, bytes };
+  const buffer = bytes.slice().buffer as ArrayBuffer;
+  const sets = listFcsDataSets(buffer);
+  if (sets.length < 2) return { name: fileName, bytes };
+  return { name: fcsDataSetFileName(fileName, dataSet, sets.length, sets[dataSet].label), bytes: extractFcsDataSet(buffer, dataSet) };
+}
 
 /**
  * The store as the app leaves it after opening the files together and importing the tree onto
@@ -122,7 +137,7 @@ export function oneTreeState(files: readonly GatedFile[], opts: Pick<SaveWorkspa
 }
 
 /** The workspace, packed as the app packs a version 2 workspace (engine/workspace.ts stamps it). */
-export function saveWorkspace(files: readonly { gated: GatedFile; bytes: Uint8Array }[], opts: SaveWorkspaceOptions): SavedWorkspace {
+export function saveWorkspace(files: readonly { gated: GatedFile; bytes: Uint8Array; name?: string }[], opts: SaveWorkspaceOptions): SavedWorkspace {
   const gated = files.map((f) => f.gated);
   const built = oneTreeState(gated, opts);
   const { state, ids, viewed } = built;
@@ -134,7 +149,7 @@ export function saveWorkspace(files: readonly { gated: GatedFile; bytes: Uint8Ar
     workspaceId: newId(),
     savedAt: new Date().toISOString(),
     app: opts.app,
-    samples: gated.map((g, i) => workspaceSampleRecord({ id: ids[i], name: g.file, sample: g.sample }, i, {
+    samples: gated.map((g, i) => workspaceSampleRecord({ id: ids[i], name: files[i].name ?? g.file, sample: g.sample }, i, {
       hierarchyId: state.file_hierarchies[ids[i]],
       groupId: state.file_groups[ids[i]],
       compensationPending: false,

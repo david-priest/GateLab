@@ -581,6 +581,20 @@ describe("a Cytobank file with gates tailored per FCS file", () => {
     expect(hint()).toMatch(/Imported 1 gates, 1 populations/);
     expect(hint()).toContain("Cytobank's tailored gates applied to the file they were tailored for: D2.fcs");
   });
+
+  // Cytobank can tailor for "D2.fcs" and "d2.fcs" as two files. The loaded D2.fcs used to be
+  // paired with both, and took whichever file's coordinates came last.
+  it("pairs a loaded file with the tailored file spelled as it is, not one differing only in case", async () => {
+    const { CYTOBANK_TAILORED_CASE } = await import("./engine/cytobankTailoring.fixture");
+    act(() => root.render(<App />));
+    await feed('input[type=file][accept=".fcs"][multiple]', [fileOf("D1.fcs", Uint8Array.from([1])), fileOf("D2.fcs", Uint8Array.from([2]))]);
+    await feed('input[accept=".xml,.wsp,.flowjo,.cef"]', [fileOf("cytobank.xml", CYTOBANK_TAILORED_CASE)]);
+    expect(page()).toContain(`Cytobank tailored 1 gate(s) for "d2.fcs"; the loaded "D2.fcs" is Cytobank's "D2.fcs", another file whose name differs only in case, so they were not imported.`);
+    const confirm = [...host.querySelectorAll<HTMLButtonElement>(".gl-modal button")].find((b) => /^Import/.test(b.textContent ?? ""));
+    if (confirm) { await act(async () => { confirm.click(); }); for (let i = 0; i < 4; i++) await settle(); }
+    expect(hint()).toMatch(/Imported 1 gates, 1 populations/);
+    expect(hint()).toContain("Cytobank's tailored gates applied to the file they were tailored for: D2.fcs");
+  });
 });
 
 describe("gathering a workspace's files from a folder", () => {

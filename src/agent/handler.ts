@@ -191,8 +191,13 @@ function gateView(gate: Gate): AgentGate {
     ...(gate.provenance ? { provenance: gate.provenance } : {}),
   };
   if (gate.gate_type === "quadrant") {
-    // A spider quadrant's leaning arms are part of its shape; without them it reads as a crosshair.
-    return { ...base, center: [...gate.center] as Vertex, ...(gate.arms ? { arms: cloneArms(gate.arms) } : {}) };
+    // A spider quadrant's leaning arms and a curly quadrant's bend are part of its shape; without
+    // them it reads as a crosshair, and a bend's edit would leave the description unchanged.
+    return {
+      ...base, center: [...gate.center] as Vertex,
+      ...(gate.curl ? { curl: { power: gate.curl.power, kx: gate.curl.kx, ky: gate.curl.ky } } : {}),
+      ...(gate.arms ? { arms: cloneArms(gate.arms) } : {}),
+    };
   }
   if (gate.gate_type === "ellipse") {
     const [[a, b], [c, d]] = gate.covariance;
@@ -293,11 +298,26 @@ export function createAgentHandler(adapter: AgentAdapter, options: AgentHandlerO
   if (!Number.isSafeInteger(stepLimit) || stepLimit < 1) throw new Error("proposalStepLimit must be a positive integer.");
   let lastState: CoreState | null = null;
   let lastEditTarget: string | undefined;
+  let lastData: string | undefined;
   let rev = 0;
+  // Each loaded Sample object gets its own number, so a file replaced under the same id is new data.
+  const sampleSerials = new WeakMap<Sample, number>();
+  let nextSampleSerial = 0;
+  const serialOf = (sample: Sample) => {
+    let serial = sampleSerials.get(sample);
+    if (serial === undefined) { serial = ++nextSampleSerial; sampleSerials.set(sample, serial); }
+    return serial;
+  };
+  // What a display-space command is built and counted against besides the reducer state: the files
+  // loaded, their data and every setting their display transforms depend on (a cofactor, a scale,
+  // the assay drawn). The Scales control changes these without a new state, and a command previewed
+  // under one transform would select other events under another.
+  const dataKey = () => JSON.stringify(adapter.samples().map((s) => [s.id, serialOf(s.sample), s.sample.dataRevision, s.sample.displayTransformContextKey]));
   const revision = () => {
     const state = adapter.state();
     const editTarget = adapter.editTargetKey?.();
-    if (state !== lastState || editTarget !== lastEditTarget) { lastState = state; lastEditTarget = editTarget; rev++; }
+    const data = dataKey();
+    if (state !== lastState || editTarget !== lastEditTarget || data !== lastData) { lastState = state; lastEditTarget = editTarget; lastData = data; rev++; }
     return rev;
   };
 
@@ -745,9 +765,13 @@ export function createAgentHandler(adapter: AgentAdapter, options: AgentHandlerO
     const targets = stringList(params.populationIds, "populationIds");
     if (!ids?.length || new Set(ids).size !== ids.length || !targets?.length || targets.length > PROPOSAL_TARGET_LIMIT) throw new AgentCommandError(`Explicit unique sampleIds and 1–${PROPOSAL_TARGET_LIMIT} populationIds are required.`);
     const before = describe();
-    const selected = loaded().filter((s) => ids.includes(s.view.id));
+    const all = loaded();
+    const selected = all.filter((s) => ids.includes(s.view.id));
     if (selected.length !== ids.length) throw new AgentCommandError("Unknown sample in proposal.");
-    const { next, aliases, resolve } = replayStrategy(adapter.state(), params.steps, stepLimit, (state) => commandContext(state, selected, provenanceFor("Read-only candidate")), (state, action) => adapter.prepareAction?.(state, action).action ?? action);
+    // The gates are made over every loaded sample, as an applied command's are (its reference
+    // transform and the open edges of a range), so a candidate scored on some samples is the gate
+    // apply would make; the selected samples are only the ones counted.
+    const { next, aliases, resolve } = replayStrategy(adapter.state(), params.steps, stepLimit, (state) => commandContext(state, all, provenanceFor("Read-only candidate")), (state, action) => adapter.prepareAction?.(state, action).action ?? action);
     const { populationIds, wanted } = strategyTargets(next, targets, resolve);
     const after = gatingUnder(next, selected);
     return {

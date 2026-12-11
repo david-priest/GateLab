@@ -47,6 +47,7 @@ import type { WspDerivedPopulation } from "./flowjoWorkspace";
 import { invertMatrix, type DisplaySpillover } from "./compensation";
 import { DEFAULT_FLOW_SOLVER_SETTINGS, prepareFlowCompensation } from "./flowCompensationEngine";
 import type { Sample } from "./sample";
+import { sameFileName } from "./fileIdentity";
 import type { FcsFile, NumericColumn } from "./fcs";
 import { isQcChannel, isScatterChannel, withinLogicleBound } from "./transforms";
 import { Hyperlog } from "./hyperlog";
@@ -177,6 +178,12 @@ function cytobankTailoredFor(node: Element): string | null {
   const name = cb ? firstChildLocal(cb, "fcs_file_filename")?.textContent?.trim() : "";
   return name ? name : null;
 }
+/** The Cytobank fcs_file_id a tailored gate element names, or null when it carries none. */
+function cytobankTailoredFileId(node: Element): string | null {
+  const cb = cytobankNode(node);
+  const id = cb ? firstChildLocal(cb, "fcs_file_id")?.textContent?.trim() : "";
+  return id ? id : null;
+}
 
 const GEOMETRIC_GATES = new Set(["RectangleGate", "PolygonGate", "EllipsoidGate"]);
 
@@ -184,6 +191,8 @@ const GEOMETRIC_GATES = new Set(["RectangleGate", "PolygonGate", "EllipsoidGate"
 export interface CytobankTailoredFile {
   fileName: string;
   gates: number;
+  /** Cytobank's fcs_file_id for the file, when its tailored gates carry exactly one. */
+  fileId?: string;
 }
 
 /**
@@ -194,31 +203,76 @@ export interface CytobankTailoredFile {
 export function cytobankTailoredFiles(xmlText: string): CytobankTailoredFile[] {
   const doc = new DOMParser().parseFromString(xmlText, "application/xml");
   if (doc.getElementsByTagName("parsererror").length) return [];
-  const counts = new Map<string, number>();
+  // By the exact name Cytobank wrote: names differing only in case are distinct files.
+  const counts = new Map<string, { gates: number; ids: Set<string> }>();
   for (const el of Array.from(doc.documentElement.children)) {
     if (!GEOMETRIC_GATES.has(el.localName)) continue;
     const file = cytobankTailoredFor(el);
-    if (file) counts.set(file, (counts.get(file) ?? 0) + 1);
+    if (!file) continue;
+    const entry = counts.get(file) ?? { gates: 0, ids: new Set<string>() };
+    entry.gates += 1;
+    const id = cytobankTailoredFileId(el);
+    if (id) entry.ids.add(id);
+    counts.set(file, entry);
   }
-  return [...counts].map(([fileName, gates]) => ({ fileName, gates }));
+  return [...counts].map(([fileName, { gates, ids }]) => ({ fileName, gates, ...(ids.size === 1 ? { fileId: [...ids][0] } : {}) }));
 }
 
 /**
- * A Cytobank Gating-ML document holding one tree: the experiment's (fileName null), or the one
- * Cytobank used for `fileName`, where each gate tailored for that file takes that file's
+ * Which of a Cytobank file's tailored sources (cytobankTailoredFiles) the loaded file `loadedName`
+ * is: the one whose name is exactly the loaded file's, else the only one matching it ignoring case
+ * and the .fcs extension (Cytobank's "c2.FCS" for a loaded C2.fcs). A match on case alone is used
+ * only when it is the only candidate: with "D2.fcs" and "d2.fcs" both tailored and neither exactly
+ * the loaded name, the file is none of them. `candidates` lists every source matching ignoring case.
+ */
+export function cytobankSourceForLoadedFile(
+  tailored: readonly CytobankTailoredFile[],
+  loadedName: string,
+): { file: CytobankTailoredFile | null; candidates: CytobankTailoredFile[] } {
+  const candidates = tailored.filter((f) => sameFileName(f.fileName, loadedName));
+  if (candidates.length <= 1) return { file: candidates[0] ?? null, candidates };
+  const exact = candidates.filter((f) => f.fileName.normalize("NFC").trim() === loadedName.normalize("NFC").trim());
+  return { file: exact.length === 1 ? exact[0] : null, candidates };
+}
+
+/**
+ * A Cytobank Gating-ML document holding one tree: the experiment's (file null), or the one
+ * Cytobank used for `file`, where each gate tailored for that file takes that file's
  * coordinates under the experiment gate's id. Every per-file element is removed either way, so
  * no file's tailored geometry is imported as another gate of the tree -- it used to be, onto
  * whichever file was loaded, as a second gate of the same name.
+ *
+ * The file is a source as cytobankTailoredFiles lists it (or its name): its elements are those
+ * with its fcs_file_id when it has one, else those with exactly its name. Only when no element
+ * carries that exact name are names compared ignoring case, and then only when they all spell one
+ * name: Cytobank can hold "D2.fcs" and "d2.fcs" as two files, and comparing names ignoring case
+ * gave each file both files' coordinates, the last one written winning. A name whose elements
+ * carry more than one fcs_file_id is two files under one name, and neither's coordinates are used.
  */
-export function cytobankDocumentForFile(xmlText: string, fileName: string | null): string {
+export function cytobankDocumentForFile(
+  xmlText: string,
+  file: string | Readonly<Pick<CytobankTailoredFile, "fileName" | "fileId">> | null,
+): string {
   const doc = new DOMParser().parseFromString(xmlText, "application/xml");
   if (doc.getElementsByTagName("parsererror").length) return xmlText;
   const root = doc.documentElement;
   const gateIdOf = (el: Element) => parseCytobankIds(el).gate_id;
   const perFile = Array.from(root.children).filter((el) => GEOMETRIC_GATES.has(el.localName) && cytobankTailoredFor(el));
-  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const target = file === null ? null : typeof file === "string" ? { fileName: file, fileId: undefined } : file;
+  const own = new Set<Element>();
+  if (target) {
+    const name = target.fileName.trim();
+    let hits = target.fileId
+      ? perFile.filter((el) => cytobankTailoredFileId(el) === target.fileId)
+      : perFile.filter((el) => cytobankTailoredFor(el) === name);
+    if (!hits.length && !target.fileId) {
+      const folded = perFile.filter((el) => cytobankTailoredFor(el)!.toLowerCase() === name.toLowerCase());
+      if (new Set(folded.map((el) => cytobankTailoredFor(el))).size === 1) hits = folded;
+    }
+    if (new Set(hits.map(cytobankTailoredFileId).filter((id) => id !== null)).size <= 1) for (const el of hits) own.add(el);
+  }
   for (const tailored of perFile) {
-    if (fileName !== null && same(cytobankTailoredFor(tailored)!, fileName)) {
+    if (own.has(tailored)) {
       const gid = gateIdOf(tailored);
       const base = gid === undefined ? undefined : Array.from(root.children).find((el) =>
         el.localName === tailored.localName && !cytobankTailoredFor(el) && gateIdOf(el) === gid);

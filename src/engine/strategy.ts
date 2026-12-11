@@ -131,6 +131,8 @@ export interface StrategyStepMask {
  * The gates of a population's path (root→pop when `fullPath`, else the population's own), each
  * applied in turn on a running mask in gating space. Every gate of the path is returned, one
  * whose running population is empty with zero counts, so two files' paths line up step by step.
+ * Without `fullPath` the ancestors' gates are still applied, unshown, so the population's own
+ * first gate starts from its parent's events, as the full path's last steps do.
  */
 export function strategyStepMasks(
   sample: Sample,
@@ -143,27 +145,24 @@ export function strategyStepMasks(
   const pop = populations[populationId];
   if (!pop) return [];
 
-  // Ordered gate refs (root→pop if fullPath, else this pop's).
-  const allRefs: { ref: GateRef; popName: string; popId: string; or: boolean }[] = [];
+  // Ordered gate refs root→pop; `shown` marks those returned as steps (all if fullPath, else this pop's).
+  const allRefs: { ref: GateRef; popName: string; popId: string; or: boolean; shown: boolean }[] = [];
   // A population that ORs its references (populations.ts honours gate_logic) holds an event any
   // of them holds. Applied in turn like the rest, its references were ANDed, and the last step's
   // count was not the population's.
-  const entry = (ref: GateRef, of: PopulationMap[string]) => ({ ref, popName: of.name, popId: of.population_id, or: of.gate_logic === "or" });
-  if (fullPath) {
-    const ancestry: string[] = [];
-    let cur: string | null = populationId;
-    while (cur && cur !== rootId) {
-      ancestry.unshift(cur);
-      cur = populations[cur]?.parent_id ?? null;
-    }
-    for (const ancId of ancestry) {
-      const anc = populations[ancId];
-      for (const ref of anc?.gate_refs ?? []) allRefs.push(entry(ref, anc));
-    }
-  } else {
-    for (const ref of pop.gate_refs ?? []) allRefs.push(entry(ref, pop));
+  const entry = (ref: GateRef, of: PopulationMap[string], shown: boolean) => ({ ref, popName: of.name, popId: of.population_id, or: of.gate_logic === "or", shown });
+  const ancestry: string[] = [];
+  let cur: string | null = populationId;
+  while (cur && cur !== rootId) {
+    ancestry.unshift(cur);
+    cur = populations[cur]?.parent_id ?? null;
   }
-  if (allRefs.length === 0) return [];
+  for (const ancId of ancestry) {
+    const anc = populations[ancId];
+    const shown = fullPath || ancId === populationId;
+    for (const ref of anc?.gate_refs ?? []) allRefs.push(entry(ref, anc, shown));
+  }
+  if (!allRefs.some((item) => item.shown)) return [];
 
   const data: GateAssayData = sample.gateAssayData();
   const n = sample.fcs.nEvents;
@@ -172,7 +171,7 @@ export function strategyStepMasks(
 
   // For an OR population: the events it started from, and those any reference so far holds.
   let either: { popId: string; base: Uint8Array; held: Uint8Array } | null = null;
-  for (const { ref, popName, popId, or } of allRefs) {
+  for (const { ref, popName, popId, or, shown } of allRefs) {
     const gate = gates[ref.gate_id];
     if (!gate) continue;
     if (either && either.popId !== popId) either = null;
@@ -192,7 +191,7 @@ export function strategyStepMasks(
       newMask[i] = v;
       if (v) nAfter++;
     }
-    steps.push({ gate, ref, popName, before, nBefore, nAfter });
+    if (shown) steps.push({ gate, ref, popName, before, nBefore, nAfter });
     running = newMask;
   }
 

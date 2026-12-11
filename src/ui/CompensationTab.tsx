@@ -1486,11 +1486,21 @@ function CompensationTabImpl({
   );
   const screenMatrix = useMemo<ScreenMatrix | null>(() => {
     if (!profileRecord || profileRecord.scientific.kind !== "cytof-spillover" || !workingProfileMatrix) return null;
-    return {
-      sourceChannels: profileRecord.scientific.matrix.sourceChannels,
-      receiverChannels: profileRecord.scientific.matrix.receiverChannels,
-      matrix: workingProfileMatrix,
-    };
+    // The matrix as the installed NNLS solve reads it (adaptCytofSpilloverMatrix): the included
+    // channels on both axes, coefficients copied only between included names, an included
+    // receiver-only channel an identity emitter. Every row of the profile let an excluded
+    // channel's spill come off a receiver the solve never takes it off.
+    const { sourceChannels, receiverChannels } = profileRecord.scientific.matrix;
+    const included = profileRecord.scientific.includedChannels;
+    const matrix = included.map((source, row) => {
+      const sourceIndex = sourceChannels.indexOf(source);
+      return Object.freeze(included.map((receiver, column) => {
+        if (row === column) return 1;
+        const receiverIndex = receiverChannels.indexOf(receiver);
+        return sourceIndex < 0 || receiverIndex < 0 ? 0 : workingProfileMatrix[sourceIndex][receiverIndex];
+      }));
+    });
+    return { sourceChannels: included, receiverChannels: included, matrix: Object.freeze(matrix) };
   }, [profileRecord, workingProfileMatrix]);
   const screen = useCompensationScreen({
     enabled: visible && workspaceView === "screen",

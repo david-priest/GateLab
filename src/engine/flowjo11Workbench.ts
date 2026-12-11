@@ -37,7 +37,7 @@
 // changes what a gate holds.
 
 import { strFromU8, unzipSync } from "fflate";
-import { WSP_DISPLAY_VERTICES_ATTR, WSP_FLOWJO11_ATTR, WSP_FLOWJO11_CURL_ATTR, WSP_FLOWJO11_HALF_OPEN_ATTR, WSP_GATE_AXES_ATTR, WSP_ONE_TREE_ATTR } from "./flowjoWorkspace";
+import { WSP_DISPLAY_VERTICES_ATTR, WSP_FLOWJO11_ATTR, WSP_FLOWJO11_CURL_ATTR, WSP_FLOWJO11_HALF_OPEN_ATTR, WSP_GATE_AXES_ATTR, WSP_ONE_TREE_ATTR, WSP_POPULATION_ID_ATTR } from "./flowjoWorkspace";
 import { FLOWJO_BIEX_TABLE_CHANNELS } from "./biex";
 import { flowJoGridScale, type FlowJoGridSpec } from "./flowjoGrid";
 import type { FlowJoGridAxis } from "./models";
@@ -364,8 +364,11 @@ export function flowJo11WorkbenchToWorkspace(wb: FlowJo11Workbench): string {
       const subs = `<Subpopulations>${kids}</Subpopulations>`;
       if (t === "not" || t === "and" || t === "or") {
         const element = t === "not" ? "NotNode" : t === "and" ? "AndNode" : "OrNode";
-        const operands = (p.parents?.populations ?? []).filter((id) => pops[id]).map((id) => `<Dependent name="${esc(pathOf(pops[id]))}"/>`).join("");
-        return `<${element} name="${esc(name)}"${countAttr}><Dependents>${operands}</Dependents>${subs}</${element}>`;
+        // Each operand by its path, as FlowJo 10 names it, and by its UUID, as FlowJo 11 does: two
+        // siblings of one name share a path (WSP_POPULATION_ID_ATTR).
+        const operands = (p.parents?.populations ?? []).filter((id) => pops[id])
+          .map((id) => `<Dependent name="${esc(pathOf(pops[id]))}" ${WSP_POPULATION_ID_ATTR}="${esc(id)}"/>`).join("");
+        return `<${element} name="${esc(name)}"${countAttr} ${WSP_POPULATION_ID_ATTR}="${esc(p.uuid)}"><Dependents>${operands}</Dependents>${subs}</${element}>`;
       }
       const definition = defs[p.parents?.populationDefinitions?.[0] ?? ""]?.definition as Json | undefined;
       const shared = (definition?.gateDefinition ?? {}) as GateDefinition;
@@ -376,7 +379,7 @@ export function flowJo11WorkbenchToWorkspace(wb: FlowJo11Workbench): string {
       // file's tree holds the same kind of gate and a per-file import can tailor one to another.
       const plainEverywhere = [shared, ...Object.values(desyncTable)].every(isPlainQuad);
       const gate = gateXml(g, shared, number, plainEverywhere);
-      return `<Population name="${esc(name)}"${countAttr}>${gate.axes}<Gate gating:id="${esc(p.uuid)}">${gate.element}</Gate>${subs}</Population>`;
+      return `<Population name="${esc(name)}"${countAttr} ${WSP_POPULATION_ID_ATTR}="${esc(p.uuid)}">${gate.axes}<Gate gating:id="${esc(p.uuid)}">${gate.element}</Gate>${subs}</Population>`;
     };
 
     const top = (childrenOf.get(root.uuid) ?? []).map(populationXml).join("");

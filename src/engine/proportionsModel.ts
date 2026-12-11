@@ -228,7 +228,11 @@ export function buildProportionsModel(
         return [];
       }
       within.add(fitted.name);
-      return [{ ...scalar(entry), catCounts: divisionCountsFor(entry.sample, profile, maxN, fitted.mask) }];
+      // The file's root population, as the Statistics tab's "% of total" divides by, whichever
+      // population the division was fitted in.
+      const own = trees[entry.hierarchyId ?? tree.id];
+      const totalCount = (own ? recompute(entry.sample, { ...activeState, ...own }).stats.event_count[own.root_population_id ?? ""] : null) ?? entry.sample.fcs.nEvents;
+      return [{ ...scalar(entry), catCounts: divisionCountsFor(entry.sample, profile, maxN, fitted.mask), totalCount }];
     });
     return { catLevels, perSample, hasFacet: !!facetSpec, excluded, divisionWithin: [...within] };
   }

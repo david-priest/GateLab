@@ -3033,7 +3033,8 @@ export function LayoutTab({
   // Undo and redo belong to the layout while this tab is shown, wherever the keyboard is: after a
   // toolbar or inspector click the page no longer has it, and the app's own listener would undo
   // the last gating edit instead. Taken on the window in the capture phase, so it comes first; a
-  // field keeps its own undo.
+  // text field keeps its own undo (historyShortcutAction leaves it alone), while a select, a
+  // checkbox or a button has none, so the key undoes the layout from there too.
   const historyRef = useRef({ undo, redo, exporting });
   historyRef.current = { undo, redo, exporting };
   useEffect(() => {
@@ -3053,7 +3054,6 @@ export function LayoutTab({
       }
       const action = historyShortcutAction(event);
       if (!action) return;
-      if ((event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable='true']")) return;
       event.preventDefault();
       event.stopPropagation();
       // Taken but not acted on while an export runs: the sheet would be written half changed.

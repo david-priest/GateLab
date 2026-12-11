@@ -467,6 +467,13 @@ export type Action =
    * undo entry, for bookkeeping such as removing files.
    */
   | { type: "assignFileHierarchies"; assignments: Record<string, string | null>; silent?: boolean }
+  /**
+   * Files removed from the workspace: their tree assignments go, and so does every copy they own
+   * (a tailoring no file is gated under, whose owner a saved workspace would not find). Bookkeeping,
+   * not an edit: no undo entry, and the history loses those copies too, so an Undo or Redo cannot
+   * bring back a tree whose file is gone.
+   */
+  | { type: "removeFiles"; fileIds: string[] }
   | { type: "setHierarchyStructureLocked"; id: string; locked: boolean }
   /** A file's copy leaves its group: a tree of its own, structure editable, provenance dropped. */
   | { type: "unlinkHierarchy"; id: string }
@@ -655,6 +662,32 @@ function dropOrphanCopies(state: CoreState): CoreState {
     if (to) next = reduceCore(next, { type: "switchHierarchy", id: to });
   }
   for (const id of orphanIds) next = reduceCore(next, { type: "deleteHierarchy", id });
+  return next;
+}
+
+/**
+ * `state` without the files `fileIds`: their assignments dropped, and every copy one of them owns
+ * deleted. When the live tree is such a copy, the tree it follows becomes live first. A tree that
+ * followed a deleted copy keeps its gates as a tree of its own (deleteHierarchy). History is the
+ * caller's business.
+ */
+function withoutFiles(state: CoreState, fileIds: ReadonlySet<string>): CoreState {
+  let next = state;
+  if (Object.keys(state.file_hierarchies).some((id) => fileIds.has(id))) {
+    next = { ...next, file_hierarchies: Object.fromEntries(Object.entries(state.file_hierarchies).filter(([id]) => !fileIds.has(id))) };
+  }
+  const owned = new Set(next.hierarchies
+    .filter((h) => h.owner_sample_id !== undefined && fileIds.has(h.owner_sample_id))
+    .map((h) => h.id));
+  if (!owned.size) return next;
+  if (owned.has(next.active_hierarchy_id)) {
+    const source = next.hierarchies.find((h) => h.id === next.active_hierarchy_id)?.source_hierarchy_id;
+    const to = source && !owned.has(source) && next.hierarchies.some((h) => h.id === source)
+      ? source
+      : next.hierarchies.find((h) => !owned.has(h.id))?.id;
+    if (to) next = reduceCore(next, { type: "switchHierarchy", id: to });
+  }
+  for (const id of owned) next = reduceCore(next, { type: "deleteHierarchy", id });
   return next;
 }
 
@@ -2684,6 +2717,21 @@ function reduceCore(state: CoreState, action: Action): CoreState {
       // navigation that drops an untailored copy loses nothing worth an entry.
       if (action.silent) return { ...dropOrphanCopies(assigned), undo: state.undo, redo: state.redo, gate_version: state.gate_version + 1 };
       return withOneUndoEntry(state, dropOrphanCopies(assigned));
+    }
+
+    case "removeFiles": {
+      const removed = new Set(action.fileIds);
+      const without = (entries: Snapshot[]): Snapshot[] => entries.map((entry) => {
+        const { affects_gating: affectsGating, ...graph } = entry;
+        const before: CoreState = { ...state, ...graph };
+        const after = withoutFiles(before, removed);
+        return after === before ? entry : snapshot(after, affectsGating);
+      });
+      const next = withoutFiles(state, removed);
+      const undo = without(state.undo);
+      const redo = without(state.redo);
+      if (next === state && undo.every((entry, i) => entry === state.undo[i]) && redo.every((entry, i) => entry === state.redo[i])) return state;
+      return { ...next, undo, redo, gate_version: next === state ? state.gate_version : Math.max(next.gate_version, state.gate_version + 1) };
     }
 
     case "clearGateSelection":

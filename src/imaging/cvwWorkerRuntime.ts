@@ -144,6 +144,8 @@ export function createCvwWorkerRuntime(options: CvwWorkerRuntimeOptions): CvwWor
     const key = source.kind === "tiff" ? `${fileKey}:${eventIndex}:tiff` : `${fileKey}:${eventIndex}:${hop}`;
     const cached = takePlanes(key);
     if (cached) return cached;
+    // A read that outlives a drop of its file is not cached: the file's next source shares the key.
+    const dropsAtRead = drops.get(fileKey) ?? 0;
     let image: ImagePlanes;
     if (source.kind === "tiff") {
       if (!source.flags[eventIndex]) return null;
@@ -156,7 +158,7 @@ export function createCvwWorkerRuntime(options: CvwWorkerRuntimeOptions): CvwWor
       const block = await readRange(source.file.source, range.offset, range.length);
       image = decodeEvent(block, source.file.metadata, { hop });
     }
-    rememberPlanes(key, image);
+    if ((drops.get(fileKey) ?? 0) === dropsAtRead) rememberPlanes(key, image);
     return image;
   }
 
