@@ -656,6 +656,40 @@ export function patchPlotSide(src: string): string {
   return out;
 }
 
+/**
+ * A drag that ends in an edit the renderer does not latch (a quadrant's centre, a curly or
+ * spider arm, an ellipse handle, a label) no longer draws the render it deferred during the drag.
+ * That payload was built before the edit, so drawing it put the gate back where it was until the
+ * app's next paint; on a large file the user's next press could land in that window, on the
+ * reverted handle, and the move was lost. The dragged geometry stays drawn, and GatingPlot paints
+ * the latest payload itself (it retries a deferred paint, and the edit's commit schedules one).
+ * Polygon and rectangle drags are latched (_pendingEdits) and keep their flush.
+ */
+export function patchStaleDeferredAfterEdit(src: string): string {
+  const marker = "// GateLab: the deferred render predates this edit.";
+  if (src.includes(marker)) return src;
+  const drop = `_deferredPlot = null; ${marker}`;
+  let out = src;
+  let count = 0;
+  // A flush right after one of these edits is reported.
+  out = out.replace(
+    /(_shinyInput\('(?:gate_quadrant_move|gate_quadrant_curl|gate_quadrant_arm|gate_label_move)',[^;]*?\);\s*\n\s*)_flushDeferredPlot\(\);/g,
+    (_match, head: string) => { count++; return `${head}${drop}`; },
+  );
+  out = out.replace(
+    /(_notifyLabelMove\([^;]*?\);\s*\n\s*)_flushDeferredPlot\(\);/g,
+    (_match, head: string) => { count++; return `${head}${drop}`; },
+  );
+  // The ellipse handle's end reports and flushes nothing: its deferred render was left to be
+  // drawn by the next flush, whenever that came.
+  const ellipseEnd = /(_shinyInput\('ellipse_edit', \{ gate_id: gate\.gate_id,\s*mean: \[E\.m\[0\], E\.m\[1\]\], major: E\.a, minor: E\.b, angle: E\.th,\s*_ts: Date\.now\(\) \}\);)/;
+  if (ellipseEnd.test(out)) {
+    out = out.replace(ellipseEnd, (head: string) => { count++; return `${head} ${drop}`; });
+  }
+  if (count < 6) console.warn(`[GateLab] cytof stale-deferred patch matched ${count} of 6 drag ends -- a moved quadrant, arm, ellipse or label may flash back.`);
+  return out;
+}
+
 export function patchCytofForGateLab(src: string): string {
   let out = src;
   if (!out.includes("var _glEll = ")) out = ELLIPSE_PIXEL_GEOMETRY_SRC + out;
@@ -933,6 +967,20 @@ export function patchCytofForGateLab(src: string): string {
   // Off with Alt held, or when the plot's snap_to_gates is false (the Gating tab's toggle).
   if (!out.includes("function _snapToGates(")) {
     const helpersAnchor = "    function _makeVertexDrag(gate, vertIdx, gg, fillEl, outlineEl,";
+    // A rectangle's box, from its extents in pixels, as its corners in the gate's own order on its
+    // own axes, [xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax]: the order buildPlotGates
+    // draws and App's keepOpenSides reads. Put together in pixel order, with the screen's y
+    // running down, the corners came back as [xmin, ymax] first, and an open top was written
+    // onto the bottom side (second code review, REND-2). Defined inside each function that
+    // rebuilds a rectangle, so either can be read on its own.
+    const rectInGateOrder =
+      "        var _rectInGateOrder = function (x0, x1, y0, y1, flipped, zx, zy) {\n" +
+      "            var sx = zx.invert(x1) >= zx.invert(x0) ? [x0, x1] : [x1, x0];\n" +
+      "            var sy = zy.invert(y1) >= zy.invert(y0) ? [y0, y1] : [y1, y0];\n" +
+      "            // A flipped gate's own x is the screen's y.\n" +
+      "            var ga = flipped ? sy : sx, gb = flipped ? sx : sy;\n" +
+      "            return [[0, 0], [1, 0], [1, 1], [0, 1]].map(function (c) { return flipped ? [gb[c[1]], ga[c[0]]] : [ga[c[0]], gb[c[1]]]; });\n" +
+      "        };\n";
     const helpers =
       "    // GateLab: a dragged or drawn vertex snaps to another gate's vertex within 8 px, or onto\n" +
       "    // its edge within 6 px, so adjacent gates meet without a gap or an overlap. Off with Alt\n" +
@@ -1004,6 +1052,7 @@ export function patchCytofForGateLab(src: string): string {
       "    // side past it is brought back, and no vertex ends beyond the axis range. A corner goes where\n" +
       "    // its two sides' lines meet. A rectangle stays a rectangle: its side stops where it touches.\n" +
       "    function _extendSelectedGateToEdges(gateId) {\n" +
+      rectInGateOrder +
       "        if (!_plotData || !_plotData.gates || !_plotData.x_range || !_plotData.y_range || !_xBase) return false;\n" +
       "        var zx = _zx(), zy = _zy();\n" +
       "        var xCh = _plotData.x_label, yCh = _plotData.y_label;\n" +
@@ -1167,7 +1216,7 @@ export function patchCytofForGateLab(src: string): string {
       "        if (gate.gate_type === 'rectangle') {\n" +
       "            var qx = tidy.map(function (p) { return p[0]; }), qy = tidy.map(function (p) { return p[1]; });\n" +
       "            var x0 = Math.min.apply(null, qx), x1 = Math.max.apply(null, qx), y0 = Math.min.apply(null, qy), y1 = Math.max.apply(null, qy);\n" +
-      "            tidy = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];\n" +
+      "            tidy = _rectInGateOrder(x0, x1, y0, y1, orient(gate) === 'flipped', zx, zy);\n" +
       "        }\n" +
       "        var changed = tidy.length !== n || tidy.some(function (p, i) { return Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]) > 0.01; });\n" +
       "        if (!changed) return false;\n" +
@@ -1183,6 +1232,7 @@ export function patchCytofForGateLab(src: string): string {
       "    // endpoints move onto it, so the gates touch along a shared segment with neither a gap nor a\n" +
       "    // sliver of overlap. Acts on the gates named, else on every polygon and rectangle drawn here.\n" +
       "    function _closeGateGaps(gateIds, focus) {\n" +
+      rectInGateOrder +
       "        if (!_plotData || !_plotData.gates || !_xBase) return false;\n" +
       "        var zx = _zx(), zy = _zy();\n" +
       "        var want = null;\n" +
@@ -1275,6 +1325,44 @@ export function patchCytofForGateLab(src: string): string {
       "                if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-6) { entry.px[i] = q; entry.changed = true; }\n" +
       "            });\n" +
       "        });\n" +
+      "        // GateLab: a polygon drawn curved on these axes (its payload carries an outline: its edges\n" +
+      "        // are straight in its own space, not on the screen) takes the other gates' ends on each\n" +
+      "        // shared line as vertices of its own, so the gates hold the same points along the line and\n" +
+      "        // each stretch between two of them is one edge in their space. Each bent its own way\n" +
+      "        // between its own ends before, leaving a gap and an overlap (second code review, REND-4).\n" +
+      "        var added = entries.map(function (e) { return e.px.map(function () { return []; }); });\n" +
+      "        Object.keys(groups).forEach(function (key) {\n" +
+      "            var group = groups[key];\n" +
+      "            if (group.length < 2) return;\n" +
+      "            group.forEach(function (e) {\n" +
+      "                var entry = entries[e.g];\n" +
+      "                if (entry.gate.gate_type !== 'polygon' || !entry.gate.outline) return;\n" +
+      "                var a = entry.px[e.i], b = entry.px[e.j], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);\n" +
+      "                if (L < 1e-6) return;\n" +
+      "                group.forEach(function (o) {\n" +
+      "                    if (o.g === e.g) return;\n" +
+      "                    [entries[o.g].px[o.i], entries[o.g].px[o.j]].forEach(function (p) {\n" +
+      "                        var t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L;\n" +
+      "                        if (t <= 0.5 || t >= L - 0.5) return;\n" +
+      "                        if (Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / L > 0.5) return;\n" +
+      "                        added[e.g][e.i].push({ t: t, p: [p[0], p[1]] });\n" +
+      "                    });\n" +
+      "                });\n" +
+      "            });\n" +
+      "        });\n" +
+      "        entries.forEach(function (entry, gi) {\n" +
+      "            if (!added[gi].some(function (list) { return list.length; })) return;\n" +
+      "            var out = [];\n" +
+      "            entry.px.forEach(function (p, i) {\n" +
+      "                out.push(p);\n" +
+      "                added[gi][i].sort(function (u, v) { return u.t - v.t; }).forEach(function (q) {\n" +
+      "                    var last = out[out.length - 1];\n" +
+      "                    if (Math.hypot(q.p[0] - last[0], q.p[1] - last[1]) > 0.5) out.push(q.p);\n" +
+      "                });\n" +
+      "            });\n" +
+      "            entry.px = out;\n" +
+      "            entry.changed = true;\n" +
+      "        });\n" +
       "        var changed = false;\n" +
       "        entries.forEach(function (entry) {\n" +
       "            if (!entry.changed) return;\n" +
@@ -1282,7 +1370,7 @@ export function patchCytofForGateLab(src: string): string {
       "            if (g.gate_type === 'rectangle') {\n" +
       "                var xs = entry.px.map(function (p) { return p[0]; }), ys = entry.px.map(function (p) { return p[1]; });\n" +
       "                var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);\n" +
-      "                entry.px = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];\n" +
+      "                entry.px = _rectInGateOrder(x0, x1, y0, y1, entry.flipped, zx, zy);\n" +
       "            }\n" +
       "            g.vertices = entry.px.map(function (p) { return entry.flipped ? [zy.invert(p[1]), zx.invert(p[0])] : [zx.invert(p[0]), zy.invert(p[1])]; });\n" +
       "            _notifyGateEdit(g);\n" +
@@ -2380,6 +2468,8 @@ ${applyModeNeedle}`,
     if (out.includes(vertexHoldNeedle)) out = out.replace(vertexHoldNeedle, vertexHoldPatch);
     else console.warn("[GateLab] cytof vertex-hold patch did not match -- Shift during a vertex drag holds no angle.");
   }
+
+  out = patchStaleDeferredAfterEdit(out);
 
   // Before the off-scale block below, which returns early on a current renderer.
   out = patchAxisLabelBoxes(out);

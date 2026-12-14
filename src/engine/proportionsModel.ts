@@ -12,6 +12,7 @@ import {
   populationDisplayNames,
   resolvePartitionLevels,
   resolvePerSampleValue,
+  resolveReplicateUnit,
   type DivisionProfileLike,
   type PerSampleFactor,
 } from "./factors";
@@ -206,7 +207,7 @@ export function buildProportionsModel(
   const scalar = (entry: ProportionsSampleRef) => {
     const row = { ...metadata[entry.id], [SAMPLE_ID_FIELD]: sampleDisplayId(entry.name, metadata[entry.id]) };
     return {
-      unit: unitSpec.kind === "sample" ? entry.id : resolvePerSampleValue(unitSpec, entry.name, row),
+      unit: resolveReplicateUnit(unitSpec, entry, row),
       group: resolvePerSampleValue(groupSpec, entry.name, row),
       facet: facetSpec ? resolvePerSampleValue(facetSpec, entry.name, row) : null,
     };

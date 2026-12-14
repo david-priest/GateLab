@@ -19,7 +19,7 @@ import {
 } from "../engine/proportionsModel";
 import type { CoreState } from "../store";
 import { buildCellValuesModel, type CellValuesModel, type CellValuesOptions, type CellViolin } from "../engine/cellValuesModel";
-import { PROPORTIONS_NO_FACTOR } from "../engine/proportionsSettings";
+import { PROPORTIONS_NO_FACTOR, PROPORTIONS_SAMPLE_FACTOR } from "../engine/proportionsSettings";
 import { proportionPanelLayout, proportionsFactorTitle } from "./PlottingTab";
 import { arrangeCellPanels, cellChartAxis, cellChartLayout, cellPanelAxes, cellPanels, cellPlotType, cellReplicateFrame, cellSlotN, channelCellPanels, splitsViolins, UNLABELLED_RIDGE_LEFT, type CellChannelPart, type CellPanel } from "./CellValuesChart";
 import { type ChartAxisFrame } from "./chart/valueAxis";
@@ -636,7 +636,7 @@ function LayoutChartSurface({
   const allFiles = chartFiles ?? settings.files;
   // The groups, facets and units in the chart's order over all its files, so a block under an
   // iteration draws and colours them as the whole chart does.
-  const { groupLevels, facetLevels, unitLevels, unitShapes, groupBlocks } = useMemo(() => {
+  const { groupLevels, facetLevels, unitLevels, unitLabel, unitShapes, groupBlocks } = useMemo(() => {
     const whole = { ...settings, files: [...allFiles] };
     const refs = proportionsSampleRefs(samples);
     // A column's value for each unit (its points' shape) and each group (blocks along x), over all the chart's files.
@@ -644,7 +644,11 @@ function LayoutChartSurface({
     return {
       groupLevels: plottingGroupLevels(whole, refs, metadataById, metadataLevels),
       facetLevels: plottingFacetLevels(whole, refs, metadataById, metadataLevels),
-      unitLevels: plottingFactorLevels(whole, settings.unitSel, refs, metadataById, metadataLevels),
+      unitLevels: plottingFactorLevels(whole, settings.unitSel, refs, metadataById, metadataLevels, true),
+      // A unit that is a file is named by its file, as the Plotting tab names it.
+      unitLabel: settings.unitSel === PROPORTIONS_SAMPLE_FACTOR || settings.unitSel === PROPORTIONS_NO_FACTOR
+        ? (id: string) => refs.find((entry) => entry.id === id)?.name ?? id
+        : undefined,
       unitShapes: shapes && settings.shapeSel ? { title: settings.shapeSel, levels: shapes.levels, byUnit: shapes.byKey } : undefined,
       groupBlocks: settings.groupBlockSel ? plottingColumnBy(whole, "group", settings.groupBlockSel, refs, metadataById, metadataLevels).byKey : undefined,
     };
@@ -744,6 +748,7 @@ function LayoutChartSurface({
       groupLevels={groupLevels}
       facetLevels={facetLevels}
       unitLevels={unitLevels}
+      unitLabel={unitLabel}
       fonts={fonts}
       xAxisFrame={xAxisFrame}
       formatTick={formatTick}

@@ -116,6 +116,28 @@ describe("a saved gating state", () => {
     expect(restore(onNew, saved, ["D1", "D3"]).file_hierarchies).toEqual({ D1: "c1" });
   });
 
+  it("leaves out the copy a file removed since owned, the live one included, so no tree names an absent owner", () => {
+    const before = withFileCopy();
+    const saved = captureGatingState(before, FILES, "With D1's copy");
+    // Saved again with D1's copy the live tree.
+    const onCopy = captureGatingState(coreReducer(before, { type: "switchHierarchy", id: "c1" }), FILES, "D1's copy live");
+    expect(onCopy.gating.active_hierarchy_id).toBe("c1");
+    const removed = coreReducer(before, { type: "removeFiles", fileIds: ["D1"] });
+    expect(removed.hierarchies.map((tree) => tree.id)).toEqual(["main"]);
+
+    for (const state of [saved, onCopy]) {
+      const restored = restore(removed, state, ["D2"]);
+      expect(restored.hierarchies.map((tree) => tree.id)).toEqual(["main"]);
+      expect(restored.hierarchies.filter((tree) => tree.owner_sample_id !== undefined)).toEqual([]);
+      expect(Object.keys(restored.stored_hierarchies)).toEqual([]);
+      expect(restored.active_hierarchy_id).toBe("main");
+      expect(restored.file_hierarchies).toEqual({ D2: "main" });
+      expect(restored.gates).toEqual(before.gates);
+      // Nothing to restore: the gating is already the saved state less the removed file's copy.
+      expect(gatingStateIsCurrent(removed, state, ["D2"])).toBe(true);
+    }
+  });
+
   it("brings back the groups and the files in them", () => {
     const grouped = coreReducer(gated(), { type: "addGroup", id: "g1", name: "treated", fileIds: ["D1"] });
     expect(grouped.file_groups).toEqual({ D1: "g1" });

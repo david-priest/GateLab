@@ -85,7 +85,7 @@ import {
 import type { IllustrationConfig } from "../engine/workspace";
 import { buildIllustrationPayload, type IllustrationOptions } from "../engine/illustration";
 import { populationBranchGateOrder } from "../engine/branchGates";
-import { buildPooledPlotPayload, poolCompatibility, pooledGateAgreement, type PooledMember } from "../engine/pooledPlot";
+import { buildPooledPlotPayload, pooledGateAgreement } from "../engine/pooledPlot";
 import { facetColumns, groupCheckedCount, toggleGroupChecked } from "../engine/sampleFacets";
 import type { CSSProperties, MutableRefObject } from "react";
 import { lazy, Suspense } from "react";
@@ -142,7 +142,7 @@ import { chartToPlottingRecipe, quickStartPlottingRecipe } from "./layoutChartCo
 import { statisticTitle } from "./StatisticChart";
 import type { DivisionProfileLike } from "../engine/factors";
 import type { ProportionsSettings } from "../engine/proportionsModel";
-import { describeLayoutBlock, drawnStrategyPool, fillSourcePlaceholders, hasSourcePlaceholder, strategyPoolMembers, withSourceFields, type BlockSource } from "./layoutSources";
+import { describeLayoutBlock, drawnStrategyPool, fillSourcePlaceholders, hasSourcePlaceholder, resolvePoolMembers, strategyPoolMembers, withSourceFields, type BlockSource } from "./layoutSources";
 import { LayoutLegendMark, LayoutSourceHover, LayoutSourcePanel } from "./LayoutSourcePanel";
 import { legendDate, legendTextBlock } from "./layoutLegend";
 import type { LayoutShapeRecipe } from "../engine/shapeBlock";
@@ -275,10 +275,21 @@ export function isBakedTitle(title: string, population: string, fileNames: reado
   return fileNames.some((file) => !!file && (title === `${population} · ${file}` || title.startsWith(`${population} · ${file} · `)));
 }
 
+/** The trees a pooled plot's title follows its population into, built once per state and set of file trees. */
+const titleTrees = new WeakMap<CoreState, { key: string; trees: Record<string, StoredHierarchy> }>();
+function titleTreesOf(state: CoreState, samples: readonly LayoutSampleView[]): Record<string, StoredHierarchy> {
+  const key = [...new Set(samples.map((view) => view.tree.id))].sort().join("\n");
+  const hit = titleTrees.get(state);
+  if (hit?.key === key) return hit.trees;
+  const trees = currentTreeHierarchies(state, key.split("\n"));
+  titleTrees.set(state, { key, trees });
+  return trees;
+}
+
 function itemTitle(
   item: LayoutItem,
   samples: readonly LayoutSampleView[],
-  _state: CoreState,
+  state: CoreState,
 ): string {
   const recipe = item.recipe;
   if (recipe.kind === "text") return plainTextOf(recipe).split("\n")[0] || "Text";
@@ -307,7 +318,11 @@ function itemTitle(
     return `${population?.name ?? "Population"} strategy`;
   }
   const pool = poolOf(recipe);
-  if (pool) return `${population?.name ?? "Population"} · ${pool.length} ${hostWords("files")}`;
+  if (pool) {
+    // The files the plot draws: a file that cannot join the pool is not counted.
+    const drawn = resolvePoolMembers(recipe, samples, titleTreesOf(state, samples)).members.length;
+    return `${population?.name ?? "Population"} · ${drawn === pool.length ? pool.length : `${drawn} of ${pool.length}`} ${hostWords("files")}`;
+  }
   return `${population?.name ?? "Population"} · ${sample?.name ?? "FCS"}`;
 }
 
@@ -316,44 +331,6 @@ function poolOf(recipe: LayoutRecipe): string[] | null {
   return (recipe.kind === "biplot" || recipe.kind === "histogram" || recipe.kind === "strategy") && recipe.pool && recipe.pool.sampleIds.length > 1
     ? recipe.pool.sampleIds
     : null;
-}
-
-/**
- * The pooled files that can join a plot, the reference file first: each with the plot's
- * population followed into its own tree and its channels compatible with the reference's. The
- * others are named with why, so a pool never narrows in silence.
- */
-function resolvePoolMembers(
-  recipe: LayoutPlotRecipe,
-  samples: readonly LayoutSampleView[],
-  trees: Record<string, StoredHierarchy>,
-  templateTreeId?: string,
-): { members: PooledMember[]; leftOut: { name: string; reason: string }[] } {
-  const ids = recipe.pool?.sampleIds ?? [recipe.sampleId];
-  const reference = samples.find(({ id }) => id === recipe.sampleId) ?? samples.find(({ id }) => ids.includes(id)) ?? null;
-  const members: PooledMember[] = [];
-  const leftOut: { name: string; reason: string }[] = [];
-  if (!reference) return { members, leftOut };
-  const y = recipe.kind === "histogram" ? null : recipe.yChannel;
-  for (const id of [reference.id, ...ids.filter((candidate) => candidate !== reference.id)]) {
-    const view = samples.find((candidate) => candidate.id === id);
-    if (!view) {
-      leftOut.push({ name: id, reason: "not loaded" });
-      continue;
-    }
-    const resolved = resolvePopulationInTree(recipe.populationId, view.tree, trees, templateTreeId ?? reference.tree.id);
-    if (resolved.missing) {
-      leftOut.push({ name: view.name, reason: "no corresponding population" });
-      continue;
-    }
-    const reason = view === reference ? null : poolCompatibility(reference.sample, view.sample, recipe.xChannel, y);
-    if (reason) {
-      leftOut.push({ name: view.name, reason });
-      continue;
-    }
-    members.push({ id: view.id, name: view.name, sample: view.sample, tree: view.tree, gating: view.derived, populationId: resolved.id });
-  }
-  return { members, leftOut };
 }
 
 /** What a pooled plot's inspector says of its pool: how many files joined, which did not and why, and the gates left out. */
@@ -1716,12 +1693,12 @@ export function LayoutTab({
       const poolTreeId = templateSampleId ? samples.find(({ id }) => id === templateSampleId)?.tree.id : undefined;
       const members = recipe.kind === "strategy" ? drawnStrategyPool(recipe, samples, plotTrees, poolTreeId).drawn : resolvePoolMembers(recipe, samples, plotTrees, poolTreeId).members;
       const pooledCount = members.reduce((total, member) => total + (member.gating.stats.event_count[member.populationId] ?? 0), 0);
-      const poolName = recipe.kind === "strategy" && members.length !== pool.length ? `${members.length} of ${pool.length} files` : `${pool.length} files`;
+      const poolName = members.length !== pool.length ? `${members.length} of ${pool.length} files` : `${pool.length} files`;
       // A pool drawn for a metadata value is named by the value; a hand-picked one by its size.
       const unit = unitId ? units.find((candidate) => candidate.id === unitId) : undefined;
       return overlayNames(plotTitleContext(
         recipe.kind === "strategy" ? {} : recipe,
-        { name: unit?.sampleIds ? unit.name : poolName, fileName: poolName, metadata: unit?.sampleIds ? unit.metadata : sharedMetadataFields((recipe.kind === "strategy" ? members.map((member) => member.id) : pool).map((id) => metadataById[id])) },
+        { name: unit?.sampleIds ? unit.name : poolName, fileName: poolName, metadata: unit?.sampleIds ? unit.metadata : sharedMetadataFields(members.map((member) => metadataById[member.id])) },
         population ? { id: populationId, name: population.name } : null,
         members.length ? pooledCount : undefined,
         populationMetadata,
@@ -2424,7 +2401,10 @@ export function LayoutTab({
       let z = Math.max(0, ...sheet.items.map((item) => item.z));
       // Copies of a group's members make a group of their own, and a heading copied with its plot reads the copy.
       // A group's hidden members are copied with it, and step where its dragged members did.
-      const sources = withPanelLetterIds(sheet, withHiddenGroupMembers(sheet, ids)).flatMap((id) => sheet.items.filter((item) => item.id === id));
+      // Copied in stacking order, as a paste is, so the copies overlap as the originals do.
+      const sources = withPanelLetterIds(sheet, withHiddenGroupMembers(sheet, ids))
+        .flatMap((id) => sheet.items.filter((item) => item.id === id))
+        .sort((a, b) => a.z - b.z);
       const { copies } = copyLayoutItems(sources);
       showHiddenCopies(copies);
       copies.forEach((copy, index) => {

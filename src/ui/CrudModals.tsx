@@ -562,6 +562,16 @@ const isAbsoluteFolder = (folder: string): boolean => folder.startsWith("/") || 
  * the folder is asked for. The notes come from a dry run of the export, as the FlowJo workspace
  * export's do.
  */
+/**
+ * Whether a FlowJo 11 export's analysis holds no population but its root: every gate was left out
+ * (each named in the export's notes), so there is nothing to export, as the FlowJo workspace export
+ * refuses a tree with no gate.
+ */
+export function flowJo11WritesNoPopulation(analysis: Record<string, unknown>): boolean {
+  const definitions = Object.values((analysis.populationDefinitions ?? {}) as Record<string, { definition?: { type?: unknown } }>);
+  return definitions.every((node) => node.definition?.type === "root");
+}
+
 export function FlowJo11ExportModal({
   files,
   plan,
@@ -570,7 +580,7 @@ export function FlowJo11ExportModal({
   onExport,
 }: {
   files: FlowJoExportFile[];
-  plan: (scope: FlowJoExportScope) => { warnings: string[]; sampleCount: number; populationCount: number } | { error: string };
+  plan: (scope: FlowJoExportScope) => { warnings: string[]; sampleCount: number; populationCount: number; empty?: boolean } | { error: string };
   initialFolder: string;
   onCancel: () => void;
   onExport: (scope: FlowJoExportScope, fcsFolder: string) => void;
@@ -585,6 +595,8 @@ export function FlowJo11ExportModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const preview = useMemo(() => plan(scope), [scope]);
   const folderOk = isAbsoluteFolder(folder.trim());
+  // Every gate left out: the workbench would hold no population.
+  const empty = !("error" in preview) && !!preview.empty;
   return (
     <ModalShell title="Export FlowJo 11 workbench" onClose={onCancel}>
       <div className="gl-modal-note">
@@ -621,9 +633,11 @@ export function FlowJo11ExportModal({
         <div className="gl-modal-warning" role="alert">{preview.error}</div>
       ) : (
         <>
-          <div className="gl-modal-note">
-            {t("{populations} population(s) across {samples} sample(s).", { populations: preview.populationCount, samples: preview.sampleCount })}
-          </div>
+          {!empty && (
+            <div className="gl-modal-note">
+              {t("{populations} population(s) across {samples} sample(s).", { populations: preview.populationCount, samples: preview.sampleCount })}
+            </div>
+          )}
           {preview.warnings.length > 0 && (
             <div className="gl-modal-warning" role="alert">
               <ul>
@@ -631,11 +645,14 @@ export function FlowJo11ExportModal({
               </ul>
             </div>
           )}
+          {empty && (
+            <div className="gl-modal-warning" role="alert">{t("No gate can be written to the workbench, so there is nothing to export.")}</div>
+          )}
         </>
       )}
       <div className="gl-modal-actions">
         <button className="gl-btn-ghost" onClick={onCancel}>{t("Cancel")}</button>
-        <button className="gl-btn" disabled={"error" in preview || !folderOk || listed.length === 0} onClick={() => onExport(scope, folder.trim())}>{t("Export")}</button>
+        <button className="gl-btn" disabled={"error" in preview || empty || !folderOk || listed.length === 0} onClick={() => onExport(scope, folder.trim())}>{t("Export")}</button>
       </div>
     </ModalShell>
   );

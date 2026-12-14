@@ -100,6 +100,37 @@ describe("a file written under another name, because Chrome refuses its own", ()
   });
 });
 
+describe("two files of one name in GateLab's groups", () => {
+  /** Each GroupNode's SampleRef ids, read back with an XML parser. */
+  const members = (xml: string): Record<string, string[]> => {
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    return Object.fromEntries(Array.from(doc.getElementsByTagName("GroupNode")).map((node) => [
+      node.getAttribute("name") ?? "",
+      Array.from(node.getElementsByTagName("SampleRef")).map((r) => r.getAttribute("sampleID") ?? ""),
+    ]));
+  };
+
+  it("puts each in its own group, by the file's id", () => {
+    // Batches B1 and B2 each hold a D1.fcs; the folder export keeps them apart as D1.fcs and
+    // 2/D1.fcs. B1's file is in "treated" and B2's in "control": sample 1 in "treated" only,
+    // sample 2 in "control" only.
+    const { xml } = exportFlowJoWorkspace({
+      samples: [entry("D1.fcs", { fileId: "f-B1", folderPath: "D1.fcs" }), entry("D1.fcs", { fileId: "f-B2", folderPath: "2/D1.fcs" })],
+      groups: [{ name: "treated", fileNames: ["D1.fcs"], fileIds: ["f-B1"] }, { name: "control", fileNames: ["D1.fcs"], fileIds: ["f-B2"] }],
+    });
+    const m = members(xml);
+    expect([m["treated"], m["control"], m["All Samples"]]).toEqual([["1"], ["2"], ["1", "2"]]);
+  });
+
+  it("are matched by name where the groups give no ids", () => {
+    const { xml } = exportFlowJoWorkspace({
+      samples: [entry("D1.fcs"), entry("D2.fcs")],
+      groups: [{ name: "treated", fileNames: ["D2.fcs"] }],
+    });
+    expect(members(xml)["treated"]).toEqual(["2"]);
+  });
+});
+
 describe("the workspace's size before the export evaluates a population", () => {
   it("is at least what the export writes, and more only by the room its counts could take", () => {
     const samples = [

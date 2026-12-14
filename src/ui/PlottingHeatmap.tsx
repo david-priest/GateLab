@@ -9,7 +9,7 @@ import type { Sample } from "../engine/sample";
 import { figureHierarchies, type FigurePanelData, type FigurePopulation, type FigureSample } from "../engine/figure";
 import { consistentChannels, type ProportionsSettings } from "../engine/proportionsSettings";
 import type { HeatmapMatrix } from "../engine/figureHeatmap";
-import { useFigureSources } from "./useFigureSources";
+import { releaseFigureMemory, useFigureSources } from "./useFigureSources";
 import { FigureHeatmap } from "./FigureHeatmap";
 import { useI18n } from "./i18n";
 import type { ColumnLevels } from "./plottingColours";
@@ -118,7 +118,20 @@ export function PlottingHeatmap({ settings, samples, state, metadata, columnLeve
   if (!channels.length) return <div className="gl-prop-empty">{t("Choose the channels to draw.")}</div>;
   if (!populations.length) return <div className="gl-prop-empty">{t("Tick the populations to draw.")}</div>;
   if (!units.length) return <div className="gl-prop-empty">{t("Choose the files to draw.")}</div>;
-  if (prepared.error) return <div className="gl-figure-warning" role="alert">{prepared.error}</div>;
+  if (prepared.error)
+    return (
+      <div className="gl-figure-warning gl-figure-retry" role="alert">
+        <span>{prepared.error}</span>
+        {/* The files that could not be prepared are prepared again; the others come from the cache. */}
+        <button type="button" disabled={prepared.pending > 0} onClick={() => {
+          // Kept: the channels drawn and every gate's; other display columns are made again when read.
+          const keep = new Set<string>(channels);
+          for (const each of Object.values(trees)) for (const gate of Object.values(each.gates)) { keep.add(gate.x_channel); if (gate.y_channel) keep.add(gate.y_channel); }
+          releaseFigureMemory(figureSamples.map((s) => s.id), figureSamples, keep);
+          prepared.retry();
+        }}>{t("Retry")}</button>
+      </div>
+    );
   if (!matrix)
     return (
       <div className="gl-prop-empty" role="status">

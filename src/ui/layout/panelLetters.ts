@@ -1,7 +1,7 @@
 // panelLetters.ts — panel letters on a Layout sheet. A letter is a text item bound to the item it
 // letters (`letterFor`), placed at an offset from that item's top-left corner (`letterOffset`).
-// What it says is not the user's: it is the item's rank among the sheet's lettered items in
-// reading order, as A, B, C … Z, AA, AB …, in the sheet's letter style. The tab writes text, size,
+// What it says is not the user's: it is the item's rank among the sheet's lettered items, page by
+// page and in reading order on each, as A, B, C … Z, AA, AB …, in the sheet's letter style. The tab writes text, size,
 // weight and place into each letter on every edit (reconcilePanelLetters), so the page, the
 // iteration and the export draw a letter as the text it is.
 
@@ -86,12 +86,31 @@ function standingLetters(sheet: Pick<LayoutSheet, "items">): Map<string, LayoutI
   return letterOf;
 }
 
-/** Each letter item's text, by the letter's id: its item's rank among the lettered items in reading order. */
-export function panelLetters(sheet: Pick<LayoutSheet, "items" | "letterStyle">): Map<string, string> {
+/**
+ * The page an item is on, by its top-left corner, as an index into pageOrigins (the export's page
+ * order); the first page when the corner is on none, as onPage places its letter.
+ */
+function pageIndexOf(page: LayoutSheet["page"], frame: Frame): number {
+  const one = pageSizePx(page);
+  const index = pageOrigins(page).findIndex((o) => frame.x >= o.x && frame.x < o.x + one.width && frame.y >= o.y && frame.y < o.y + one.height);
+  return Math.max(0, index);
+}
+
+/**
+ * Each letter item's text, by the letter's id: its item's rank among the lettered items, page by
+ * page in the export's order and in reading order within a page.
+ */
+export function panelLetters(sheet: Pick<LayoutSheet, "items" | "letterStyle"> & Partial<Pick<LayoutSheet, "page">>): Map<string, string> {
   const letterOf = standingLetters(sheet);
   const lettered = sheet.items.filter((item) => letterOf.has(item.id));
   const style = sheetLetterStyle(sheet);
-  return new Map(readingOrder(lettered).map((item, index) => [letterOf.get(item.id)!.id, letterLabel(index, style.case)]));
+  const pages = new Map<number, LayoutItem[]>();
+  for (const item of lettered) {
+    const index = sheet.page ? pageIndexOf(sheet.page, item) : 0;
+    pages.set(index, [...(pages.get(index) ?? []), item]);
+  }
+  const ordered = [...pages.keys()].sort((a, b) => a - b).flatMap((index) => readingOrder(pages.get(index)!));
+  return new Map(ordered.map((item, index) => [letterOf.get(item.id)!.id, letterLabel(index, style.case)]));
 }
 
 /** The frame a letter of this text takes in this style: wide enough for its letters, never under the text minimum. */

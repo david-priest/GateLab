@@ -8,7 +8,7 @@ import { exportChorusExperiment, type ChorusExportChannel } from "./chorusExport
 import { importGatingML, type GatingMLResult } from "./gatingml";
 import { getGateMask } from "./gates";
 import { transformFromSpec } from "./sample";
-import { newQuadrantGate, type Gate, type PolyRectGate, type PopulationMap } from "./models";
+import { UNBOUNDED, newQuadrantGate, type Gate, type PolyRectGate, type PopulationMap, type TransformSpec } from "./models";
 
 const CHANNELS = ["Time", "FSC-A", "FSC-H", "FSC-W", "SSC (Imaging)-A", "SSC (Imaging)-H", "BUV805-A", "BV421-A", "PE-A", "BV711-A", "Max Intensity (SSC (Imaging))"];
 const channels: ChorusExportChannel[] = CHANNELS.map((c) => ({ key: c, pnn: c }));
@@ -119,4 +119,41 @@ describe("the .cef export, counted", () => {
     // Written as its three corners, 15,952 of these events changed side; traced, 7 do.
     expect(differing).toBeLessThanOrEqual(10);
   });
+});
+
+// A rectangle with an open side (+-UNBOUNDED, as Gating-ML import and the bisector give it) held
+// in display space went through the display's inverse, which takes UNBOUNDED to Infinity, and
+// formatDouble writes Infinity as 0.0: the open side was written at 0 and Chorus's gate held other
+// events. The open side is now written as a raw-space one is, unbounded.
+describe("the .cef export of a rectangle with an open side, counted", () => {
+  const cases: { label: string; channel: string; spec: TransformSpec | null; low: number; events: number[] }[] = [
+    // asinh(x/5) from 2 (raw 18.13) up: raw 10 is below, 1,000 and 100,000 inside.
+    { label: "on an arcsinh axis", channel: "FSC-A", spec: { kind: "asinh", cofactor: 5 }, low: 2, events: [10, 1000, 100000] },
+    // logicle from raw 1,000 up: raw 500 below, 5,000 and 1,000,000 inside.
+    { label: "on a logicle axis", channel: "PE-A", spec: { kind: "logicle", T: 262144, W: 0.5, M: 4.5, A: 0 }, low: 1000, events: [500, 5000, 1000000] },
+    // raw from 1,000 up, which was already written unbounded.
+    { label: "in raw values", channel: "FSC-A", spec: null, low: 1000, events: [500, 5000, 1000000] },
+  ];
+  for (const c of cases) {
+    it(`keeps the open side open ${c.label}`, () => {
+      const source = cefBytes();
+      const kw = keywords();
+      const tree = importTree(source, kw);
+      const y = "SSC (Imaging)-A";
+      const low = c.spec && c.spec.kind === "logicle" ? transformFromSpec(c.spec).forward(c.low) : c.low;
+      const gate: PolyRectGate = {
+        gate_id: "open-1", name: "Large", gate_type: "rectangle", x_channel: c.channel, y_channel: y,
+        vertices: [[low, -UNBOUNDED], [UNBOUNDED, -UNBOUNDED], [UNBOUNDED, UNBOUNDED], [low, UNBOUNDED]],
+        bounds: "half-open", color: "#000000", label_offset: null,
+        ...(c.spec ? { space: "display" as const, transforms: { [c.channel]: c.spec, [y]: c.spec } } : { space: "raw" as const }),
+      };
+      const added = withGate(tree, gate, [{ id: "pop-open", name: "Large" }]);
+      const events: [number, number][] = c.events.map((v) => [v, 1000]);
+      expect(members(gate, events)).toEqual([0, 1, 1]);
+      const result = exportChorusExperiment({ source, channels, keywords: kw, ...added, root_population_id: tree.root_population_id });
+      expect(result.skipped).toEqual([]);
+      const back = gateOf(importTree(result.bytes, kw), "Large") as PolyRectGate;
+      expect(members(back, events), JSON.stringify(back.vertices)).toEqual([0, 1, 1]);
+    });
+  }
 });

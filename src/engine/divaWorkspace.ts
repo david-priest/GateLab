@@ -589,6 +589,20 @@ export function divaToGatingML(
     }
   }
 
+  // A gate on a parameter the matrix compensates was drawn on its compensated values, and says
+  // so, as a FlowJo workspace's converted gates do (compensation-ref "FCS": the matrix the import
+  // installs, this one or the file's as chosen). Without it the gates stated no compensation, the
+  // import left the file uncompensated, and every compensated tube was gated on raw values.
+  if (spillover) {
+    const compensated = new Set(spillover.matrix.channels);
+    for (const fd of Array.from(root.getElementsByTagNameNS(DATATYPE_NS, "fcs-dimension"))) {
+      const dim = fd.parentElement;
+      if (dim && compensated.has(fd.getAttributeNS(DATATYPE_NS, "name") ?? "")) {
+        dim.setAttributeNS(GATING_NS, "gating:compensation-ref", "FCS");
+      }
+    }
+  }
+
   markConverterDocument(out);
   return {
     gatingMl: new XMLSerializer().serializeToString(out),

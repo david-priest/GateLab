@@ -1601,11 +1601,25 @@ function CompensationTabImpl({
     visible,
     workingProfileMatrix,
   ]);
-  const workingExportMatrix = useMemo(() => {
-    if (!matrixView || Object.keys(stagedCoefficients).length === 0) return null;
+  // An exported matrix names its parameters by $PnN, as every reader of one (Import CSV/TSV here,
+  // FlowJo, flowCore) matches them. The file's own or an external matrix is drawn on the channels'
+  // display keys, which carry the $PnS marker where the file gives one; a profile's are $PnN.
+  const exportAxisNames = useMemo(() => {
+    if (!matrixView) return null;
+    const pnnOf = (key: string): string => {
+      if (!spill) return key;
+      const index = sample.index(key);
+      return index === undefined ? key : sample.channels[index].pnn;
+    };
     return {
-      sourceChannels: matrixView.sourceAxisKeys,
-      receiverChannels: matrixView.receiverAxisKeys,
+      sourceChannels: matrixView.sourceAxisKeys.map(pnnOf),
+      receiverChannels: matrixView.receiverAxisKeys.map(pnnOf),
+    };
+  }, [matrixView, spill, sample]);
+  const workingExportMatrix = useMemo(() => {
+    if (!matrixView || !exportAxisNames || Object.keys(stagedCoefficients).length === 0) return null;
+    return {
+      ...exportAxisNames,
       matrix: matrixView.matrix.map((row, sourceIndex) =>
         row.map((value, receiverIndex) => {
           const pairKey = `${matrixView.sourceAxisKeys[sourceIndex]}${PAIR_SEPARATOR}${matrixView.receiverAxisKeys[receiverIndex]}`;
@@ -1613,7 +1627,7 @@ function CompensationTabImpl({
         }),
       ),
     };
-  }, [matrixView, stagedCoefficients]);
+  }, [matrixView, exportAxisNames, stagedCoefficients]);
   const unusualCoefficients = useMemo(() => {
     if (!matrixView) return [];
     const found: string[] = [];
@@ -4015,20 +4029,18 @@ function CompensationTabImpl({
                                       stageCoefficient(pairKey, Number(next) / 100);
                                     }
                                   }}
-                                  onBlur={(event) => {
-                                    const next = event.currentTarget.value;
-                                    if (next.trim() === "" || !Number.isFinite(Number(next))) {
-                                      setMatrixCellDraftPercents((current) => {
-                                        const updated = { ...current };
-                                        delete updated[pairKey];
-                                        return updated;
-                                      });
-                                      return;
-                                    }
-                                    setMatrixCellDraftPercents((current) => ({
-                                      ...current,
-                                      [pairKey]: editableCoefficientPercent(Number(next) / 100),
-                                    }));
+                                  onBlur={() => {
+                                    // The draft lives only while the cell is being typed in. Kept
+                                    // after it, it hid the value the coefficient panel, the sweep's
+                                    // "Use this value" or a Reset staged for the pair afterwards, and
+                                    // Apply wrote a value the cell did not show. Left, the cell shows
+                                    // the working value: the staged one, which it typed if valid.
+                                    setMatrixCellDraftPercents((current) => {
+                                      if (!(pairKey in current)) return current;
+                                      const updated = { ...current };
+                                      delete updated[pairKey];
+                                      return updated;
+                                    });
                                   }}
                                 />
                               );
@@ -4286,6 +4298,12 @@ function CompensationTabImpl({
             }}
             isStaged={(source, receiver) => stagedCoefficients[`${source}${PAIR_SEPARATOR}${receiver}`] !== undefined}
             canStage={Boolean(profileRecord) && !applyBusy}
+            // A pair stageCoefficient can hold: its source a row of the matrix and its receiver a
+            // column. The Check view reads an included receiver-only channel as a source, as the
+            // solve does, and offered "Stage" for it that staged nothing.
+            pairInMatrix={(source, receiver) => Boolean(profileRecord) &&
+              profileRecord!.scientific.matrix.sourceChannels.includes(source) &&
+              profileRecord!.scientific.matrix.receiverChannels.includes(receiver)}
             onStage={(edits) => {
               for (const edit of edits) stageCoefficient(`${edit.source}${PAIR_SEPARATOR}${edit.receiver}`, edit.value);
             }}
@@ -4791,8 +4809,7 @@ function CompensationTabImpl({
                 : "Embedded FCS matrix",
           )}
           installedMatrix={{
-            sourceChannels: matrixView.sourceAxisKeys,
-            receiverChannels: matrixView.receiverAxisKeys,
+            ...exportAxisNames!,
             matrix: matrixView.matrix,
           }}
           workingMatrix={workingExportMatrix}

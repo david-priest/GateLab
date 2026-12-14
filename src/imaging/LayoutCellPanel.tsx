@@ -9,6 +9,7 @@ import { useI18n } from "../ui/i18n";
 import { NATIVE_HOP } from "./cvwDecode";
 import type { RenderSpecMessage, RenderedPicture } from "./cvwProtocol";
 import type { ImageService, RenderResult, SourceInfo } from "./imageService";
+import { useSourceGeneration } from "./useSourceGeneration";
 import { drawTile } from "./LayoutImageWall";
 import { fillLabel, keepLayoutCanvas, type CanvasLabel } from "../plots/layoutCanvasExport";
 
@@ -39,29 +40,31 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, max: number): stri
 export function LayoutCellPanel({ recipe, service, width, height }: LayoutCellPanelProps) {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [info, setInfo] = useState<{ fileKey: string; info: SourceInfo | null; error: string | null } | null>(null);
+  const [info, setInfo] = useState<{ fileKey: string; generation: number; info: SourceInfo | null; error: string | null } | null>(null);
   const [pictures, setPictures] = useState<Map<number, Cell>>(() => new Map());
   // Events whose render failed: shown as empty tiles, and no longer waited for.
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set());
   const fileKey = recipe.sampleId;
+  // Replaced images are another recording: the scale and the pictures are asked for again.
+  const generation = useSourceGeneration(service, fileKey);
   const attached = !!service?.hasSource(fileKey);
 
   useEffect(() => {
     if (!service || !attached) { setInfo(null); return; }
     let live = true;
     const known = service.knownInfo(fileKey);
-    if (known) { setInfo({ fileKey, info: known, error: null }); return; }
+    if (known) { setInfo({ fileKey, generation, info: known, error: null }); return; }
     service.info(fileKey).then(
-      (value) => { if (live) setInfo({ fileKey, info: value, error: null }); },
-      (error: unknown) => { if (live) setInfo({ fileKey, info: null, error: error instanceof Error ? error.message : String(error) }); },
+      (value) => { if (live) setInfo({ fileKey, generation, info: value, error: null }); },
+      (error: unknown) => { if (live) setInfo({ fileKey, generation, info: null, error: error instanceof Error ? error.message : String(error) }); },
     );
     return () => { live = false; };
-  }, [service, attached, fileKey]);
+  }, [service, attached, fileKey, generation]);
 
   const partsKey = JSON.stringify([recipe.columns, recipe.display, recipe.gain ?? null]);
   const spec = useMemo<RenderSpecMessage | null>(() => {
     // Not while the file's images are detached: the scale held from before must not start renders.
-    if (!attached || !info || info.fileKey !== fileKey || !info.info) return null;
+    if (!attached || !info || info.fileKey !== fileKey || info.generation !== generation || !info.info) return null;
     const parts = cellPanelRenderParts(recipe);
     return {
       display: parts.display,
@@ -75,11 +78,16 @@ export function LayoutCellPanel({ recipe, service, width, height }: LayoutCellPa
     };
     // partsKey stands for the columns, the display and the gains.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attached, info, fileKey, partsKey, recipe.exposure, recipe.outline, recipe.mask?.slot, recipe.mask?.fraction]);
+  }, [attached, info, fileKey, generation, partsKey, recipe.exposure, recipe.outline, recipe.mask?.slot, recipe.mask?.fraction]);
 
   const eventsKey = recipe.cells.map((c) => c.event).join(",");
   useEffect(() => {
-    if (!service || !spec) return;
+    if (!service || !spec) {
+      // Not the pictures of another recording while this one's scale is asked for.
+      setPictures((prev) => (prev.size ? new Map() : prev));
+      setFailed((prev) => (prev.size ? new Set() : prev));
+      return;
+    }
     const next = new Map<number, Cell>();
     const lost = new Set<number>();
     let live = true;

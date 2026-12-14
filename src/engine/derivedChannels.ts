@@ -3,6 +3,7 @@
 // like any other so they can be plotted, gated, counted and exported, and saved in the workspace
 // by value, so reopening needs no recount. Small integer columns, so a record is a few kilobytes.
 
+import { CELL_CLASS } from "./cellClass";
 import type { NumericColumn } from "./fcs";
 
 export type DerivedDtype = "u8" | "u16" | "u32" | "f32";
@@ -119,7 +120,9 @@ export interface DerivedChannelReader {
  * The count a reopened workspace saved as channels, so the colourings, the class and the wall's
  * borders need no second count: the objects per event (255 for an event without an image, which
  * the channel holds as 0), the mask area, and whichever mask features the file carries. Null when
- * the file was saved before it was counted.
+ * the file was saved before it was counted. An event is without an image when `imaged` says so or
+ * when the saved Single cell class channel holds "no image" for it: a file without a
+ * WaveformPresent column has no `imaged`, and its count channel's 0 alone would read as no object.
  */
 export function countFromDerivedChannels(sample: DerivedChannelReader, imaged: ArrayLike<number> | null): CountFromChannels | null {
   const countIdx = sample.index(DERIVED_OBJECT_COUNT);
@@ -129,10 +132,14 @@ export function countFromDerivedChannels(sample: DerivedChannelReader, imaged: A
   const countColumn = sample.rawColumnData(countIdx);
   const areaColumn = sample.rawColumnData(areaIdx);
   if (countColumn.length !== n || areaColumn.length !== n) return null;
+  const classIdx = sample.index(DERIVED_CELL_CLASS);
+  const classColumn = classIdx !== undefined && sample.isDerivedChannel(classIdx) ? sample.rawColumnData(classIdx) : null;
+  const classes = classColumn && classColumn.length === n ? classColumn : null;
   const objectCount = new Uint8Array(n);
   const objectArea = new Uint32Array(n);
   for (let e = 0; e < n; e++) {
-    objectCount[e] = imaged && !imaged[e] ? 255 : Math.max(0, Math.min(254, Math.round(countColumn[e])));
+    const noImage = (imaged && !imaged[e]) || (classes !== null && Math.round(classes[e]) === CELL_CLASS.noImage);
+    objectCount[e] = noImage ? 255 : Math.max(0, Math.min(254, Math.round(countColumn[e])));
     objectArea[e] = Math.max(0, Math.round(areaColumn[e]));
   }
   const features: Record<string, Float32Array> = {};

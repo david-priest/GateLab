@@ -68,7 +68,9 @@ export function captureGatingState(
  * The state with `saved` restored, for the reducer's adoptStrategy to install as one undo entry.
  * A file loaded when the state was saved goes back under the tree and into the group it had; a
  * file added since stays where it is while that tree or group is in the saved state, and is
- * otherwise on the first tree; a file removed since is left out.
+ * otherwise on the first tree; a file removed since is left out, and so is every copy of a tree it
+ * owned (as removing the file drops them, store.ts removeFiles): a workspace refuses to save a copy
+ * whose owner is not one of its files.
  */
 export function restoredGatingState(state: CoreState, saved: SavedGatingState, loadedFileIds: readonly string[]): CoreState {
   const gating = structuredClone(saved.gating);
@@ -78,7 +80,7 @@ export function restoredGatingState(state: CoreState, saved: SavedGatingState, l
       const to = known.has(fileId) ? then[fileId] : now[fileId];
       return to ? [[fileId, to]] : [];
     }));
-  return coreReducer(state, {
+  const restored = coreReducer(state, {
     type: "loadWorkspace",
     gates: gating.gates,
     gate_order: gating.gate_order,
@@ -99,6 +101,10 @@ export function restoredGatingState(state: CoreState, saved: SavedGatingState, l
     groups: gating.groups ?? [],
     file_groups: assignments(saved.file_groups, state.file_groups),
   });
+  const loaded = new Set(loadedFileIds);
+  const absentOwners = [...new Set(restored.hierarchies.flatMap((tree) =>
+    tree.owner_sample_id !== undefined && !loaded.has(tree.owner_sample_id) ? [tree.owner_sample_id] : []))];
+  return absentOwners.length > 0 ? coreReducer(restored, { type: "removeFiles", fileIds: absentOwners }) : restored;
 }
 
 /** Keys sorted, so two records holding the same values read the same whatever built them. */

@@ -5,6 +5,9 @@ import type { Gate, PopulationMap } from "./models";
 import { newRootPopulation } from "./models";
 import { cloneHierarchyTree, type StoredHierarchy } from "./hierarchies";
 import { copyInStep, gateGeometryEquals, syncLockedCopy, tailoredGateIds, withGeometryOf, type TemplateTree } from "./templateSync";
+import type { FcsFile } from "./fcs";
+import { applyGatingStrategy } from "./populations";
+import { Sample } from "./sample";
 
 function poly(id: string, name: string, x: string, y: string, shift: number): Gate {
   return {
@@ -121,6 +124,36 @@ describe("a locked copy follows its template", () => {
     expect(Object.values(synced2.populations).map((p) => p.name).sort()).toEqual(["All Events", "Live cells"]);
     expect(Object.keys(synced2.gates)).toHaveLength(1);
     expect(synced2.active_population_id).toBe(synced2.root_population_id);
+  });
+
+  it("keeps a tailored gate where the file put it when the template renames it, and counts the file's events", () => {
+    // Synthetic D1: two events, FSC-A 20 and 100, SSC-A 50. The template's Cells polygon spans
+    // FSC-A 10..90 (event 0); the file tailored it to 40..120 (event 1).
+    const before = template();
+    const copy = lockedCopy(before);
+    const cellsId = popNamed(copy, "Cells").gate_refs[0].gate_id;
+    const tailoredCopy: StoredHierarchy = { ...copy, gates: { ...copy.gates, [cellsId]: poly(cellsId, "Cells", "FSC-A", "SSC-A", 30) } };
+    const after: TemplateTree = structuredClone(before);
+    after.populations["p-cells"].name = "Live cells";
+    after.gates.cells.name = "Live cells";
+    const synced = syncLockedCopy(tailoredCopy, before, after)!;
+    expect(gateNamed(synced, "Live cells").gate_id).toBe(cellsId);
+    expect(verts(gateNamed(synced, "Live cells"))[0]).toEqual([40, 10]);
+    const d1: FcsFile = {
+      version: "FCS3.1", nEvents: 2, instrument: "flow", keywords: {}, spillover: null,
+      channels: ["FSC-A", "SSC-A", "FSC-H"].map((name, index) => ({ index, name, marker: null, bits: 32, range: 262144 })),
+      columns: [[20, 100], [50, 50], [50, 50]].map((v) => Float32Array.from(v)),
+    };
+    const held = (h: StoredHierarchy | TemplateTree, name: string) => {
+      const { masks } = applyGatingStrategy(h.gates, structuredClone(h.populations), h.root_population_id!, new Sample(d1).gateAssayData());
+      return [...masks[popNamed(h, name).population_id]].flatMap((m, i) => (m ? [i] : []));
+    };
+    expect(held(after, "Live cells")).toEqual([0]);
+    expect(held(synced, "Live cells")).toEqual([1]);
+    // A gate moved onto other channels is another gate: the copy takes the template's.
+    const moved: TemplateTree = structuredClone(before);
+    moved.gates.cells = poly("cells", "Cells", "FSC-H", "SSC-A", 0);
+    expect(verts(gateNamed(syncLockedCopy(tailoredCopy, before, moved)!, "Cells"))[0]).toEqual([10, 10]);
   });
 
   it("leaves a copy alone when it was already out of step, and when nothing would change", () => {

@@ -7,7 +7,6 @@
 
 import { cellBoxStats, type CellValuesModel } from "../engine/cellValuesModel";
 import type { ProportionsModel } from "../engine/proportionsModel";
-import { perUnitProps } from "../engine/proportions";
 import type { ProportionsSettings } from "../engine/proportionsSettings";
 import { significantNumber } from "./compensationUiFormat";
 import { csvText } from "./StatsTab";
@@ -15,8 +14,8 @@ import { statisticChartFrame, statisticPoints } from "./StatisticChart";
 import type { CellReplicates, PlottingLevels } from "./CellValuesChart";
 import { PROPORTIONS_NO_FACTOR, PROPORTIONS_SAMPLE_FACTOR } from "../engine/proportionsSettings";
 import { columnValueOrder } from "../engine/levelOrder";
-import type { ComparisonOptions, GroupChangeTest, PanelComparison, PanelOverallTest, PanelTests } from "./chart/chartComparisons";
-import { proportionPanelTests } from "./ProportionsChart";
+import type { ChartChange, ComparisonOptions, GroupChangeTest, PanelComparison, PanelOverallTest, PanelTests } from "./chart/chartComparisons";
+import { chartUnitRows, proportionPanelTests } from "./ProportionsChart";
 import { cellPanels, cellReplicateFrame } from "./CellValuesChart";
 
 /** Headers for the chart's factors: the metadata column's name, "File" or "Sample ID". */
@@ -102,7 +101,9 @@ function rankIn(values: Iterable<string>, levels?: readonly string[]): (value: s
  * root population ("Total events") and the whole count over it. Where a replicate unit pools
  * files, the rows are still per file, and a last column gives the unit's value as the boxplot,
  * bars or points draw it: the unit's files pooled (their whole counts over their totals), which is
- * not the mean of the files' whole percents.
+ * not the mean of the files' whole percents. With a change from a baseline group, that column is the
+ * unit's change from its own value in the baseline, as the chart draws it, and is empty in the
+ * baseline group's rows and for a unit with no value there.
  */
 export function proportionsDataTable(
   model: ProportionsModel,
@@ -114,8 +115,11 @@ export function proportionsDataTable(
   value: ProportionsSettings["proportionValue"] = "parent",
   /** A boxplot's, bars' or points' tests, with pairwise comparisons or a paired test: a second block. */
   tests?: ComparisonOptions,
+  /** The chart's change from a baseline group, drawn with the tests on or off. */
+  change?: ChartChange | null,
 ): PlottingDataTable {
   const ofTotal = value === "total";
+  const drawnChange = change ?? tests?.change ?? null;
   const header = [
     "File",
     titles.unit && !unitIsFile ? titles.unit : "Unit",
@@ -128,10 +132,10 @@ export function proportionsDataTable(
     "Whole count",
     "Whole percent (boxplot)",
     ...(ofTotal ? ["Total events", "Whole percent of total"] : []),
-    ...(unitIsFile ? [] : [value === "count" ? "Unit count (boxplot)" : value === "total" ? "Unit percent of total (boxplot)" : "Unit percent (boxplot)"]),
+    ...(unitIsFile ? [] : [unitValueTitle(value, drawnChange)]),
   ];
-  // Each unit's pooled share as the boxplot draws it (perUnitProps), by unit, group and facet.
-  const unitShares = new Map<string, number[]>(unitIsFile ? [] : perUnitProps(model.perSample, model.catLevels.length, value).map((unit): [string, number[]] => [[unit.unit, unit.group, unit.facet ?? ""].join("\0"), unit.shares]));
+  // Each unit's pooled share, or its change from the baseline, as the boxplot draws it (chartUnitRows), by unit, group and facet.
+  const unitShares = new Map<string, number[]>(unitIsFile ? [] : chartUnitRows(model.perSample, model.catLevels.length, value, drawnChange).map((unit): [string, number[]] => [[unit.unit, unit.group, unit.facet ?? ""].join("\0"), unit.shares]));
   const facetRank = rankIn(model.perSample.map((row) => row.facet ?? ""), order.facets);
   const groupRank = rankIn(model.perSample.map((row) => row.group), order.groups);
   const perSample = [...model.perSample].sort((a, b) => facetRank(a.facet ?? "") - facetRank(b.facet ?? "") || groupRank(a.group) - groupRank(b.group));
@@ -156,7 +160,7 @@ export function proportionsDataTable(
       ...(ofTotal
         ? [row.totalCount ?? "", drawn && row.totalCount ? number(((row.popCounts?.[cat] ?? row.catCounts[cat] ?? 0) / row.totalCount) * 100) : ""]
         : []),
-      ...(unitIsFile ? [] : [unitValue(unitShares.get([row.unit, row.group, row.facet ?? ""].join("\0"))?.[cat], value)]),
+      ...(unitIsFile ? [] : [unitValue(unitShares.get([row.unit, row.group, row.facet ?? ""].join("\0"))?.[cat], value, drawnChange)]),
       ];
     });
   });
@@ -176,9 +180,17 @@ export function proportionsDataTable(
   return { ...table, comparisons: comparisonsDataTable(panels, model.hasFacet, titles.facet) };
 }
 
-/** A unit's pooled share as the boxplot draws it: a percentage, or events; empty where the unit draws none. */
-function unitValue(share: number | undefined, value: ProportionsSettings["proportionValue"]): string | number {
+/** The unit column's title: the unit's value as the boxplot draws it, or its change from the baseline. */
+function unitValueTitle(value: ProportionsSettings["proportionValue"], change: ChartChange | null): string {
+  if (change?.kind === "log2ratio") return `Unit log2 ratio to ${change.group} (boxplot)`;
+  if (change) return `Unit change from ${change.group}${value === "count" ? " in count" : value === "total" ? " in percent of total, percentage points" : " in percent, percentage points"} (boxplot)`;
+  return value === "count" ? "Unit count (boxplot)" : value === "total" ? "Unit percent of total (boxplot)" : "Unit percent (boxplot)";
+}
+
+/** A unit's pooled share, or its change, as the boxplot draws it: a percentage (points), events, or a log2 ratio; empty where the unit draws none. */
+function unitValue(share: number | undefined, value: ProportionsSettings["proportionValue"], change: ChartChange | null): string | number {
   if (share === undefined || !Number.isFinite(share)) return "";
+  if (change?.kind === "log2ratio") return number(share);
   return value === "count" ? share : number(share * 100);
 }
 

@@ -162,3 +162,44 @@ describe("PanelTab titration review", () => {
     expect(button()).toBeUndefined();
   });
 });
+
+describe("PanelTab display-name field keys", () => {
+  const render = (onRename: (key: string, label: string) => void) =>
+    act(() => root.render(
+      <I18nProvider>
+        <PanelTab sample={sample} onRename={onRename} onRenameMany={vi.fn()} onResetAll={vi.fn()} labelMode="marker" onLabelModeChange={vi.fn()} />
+      </I18nProvider>,
+    ));
+  // The CD3 row: the first renamable channel.
+  const field = () => host.querySelectorAll<HTMLInputElement>(".gl-panel-input")[1];
+  const type = (value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), value);
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const key = (name: string) => act(() => { field().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true })); });
+
+  it("Escape discards the typed name and shows the current one again (CORE-3)", () => {
+    const onRename = vi.fn();
+    render(onRename);
+    act(() => field().focus());
+    type("CD4_positive");
+    key("Escape");
+    expect(onRename).not.toHaveBeenCalled();
+    expect(field().value).toBe("CD3");
+    expect(document.activeElement).not.toBe(field());
+  });
+
+  it("Enter and leaving the field still apply the typed name", () => {
+    const onRename = vi.fn();
+    render(onRename);
+    act(() => field().focus());
+    type("CD4_positive");
+    key("Enter");
+    expect(onRename).toHaveBeenCalledWith("CD3", "CD4_positive");
+    act(() => field().focus());
+    type("T cells");
+    act(() => field().blur());
+    expect(onRename).toHaveBeenLastCalledWith("CD3", "T cells");
+    expect(onRename).toHaveBeenCalledTimes(2);
+  });
+});

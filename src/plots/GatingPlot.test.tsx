@@ -476,6 +476,43 @@ describe("GatingPlot render lifecycle", () => {
     );
   });
 
+  it("holds a dragged gate over a payload of the same gate revision, and lets go at a later revision the store reshaped", () => {
+    const item = mountPlot();
+    const original: [number, number][] = [[1, 1], [3, 1], [3, 3], [1, 3]];
+    const moved: [number, number][] = [[5, 4], [7, 4], [7, 6], [5, 6]];
+    // The store keeps the move but in another vertex order (a reshaped rectangle): no exact match.
+    const reshaped: [number, number][] = [[5, 4], [5, 6], [7, 6], [7, 4]];
+    const onGateEdit = vi.fn();
+    const renderAt = (gateVersion: number, vertices: [number, number][]) => (
+      <GatingPlot
+        payload={{ points: [1], gates: [{ gate_id: "gate-1", vertices }] }}
+        interactionToken="sample-a"
+        gateVersion={gateVersion}
+        onGateEdit={onGateEdit}
+      />
+    );
+
+    act(() => item.root.render(renderAt(3, original)));
+    flush();
+    plot.clearPendingEdit.mockClear();
+    plot.render.mockClear();
+    act(() => plotBus.emit("gate_edit", { gate_id: "gate-1", vertices: moved, seq: 120 }));
+    expect(onGateEdit).toHaveBeenCalledTimes(1);
+
+    // Another payload of the same revision (a selection, say) is from before the edit: held.
+    act(() => item.root.render(renderAt(3, original)));
+    flush();
+    expect(plot.clearPendingEdit).not.toHaveBeenCalled();
+
+    // The edit's revision, its geometry reshaped by the store: let go before that render.
+    act(() => item.root.render(renderAt(4, reshaped)));
+    flush();
+    expect(plot.clearPendingEdit).toHaveBeenCalledTimes(1);
+    expect(plot.clearPendingEdit).toHaveBeenCalledWith("gate-1", 120);
+    expect(plot.clearPendingEdit.mock.invocationCallOrder[0]).toBeLessThan(plot.render.mock.invocationCallOrder.at(-1)!);
+    expect(plot.render.mock.calls.at(-1)![0]).toMatchObject({ gates: [{ gate_id: "gate-1", vertices: reshaped }] });
+  });
+
   it("clears singleton renderer state when unmounted with a pending gate edit", () => {
     const item = mountPlot();
     const vertices: [number, number][] = [[1, 1], [3, 1], [2, 3]];

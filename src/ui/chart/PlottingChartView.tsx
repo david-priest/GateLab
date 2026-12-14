@@ -47,6 +47,7 @@ export function PlottingChartView({
   groupLevels,
   facetLevels,
   unitLevels,
+  unitLabel,
   fonts,
   xAxisFrame,
   statisticAxis,
@@ -77,6 +78,8 @@ export function PlottingChartView({
   groupLevels?: readonly string[];
   facetLevels?: readonly string[];
   unitLevels?: readonly string[];
+  /** A proportion chart's name of a replicate unit that is a file (its id): its file name. */
+  unitLabel?: (unit: string) => string;
   fonts: { tick: number; axis: number; legend: number; title?: number };
   /** A per-cell chart's value axis. */
   xAxisFrame?: ChartAxisFrame | null;
@@ -218,6 +221,8 @@ export function PlottingChartView({
       categoryKeys={categoryKeys}
       barCounts={isCompositionChart(settings.plotType) && !!settings.barCounts}
       countFloor={settings.countFloor}
+      unitLevels={unitLevels}
+      unitLabel={unitLabel}
       unitTitle={proportionsFactorTitle(settings.unitSel)}
     />
   );

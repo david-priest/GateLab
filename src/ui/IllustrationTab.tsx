@@ -53,7 +53,7 @@ import {
   styledFigurePlot,
   colourFigureSummaries,
 } from "./FigureGrid";
-import { useFigureSources } from "./useFigureSources";
+import { releaseFigureMemory, useFigureSources } from "./useFigureSources";
 import { buildFigureChartPanel, type FigureChartData } from "./figureChartData";
 import { applyFigureChartStyle, figureStatisticAxes } from "./FigureChartPanel";
 import { defaultCellChannel } from "./PlottingTab";
@@ -68,6 +68,7 @@ import type { PanelPage } from "./layoutHandoff/everyPage";
 import { useEveryPageMenu } from "./layoutHandoff/useEveryPageMenu";
 import { NO_TITLE } from "../engine/layoutTitle";
 import { figureChartRecipe, figureLayoutRecipes } from "./figureLayoutRecipes";
+import { figurePopulationNamesKey, withCurrentPopulationNames } from "./figurePopulationNames";
 import { headOverlaidPopulations } from "./overlayHeading";
 
 /** The placeholder a Layout text block reads for a figure dimension's heading, or null for one it cannot (a page). */
@@ -79,7 +80,7 @@ function headingTemplate(dimension: FigureDimension): string | null {
   if (dimension.startsWith("popmeta:")) return `{popmeta:${dimension.slice("popmeta:".length)}}`;
   return null;
 }
-import { useFigurePanels } from "./useFigurePanels";
+import { isNotComputed, useFigurePanels } from "./useFigurePanels";
 import { OrderList } from "./OrderList";
 import { populationTreeOrder } from "../engine/populations";
 import { fileListOrder } from "../engine/levelOrder";
@@ -236,9 +237,15 @@ export function IllustrationTab({
   const ink = useGateInk();
   // Following the workspace's figure style, its text sizes and histogram line width give way to it.
   const { style: figureStyleShared, setStyle: setFigureStyleShared } = useFigureStyle();
+  // The figure names its populations as their trees name them now, so a rename on the Gating tab
+  // reaches the headings, legends and lists; rebuilt only when a name changes.
+  const populationNames = figurePopulationNamesKey(storedConfig.figure, trees);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const namedFigure = useMemo(() => withCurrentPopulationNames(storedConfig.figure, trees), [storedConfig.figure, populationNames]);
   const config = useMemo<IllustrationConfig>(
     () => ({
       ...storedConfig,
+      figure: namedFigure,
       pubStyle: !ink.coloured,
       gateLineWidth: ink.lineWidth,
       labelBackground: ink.labelBackground,
@@ -246,7 +253,7 @@ export function IllustrationTab({
         ? { fontTick: figureStyleShared.fontTick, fontAxis: figureStyleShared.fontAxis, fontTitle: figureStyleShared.fontTitle, fontGate: figureStyleShared.fontGate, histLineWidth: figureStyleShared.histLineWidth }
         : {}),
     }),
-    [storedConfig, ink.coloured, ink.lineWidth, ink.labelBackground, figureStyleShared],
+    [storedConfig, namedFigure, ink.coloured, ink.lineWidth, ink.labelBackground, figureStyleShared],
   );
   const figure = config.figure!;
   const [showQcSheets, setShowQcSheets] = useState(false);
@@ -445,7 +452,30 @@ export function IllustrationTab({
     globalScales ?? {},
     refreshTick,
     state,
+    prepared.failed,
   );
+  // Retry: the files that could not be prepared are prepared again (the others come from the
+  // cache), or else the panels that could not be computed are built again; memory GateLab can
+  // rebuild is let go first.
+  const notComputed = Object.values(built.data).filter(isNotComputed).length;
+  const failedFiles = Object.keys(prepared.failed).length;
+  const retryNotComputed = () => {
+    // Kept: the channels the figure draws, every gate's channels (their masks are keyed by those
+    // columns) and the Gating tab's axes; every other channel's display column is made again
+    // from the same raw values when next read.
+    const keep = new Set<string>([defaultX, defaultY, ...Object.keys(figure.transforms)]);
+    for (const plot of figure.plots)
+      for (const key of [plot.x, plot.y, ...(plot.type === "heatmap" ? heatmapChannels(plot) : plot.type === "histogram" ? histogramChannels(plot) : plot.type === "biplot" ? biplotChannelPairs(plot).flatMap((pair) => [pair.x, pair.y]) : [])])
+        if (key) keep.add(key);
+    for (const tree of Object.values(trees))
+      for (const gate of Object.values(tree.gates)) {
+        keep.add(gate.x_channel);
+        if (gate.y_channel) keep.add(gate.y_channel);
+      }
+    releaseFigureMemory(figure.sampleIds, samples, keep);
+    if (failedFiles) prepared.retry();
+    else built.retry();
+  };
   const panelData = useMemo(
     () => (page ? colourFigureSummaries(page, built.data, config) : built.data),
     [page, built.data, config.heatmapScale, config.heatmapPalette],
@@ -955,6 +985,46 @@ export function IllustrationTab({
       ),
     ).entries(),
   ];
+  const channelLabels = new Map(channels);
+  /**
+   * A plot's channels on one axis, to put in order as the populations are under Arrange: a
+   * heatmap's columns, a histogram's panels, a biplot's x or y channels. Shown once there are two.
+   */
+  const channelOrderList = (list: string[], label: string, onReorder: (next: string[]) => void) =>
+    list.length > 1 ? (
+      <div className="gl-figure-channel-order">
+        <span title={t("Click to choose channels (Cmd or Ctrl adds, Shift takes a range), drag them to where they should go, or sort them all at once.")}>
+          {t("Order channels")}
+        </span>
+        <OrderList
+          label={label}
+          items={list}
+          keyOf={(key) => key}
+          labelOf={(key) => channelLabels.get(key) ?? t("{name} (unavailable)", { name: key })}
+          onReorder={(next) => {
+            if (next.join("\u0000") !== list.join("\u0000")) onReorder(next);
+          }}
+          sorts={[
+            {
+              label: t("Data order"),
+              title: t("As the channels stand in the data and in the channel lists"),
+              apply: (items) => {
+                const at = (key: string) => {
+                  const index = channels.findIndex(([option]) => option === key);
+                  return index < 0 ? channels.length : index;
+                };
+                return [...items].sort((a, b) => at(a) - at(b));
+              },
+            },
+            {
+              label: "A→Z",
+              title: "By name",
+              apply: (items) => [...items].sort((a, b) => (channelLabels.get(a) ?? a).localeCompare(channelLabels.get(b) ?? b)),
+            },
+          ]}
+        />
+      </div>
+    ) : null;
   const desiredWidth =
     (page?.columns.length ?? 1) * (figure.panelSize + 16) +
     (page?.rows[0]?.length ?? 0) * 115 +
@@ -1513,7 +1583,7 @@ export function IllustrationTab({
                     const chosen = heatmap ? heatmapChannels(plot) : histogramChannels(plot);
                     return (
                       <div className="gl-figure-heatmap-channels">
-                        <span title={heatmap ? t("Each ticked channel is a column of the heatmap, in the order ticked") : t("Each ticked channel is a histogram of its own, in the order ticked, as a plot would be")}>
+                        <span title={heatmap ? t("Each ticked channel is a column of the heatmap, in the order under Order channels; a channel ticked later joins at the end") : t("Each ticked channel is a histogram of its own, in the order under Order channels, as a plot would be; a channel ticked later joins at the end")}>
                           {t("Channels: {count}", { count: String(chosen.length) })}
                         </span>
                         <ChannelChecklist
@@ -1539,6 +1609,14 @@ export function IllustrationTab({
                             });
                           }}
                         />
+                        {channelOrderList(
+                          chosen,
+                          t("Channel order · {name}", { name: plot.name }),
+                          (next) =>
+                            editFigure({
+                              plots: figure.plots.map((p) => (p.id === plot.id ? { ...p, x: next[0], channels: next } : p)),
+                            }),
+                        )}
                       </div>
                     );
                   })()}
@@ -1606,6 +1684,11 @@ export function IllustrationTab({
                                   if (next.join("\u0000") !== several.join("\u0000")) setAxis(next);
                                 }}
                               />
+                              {channelOrderList(
+                                several,
+                                t("{axis} channel order · {name}", { axis: axis.toUpperCase(), name: plot.name }),
+                                setAxis,
+                              )}
                             </details>
                           )}
                         </div>
@@ -2684,9 +2767,22 @@ export function IllustrationTab({
               </select>
             </label>
           </div>
-          {(layout.error || prepared.error || built.error || exportError) && (
+          {(layout.error || exportError) && (
             <div className="gl-figure-warning" role="alert">
-              {layout.error || prepared.error || built.error || exportError}
+              {layout.error || exportError}
+            </div>
+          )}
+          {!layout.error && !pending && (failedFiles > 0 || notComputed > 0) && (
+            <div className="gl-figure-warning gl-figure-retry" role="alert">
+              <span>
+                {failedFiles
+                  ? t("{count} of the figure's files could not be prepared, so {panels} panels were not computed: {error}", { count: String(failedFiles), panels: String(notComputed), error: prepared.error ?? "" })
+                  : t("{panels} panels were not computed: {error}", { panels: String(notComputed), error: (built.error ?? "").replace(/^Not computed: /, "") })}
+              </span>
+              <button type="button" disabled={exporting} onClick={retryNotComputed}>
+                {t("Retry")}
+              </button>
+              <small>{t("Retry lets go of memory GateLab can rebuild, then tries the panels that were not computed again. Closing other browser tabs or files frees more.")}</small>
             </div>
           )}
           {figure.composition !== "separate" && (

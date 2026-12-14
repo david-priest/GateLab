@@ -509,17 +509,94 @@ function solveCytofNnlsEventQr(
 interface CytofCoordinateWorkspace {
   readonly linear: Float64Array;
   readonly gramTimesOutput: Float64Array;
+  readonly kernel: CytofCoordinateKernel;
 }
 
-function createCytofCoordinateWorkspace(count: number): CytofCoordinateWorkspace {
+/**
+ * The plan's A and AᵀA as flat Float64Arrays holding only their non-zero entries, for the
+ * per-event coordinate kernel. Reading the plan's frozen nested arrays was most of the solve's
+ * time. Per source column, the non-zero entries keep their original order, so every remaining
+ * multiplication and addition happens in the same order on the same values. Leaving out a zero
+ * term changes no result: the sums start at +0, a sum that starts at +0 never becomes -0, and
+ * x + (±0) === x for every other x. The terms left out are ±0 because the measured values are
+ * checked finite before the linear term, and an update whose step is not finite uses the full
+ * column (0 × ∞ is NaN, as before).
+ */
+interface CytofCoordinateKernel {
+  /** gram[source][source]. */
+  readonly diagonal: Float64Array;
+  /** Entries gramStart[source] .. gramStart[source + 1] - 1 of gramTargets/gramValues. */
+  readonly gramStart: Int32Array;
+  /** Targets with gram[target][source] !== 0, in increasing order. */
+  readonly gramTargets: Int32Array;
+  readonly gramValues: Float64Array;
+  /** Entries designStart[source] .. designStart[source + 1] - 1 of designReceivers/designValues. */
+  readonly designStart: Int32Array;
+  /** Receivers with design[receiver][source] !== 0, in increasing order. */
+  readonly designReceivers: Int32Array;
+  readonly designValues: Float64Array;
+}
+
+const cytofCoordinateKernels = new WeakMap<CytofNnlsPlan, CytofCoordinateKernel>();
+
+/** Built once per plan; a plan's matrices are frozen, so the copy cannot go stale. */
+function cytofCoordinateKernel(plan: CytofNnlsPlan): CytofCoordinateKernel {
+  const cached = cytofCoordinateKernels.get(plan);
+  if (cached) return cached;
+  const count = plan.channels.length;
+  const diagonal = new Float64Array(count);
+  const gramStart = new Int32Array(count + 1);
+  const designStart = new Int32Array(count + 1);
+  const gramTargets: number[] = [];
+  const gramValues: number[] = [];
+  const designReceivers: number[] = [];
+  const designValues: number[] = [];
+  for (let source = 0; source < count; source++) {
+    diagonal[source] = plan.gram[source][source];
+    gramStart[source] = gramTargets.length;
+    for (let target = 0; target < count; target++) {
+      const value = plan.gram[target][source];
+      if (value !== 0) {
+        gramTargets.push(target);
+        gramValues.push(value);
+      }
+    }
+    designStart[source] = designReceivers.length;
+    for (let receiver = 0; receiver < count; receiver++) {
+      const value = plan.design[receiver][source];
+      if (value !== 0) {
+        designReceivers.push(receiver);
+        designValues.push(value);
+      }
+    }
+  }
+  gramStart[count] = gramTargets.length;
+  designStart[count] = designReceivers.length;
+  const kernel: CytofCoordinateKernel = {
+    diagonal,
+    gramStart,
+    gramTargets: Int32Array.from(gramTargets),
+    gramValues: Float64Array.from(gramValues),
+    designStart,
+    designReceivers: Int32Array.from(designReceivers),
+    designValues: Float64Array.from(designValues),
+  };
+  cytofCoordinateKernels.set(plan, kernel);
+  return kernel;
+}
+
+function createCytofCoordinateWorkspace(plan: CytofNnlsPlan): CytofCoordinateWorkspace {
+  const count = plan.channels.length;
   return {
     linear: new Float64Array(count),
     gramTimesOutput: new Float64Array(count),
+    kernel: cytofCoordinateKernel(plan),
   };
 }
 
 function updateCytofCoordinate(
   plan: CytofNnlsPlan,
+  kernel: CytofCoordinateKernel,
   source: number,
   zeroThreshold: number,
   output: Float64Array,
@@ -527,13 +604,20 @@ function updateCytofCoordinate(
   gramTimesOutput: Float64Array,
 ): void {
   let next = output[source] +
-    (linear[source] - gramTimesOutput[source]) / plan.gram[source][source];
+    (linear[source] - gramTimesOutput[source]) / kernel.diagonal[source];
   if (next <= zeroThreshold) next = 0;
   const delta = next - output[source];
   if (delta === 0) return;
   output[source] = next;
-  for (let target = 0; target < output.length; target++) {
-    gramTimesOutput[target] += plan.gram[target][source] * delta;
+  if (!Number.isFinite(delta)) {
+    for (let target = 0; target < output.length; target++) {
+      gramTimesOutput[target] += plan.gram[target][source] * delta;
+    }
+    return;
+  }
+  const { gramTargets, gramValues } = kernel;
+  for (let entry = kernel.gramStart[source], end = kernel.gramStart[source + 1]; entry < end; entry++) {
+    gramTimesOutput[gramTargets[entry]] += gramValues[entry] * delta;
   }
 }
 
@@ -643,7 +727,7 @@ function solveCytofNnlsEventWithWorkspace(
     );
   }
 
-  const { linear, gramTimesOutput } = workspace;
+  const { linear, gramTimesOutput, kernel } = workspace;
   gramTimesOutput.fill(0);
   let measuredScale = 1;
   for (let receiver = 0; receiver < count; receiver++) {
@@ -656,8 +740,13 @@ function solveCytofNnlsEventWithWorkspace(
     measuredScale = Math.max(measuredScale, Math.abs(measured[receiver]));
     output[receiver] = 0;
   }
+  const { designStart, designReceivers, designValues } = kernel;
   for (let source = 0; source < count; source++) {
-    linear[source] = dotColumn(plan.design, source, measured);
+    let sum = 0;
+    for (let entry = designStart[source], end = designStart[source + 1]; entry < end; entry++) {
+      sum += designValues[entry] * measured[designReceivers[entry]];
+    }
+    linear[source] = sum;
   }
   const kktThreshold = plan.settings.kktTolerance * measuredScale;
   const zeroThreshold = plan.settings.tolerance * measuredScale;
@@ -673,12 +762,12 @@ function solveCytofNnlsEventWithWorkspace(
   for (let iteration = 1; iteration <= coordinateIterationLimit; iteration++) {
     for (let source = 0; source < count; source++) {
       updateCytofCoordinate(
-        plan, source, zeroThreshold, output, linear, gramTimesOutput,
+        plan, kernel, source, zeroThreshold, output, linear, gramTimesOutput,
       );
     }
     for (let source = count - 1; source >= 0; source--) {
       updateCytofCoordinate(
-        plan, source, zeroThreshold, output, linear, gramTimesOutput,
+        plan, kernel, source, zeroThreshold, output, linear, gramTimesOutput,
       );
     }
 
@@ -771,7 +860,7 @@ export function solveCytofNnlsEvent(
     plan,
     measured,
     output,
-    createCytofCoordinateWorkspace(plan.channels.length),
+    createCytofCoordinateWorkspace(plan),
     true,
     undefined,
   )!;
@@ -825,7 +914,7 @@ export function compensateCytofRange(
   }
   const measured = new Float64Array(count);
   const solved = new Float64Array(count);
-  const workspace = createCytofCoordinateWorkspace(count);
+  const workspace = createCytofCoordinateWorkspace(plan);
   for (let event = inputStart; event < inputEnd; event++) {
     for (let channel = 0; channel < count; channel++) {
       const value = measuredColumns[channel][event];

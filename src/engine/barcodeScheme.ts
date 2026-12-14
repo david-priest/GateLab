@@ -37,7 +37,7 @@ import {
   type QcPopulationTemplate,
 } from "./barcodeTemplate";
 import { populationTreeOrder } from "./populations";
-import { rectangleRule, type RectangleBounds } from "./models";
+import { UNBOUNDED, rectangleRule, type RectangleBounds } from "./models";
 import { transformFromSpec } from "./sample";
 import { exactRawRange, nextRawValue, type RawPrecision } from "./float32Bounds";
 import { transformPhrase } from "./gateSpaceBadge";
@@ -741,7 +741,10 @@ export interface BarcodeBuildOptions {
   qc?: boolean;
   /** Loaded channels, for resolving the QC gates' channel names. */
   channels?: BarcodeChannelLike[];
-  /** Raw min/max per channel key, for gates whose x spans the sample (Time). */
+  /**
+   * Raw min/max per channel key, for a gate axis that spans the sample ("x full", the Time axis,
+   * or "y full"). A full axis without one spans every value, unbounded.
+   */
   ranges?: Record<string, [number, number]>;
   /**
    * Gates the workspace already holds. A gate with the same name on the same two channels is
@@ -814,6 +817,7 @@ function qcGateFromDeclaration(g: GateDeclaration): QcGateTemplate {
     ...(g.cofactors ? { cofactors: g.cofactors } : {}),
     vertices: g.vertices.map(([x, y]) => [x, y] as Vertex),
     ...(g.xFull ? { xFull: true } : {}),
+    ...(g.yFull ? { yFull: true } : {}),
     ...(g.gate_type === "rectangle" && g.bounds ? { bounds: g.bounds } : {}),
   };
 }
@@ -973,7 +977,7 @@ export function buildBarcodeGating(
           placed.push({ name: g.name, x, y });
           continue;
         }
-        const gate = qcGateFor(g, x, y, cofactor, options.ranges?.[x]);
+        const gate = qcGateFor(g, x, y, cofactor, options.ranges);
         gate.color = QC_COLORS[qcColor++ % QC_COLORS.length];
         gates[gate.gate_id] = gate;
         gate_order.push(gate.gate_id);
@@ -1069,17 +1073,24 @@ export function buildBarcodeGating(
         byState[key] = g.gate_id;
       }
     } else {
-      // One barcode axis, one display axis: two rectangles split at the boundary, spanning the
-      // display axis, so the display axis contributes nothing to membership.
+      // One barcode axis, one display axis: two bands spanning the display axis, so the display
+      // axis contributes nothing to membership. On the barcode axis each band spans its state's
+      // extent in the template, which leaves the gap between the states the two-barcode planes
+      // leave (1.5 to 1.8 in the default). Split at the boundary itself, the bands shared an
+      // edge, and an event on it, which a polygon holds, went to both samples. A band never
+      // reaches past the boundary, so a template whose states overlap is split there as before.
       const barcodeIsX = plane.xIsBarcode;
       const label = barcodeIsX ? xName : yName;
       const [dLo, dHi] = template.displayRange;
       const b = template.boundary;
-      const negLo = Math.min(...template.states["--"].map((v) => v[barcodeIsX ? 0 : 1]));
-      const posHi = Math.max(...template.states[barcodeIsX ? "+-" : "-+"].map((v) => v[barcodeIsX ? 0 : 1]));
+      const onAxis = (key: BarcodeStateKey) => template.states[key].map((v) => v[barcodeIsX ? 0 : 1]);
+      const negLo = Math.min(...onAxis("--"));
+      const negHi = Math.min(Math.max(...onAxis("--")), b);
+      const posLo = Math.max(Math.min(...onAxis(barcodeIsX ? "+-" : "-+")), b);
+      const posHi = Math.max(...onAxis(barcodeIsX ? "+-" : "-+"));
       for (const [key, lo, hi, color] of [
-        ["-", negLo, b, STATE_COLORS["--"]],
-        ["+", b, posHi, STATE_COLORS[barcodeIsX ? "+-" : "-+"]],
+        ["-", negLo, negHi, STATE_COLORS["--"]],
+        ["+", posLo, posHi, STATE_COLORS[barcodeIsX ? "+-" : "-+"]],
       ] as const) {
         // An eight-vertex polygon around the band, so its edges can be bent like any other
         // barcode gate; the display axis is spanned in full.
@@ -1190,31 +1201,55 @@ function qcGateFor(
   x: string,
   y: string,
   cofactor: number,
-  xRange: [number, number] | undefined,
+  ranges: Record<string, [number, number]> | undefined,
 ): PolyRectGate {
-  // Coordinates written at another cofactor are rescaled to this sample's: the same raw values.
-  // A rectangle too, as every file before 2026-09 was read. "Save hierarchy CSV" therefore never
+  // A rectangle's coordinates written at another cofactor are rescaled to this sample's: the
+  // same raw values, as every file before 2026-09 was read. "Save hierarchy CSV" therefore never
   // writes a rectangle at a cofactor other than the file's own; it writes that one in raw values,
   // which bring it back holding the same events (exportHierarchyCsv).
+  // A polygon is kept at the cofactor it was written at instead, its transform naming that
+  // cofactor: its edges are straight in that arcsinh, and rescaling each vertex to another bent
+  // every slanted edge, so events beside it changed sides.
+  const keepsWritten = g.gate_type === "polygon";
   const rescale = (axis: "x" | "y"): ((v: number) => number) => {
     const written = g.cofactors?.[axis];
-    if (g.space !== "display" || (g.transforms?.[axis] ?? "asinh") !== "asinh" || written === undefined || written === cofactor) return (v) => v;
+    if (keepsWritten || g.space !== "display" || (g.transforms?.[axis] ?? "asinh") !== "asinh" || written === undefined || written === cofactor) return (v) => v;
     return (v) => Math.asinh((Math.sinh(v) * written) / cofactor);
   };
   const rx = rescale("x");
   const ry = rescale("y");
   let vertices: Vertex[] = g.vertices.map(([vx, vy]) => [rx(vx), ry(vy)]);
-  if (g.xFull) {
-    const xs = vertices.map((v) => v[0]);
-    const xMin = Math.min(...xs);
-    const xMax = Math.max(...xs);
-    const [lo, hi] = xRange ?? [xMin, xMax];
-    // Stretch 2% beyond the data so the first and last events sit inside the box.
-    const pad = (hi - lo) * 0.02;
-    vertices = vertices.map(([vx, vy]) => [vx <= xMin ? lo - pad : vx >= xMax ? hi + pad : vx, vy]);
-  }
+  // A full axis ("x full", "y full") spans the sample's range of its channel, measured raw and
+  // brought into the axis's units. Without a measured range it spans every value: the vertices it
+  // was written with are a placeholder (0..1), and stretching them held almost nothing.
+  const full = (k: 0 | 1, channel: string): void => {
+    const axis = k === 0 ? "x" : "y";
+    const vs = vertices.map((v) => v[k]);
+    const vMin = Math.min(...vs);
+    const vMax = Math.max(...vs);
+    const range = ranges?.[channel];
+    const inUnits = (v: number): number =>
+      g.space === "display" && (g.transforms?.[axis] ?? "asinh") === "asinh" ? Math.asinh(v / cofactor) : v;
+    let lo = -UNBOUNDED;
+    let hi = UNBOUNDED;
+    if (range) {
+      const [a, b] = [inUnits(range[0]), inUnits(range[1])];
+      // Stretch 2% beyond the data so the first and last events sit inside the box.
+      const pad = (b - a) * 0.02;
+      [lo, hi] = [a - pad, b + pad];
+    }
+    vertices = vertices.map((v) => {
+      const out: Vertex = [v[0], v[1]];
+      out[k] = v[k] <= vMin ? lo : v[k] >= vMax ? hi : v[k];
+      return out;
+    });
+  };
+  if (g.xFull) full(0, x);
+  if (g.yFull) full(1, y);
   const display = g.space === "display";
-  const spec = (kind: "identity" | "asinh") => (kind === "identity" ? { kind: "identity" as const } : { kind: "asinh" as const, cofactor });
+  const spec = (kind: "identity" | "asinh", axis: "x" | "y") => (kind === "identity"
+    ? { kind: "identity" as const }
+    : { kind: "asinh" as const, cofactor: keepsWritten ? g.cofactors?.[axis] ?? cofactor : cofactor });
   return {
     gate_id: crypto.randomUUID(),
     name: g.name,
@@ -1225,7 +1260,7 @@ function qcGateFor(
     color: "#999999",
     label_offset: null,
     ...(display
-      ? { space: "display" as const, transforms: { [x]: spec(g.transforms?.x ?? "asinh"), [y]: spec(g.transforms?.y ?? "asinh") } }
+      ? { space: "display" as const, transforms: { [x]: spec(g.transforms?.x ?? "asinh", "x"), [y]: spec(g.transforms?.y ?? "asinh", "y") } }
       : { space: "raw" as const }),
     // A template rectangle without a rule is closed, as it always was (models.ts, RectangleBounds).
     ...(g.gate_type === "rectangle" ? { bounds: g.bounds ?? "closed" } : {}),
@@ -1316,6 +1351,7 @@ export function exportBarcodeScheme(
   const notes: string[] = [];
   const partial: string[] = [];
   const rows: { name: string; file: string; meta: Record<string, string>; states: Record<string, "1" | "0"> }[] = [];
+  const rowPopulationIds: string[] = [];
   const order = rootPopulationId ? populationTreeOrder(populations, rootPopulationId).map((r) => r.popId) : Object.keys(populations);
   for (const id of order) {
     const pop = populations[id];
@@ -1333,8 +1369,28 @@ export function exportBarcodeScheme(
     delete meta.file_name;
     delete meta.name;
     rows.push({ name: pop.name, file, meta, states });
+    rowPopulationIds.push(id);
   }
   if (partial.length) notes.push(`Left out ${partial.length} population(s) that use some but not all planes: ${partial.slice(0, 6).join(", ")}${partial.length > 6 ? ", …" : ""}.`);
+  // The file carries the sample rows and the QC chain above them (learned.template.qc, the path
+  // from the root to the samples' parent) and nothing else: a population drawn beneath a sample,
+  // or beside the chain, is not written, and is named here rather than lost without a word.
+  const rowIds = new Set(rowPopulationIds);
+  const qcNames = new Set(learned.qcNames);
+  const chainIds = new Set<string>();
+  for (const rowId of rowIds) {
+    let up = populations[rowId]?.parent_id ?? null;
+    while (up && up !== rootPopulationId && !chainIds.has(up)) {
+      if (populations[up] && qcNames.has(populations[up].name)) chainIds.add(up);
+      up = populations[up]?.parent_id ?? null;
+    }
+  }
+  const partialNames = new Set(partial);
+  const notCarried = order.filter((id) => {
+    const pop = populations[id];
+    return pop && id !== rootPopulationId && !rowIds.has(id) && !chainIds.has(id) && !partialNames.has(pop.name);
+  }).map((id) => populations[id].name);
+  if (notCarried.length) notes.push(`Left out ${notCarried.length} population(s) the scheme cannot carry, as it holds only the sample rows and the QC populations above them: ${notCarried.join(", ")}.`);
   const metaColumns = [...new Set(rows.flatMap((r) => Object.keys(r.meta)))].filter(
     (c) => !RESERVED_EXPORT_COLUMNS.has(c.toLowerCase()) && !channels.some((ch) => label(ch) === c),
   );
@@ -1433,7 +1489,8 @@ export interface HierarchyCsvOptions {
  * for a gate drawn before the per-gate field existed. What the grammar cannot carry, a quadrant
  * or ellipse gate or a polygon on a display transform it cannot name, is left out and listed in
  * the notes and in the file's header; a rectangle on such a transform is written in raw units,
- * which is exact.
+ * which is exact. A population referring to such a gate is left out with everything beneath it,
+ * since its line without the reference would hold other events.
  */
 export function exportHierarchyCsv(
   gates: Gate[],
@@ -1526,41 +1583,49 @@ export function exportHierarchyCsv(
   const order = rootPopulationId ? populationTreeOrder(populations, rootPopulationId).map((r) => r.popId) : Object.keys(populations);
   const populationLines: string[] = [];
   let nPopulations = 0;
-  /** A population left out for combining its gates with OR, and each beneath it: by id, that population's name. */
-  const orLeftOut = new Map<string, string>();
+  /**
+   * A population left out, and each beneath it: by id, the name of the population left out. A
+   * line beneath it would name a parent the file does not declare, and the reader puts such a
+   * line under the population before it in the file, another branch (buildBarcodeGating).
+   */
+  const leftOut = new Map<string, string>();
   for (const id of order) {
     const pop = populations[id];
     if (!pop || id === rootPopulationId) continue;
     const parentName = pop.parent_id ? populations[pop.parent_id]?.name ?? "All Events" : "All Events";
-    // A "# population:" line has one operator: the gates it lists are all required. A population
-    // combining gates with OR -- a complemented intersection, NOT (A AND B), is held as "not A OR
-    // not B" -- read back as the AND of them, with no word on either side. It is left out, and so
-    // is each population beneath it, whose line would name a parent the file does not declare.
-    const above = pop.parent_id ? orLeftOut.get(pop.parent_id) : undefined;
+    const above = pop.parent_id ? leftOut.get(pop.parent_id) : undefined;
     if (above !== undefined) {
-      orLeftOut.set(id, above);
+      leftOut.set(id, above);
       notes.push(`${pop.name}: it is beneath ${above}, which was left out, so the population is left out.`);
       continue;
     }
+    // A "# population:" line has one operator: the gates it lists are all required. A population
+    // combining gates with OR -- a complemented intersection, NOT (A AND B), is held as "not A OR
+    // not B" -- read back as the AND of them, with no word on either side. It is left out.
     if (pop.gate_logic === "or" && pop.gate_refs.length > 1) {
-      orLeftOut.set(id, pop.name);
+      leftOut.set(id, pop.name);
       notes.push(`${pop.name}: it combines its gates with OR, which a "# population:" line cannot carry (it requires every gate it lists), so the population is left out.`);
       continue;
     }
+    // A reference the file cannot carry (a quadrant, a gate not written) cannot be dropped from
+    // the line either: the AND of the rest holds other events. The population is left out.
     const refs: string[] = [];
+    const unwritten: string[] = [];
     for (const r of pop.gate_refs) {
       const g = gateById.get(r.gate_id);
       if (!g || !written.has(r.gate_id) || r.quadrant != null) {
-        notes.push(`${pop.name}: its reference to ${g?.name ?? r.gate_id} is left out.`);
+        unwritten.push(g ? (r.quadrant != null ? `${g.name} Q${r.quadrant}` : g.name) : r.gate_id);
         continue;
       }
       refs.push(r.include ? g.name : `not ${g.name}`);
     }
-    if (!refs.length && pop.gate_refs.length) {
-      notes.push(`${pop.name}: none of its gates could be written, so the population is left out.`);
+    if (unwritten.length) {
+      leftOut.set(id, pop.name);
+      notes.push(`${pop.name}: its reference to ${unwritten.join(", ")} cannot be written, and the line without it would hold other events, so the population is left out.`);
       continue;
     }
     if (!refs.length) {
+      leftOut.set(id, pop.name);
       notes.push(`${pop.name}: has no gates, so the population is left out.`);
       continue;
     }

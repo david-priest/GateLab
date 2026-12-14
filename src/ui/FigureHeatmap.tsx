@@ -26,6 +26,11 @@ const LEGEND_TEXT = 46;
 /** Roughly the width of a run of text in a sans face: 0.58 em per character. */
 const textWidth = (text: string, fontSize: number): number => text.length * fontSize * 0.58;
 
+const NO_NOTES: Readonly<Record<string, string>> = {};
+
+/** The words a row without a summary shows where its count would be. */
+const rowNoteLabel = (note: string): string => (/^Not computed\b/.test(note) ? "not computed" : "no data");
+
 const formatValue = (v: number): string => {
   if (!Number.isFinite(v)) return "";
   const abs = Math.abs(v);
@@ -38,12 +43,18 @@ export function FigureHeatmap({
   config,
   cellSize,
   svgClassName,
+  rowNotes = NO_NOTES,
 }: {
   matrix: HeatmapMatrix;
   config: IllustrationConfig;
   cellSize: number;
   /** A class on the drawn SVG, for an export that collects its chart's SVGs by class (the Plotting tab's). */
   svgClassName?: string;
+  /**
+   * Rows with no summary, by row key, and why (heatmapRowNotes): the row is hatched and says
+   * "not computed" or "no data" where its count would be, never a count of 0.
+   */
+  rowNotes?: Readonly<Record<string, string>>;
 }) {
   const gradientId = useId().replace(/:/g, "");
   const fontLabel = config.fontAxis || 12;
@@ -97,6 +108,10 @@ export function FigureHeatmap({
               <stop key={i} offset={`${(i / (palette.length - 1)) * 100}%`} stopColor={stop} />
             ))}
           </linearGradient>
+          <pattern id={`${gradientId}-hatch`} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width={6} height={6} fill="#f3f4f6" />
+            <line x1={0} y1={0} x2={0} y2={6} stroke="#cbd5e1" strokeWidth={2} />
+          </pattern>
         </defs>
         {rowDendro && (
           <g className="gl-heatmap-dendrogram-rows" stroke="#334155" strokeWidth={1} fill="none">
@@ -132,12 +147,15 @@ export function FigureHeatmap({
               const colour = colourOf(scaled);
               const x = left + c * cellSize;
               const y = top + r * cellSize;
-              const lines = [row.label, column.label, `${matrix.stat}: ${raw === null ? "no events" : formatValue(raw)}`];
-              if (matrix.scale !== "none" && scaled !== null) lines.push(`scaled: ${formatValue(scaled)}`);
-              lines.push(`events: ${row.count.toLocaleString()}`);
+              const note = rowNotes[row.key];
+              const lines = note
+                ? [row.label, column.label, note]
+                : [row.label, column.label, `${matrix.stat}: ${raw === null ? "no events" : formatValue(raw)}`];
+              if (!note && matrix.scale !== "none" && scaled !== null) lines.push(`scaled: ${formatValue(scaled)}`);
+              if (!note) lines.push(`events: ${row.count.toLocaleString()}`);
               return (
                 <g key={`${row.key}|${column.key}`}>
-                  <rect x={x} y={y} width={cellSize} height={cellSize} fill={colour ? colour.colour : "#e5e7eb"} stroke="#ffffff" strokeWidth={1} />
+                  <rect x={x} y={y} width={cellSize} height={cellSize} fill={colour ? colour.colour : note ? `url(#${gradientId}-hatch)` : "#e5e7eb"} stroke="#ffffff" strokeWidth={1} />
                   <title>{lines.join("\n")}</title>
                   {showValues && raw !== null && (
                     <text
@@ -186,6 +204,14 @@ export function FigureHeatmap({
             {rows.map((row, r) => {
               const barWidth = (row.count / maxCount) * (BARS_WIDTH - 44);
               const y = top + r * cellSize + cellSize * 0.2;
+              const note = rowNotes[row.key];
+              if (note)
+                return (
+                  <text key={row.key} x={barsLeft} y={top + (r + 0.5) * cellSize} dominantBaseline="central" fontStyle="italic" fill="#b45309">
+                    <title>{note}</title>
+                    {rowNoteLabel(note)}
+                  </text>
+                );
               return (
                 <g key={row.key}>
                   <rect x={barsLeft} y={y} width={Math.max(0, barWidth)} height={cellSize * 0.6} fill="#94a3b8" />

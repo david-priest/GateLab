@@ -111,7 +111,9 @@ function channelTransforms(model: Pick<CellValuesModel, "axisSource">): { toMeas
 
 /**
  * A chart of several channels' panels: each channel's panels in turn, keyed and titled with the
- * channel, which the chart's arrangement takes as a dimension. The groups are the first channel's.
+ * channel, which the chart's arrangement takes as a dimension. The groups are the first channel's,
+ * then any a later channel alone holds; with the groups along x, each slot takes its group's
+ * colour among them, so a group keeps one colour in every channel's panels.
  */
 export function channelCellPanels(
   parts: readonly Pick<CellChannelPart, "key" | "label" | "model">[],
@@ -121,9 +123,11 @@ export function channelCellPanels(
   order: PlottingLevels = {},
 ): { panels: CellPanel[]; groups: string[] } {
   const each = parts.map((part) => cellPanels(part.model, xAxis, groupTitle, facetTitle, order));
+  const groups = columnValueOrder(each.flatMap((entry) => entry.groups), order.groups);
+  const tone = (slot: CellPanel["slots"][number]) => (xAxis === "groups" ? { ...slot, colour: groups.indexOf(slot.label) } : slot);
   return {
-    panels: each.flatMap(({ panels }, ci) => panels.map((panel) => ({ ...panel, key: `c${ci}-${panel.key}`, channel: parts[ci].key, title: [panel.title, parts[ci].label].filter(Boolean).join(" · ") }))),
-    groups: each[0]?.groups ?? [],
+    panels: each.flatMap(({ panels }, ci) => panels.map((panel) => ({ ...panel, key: `c${ci}-${panel.key}`, channel: parts[ci].key, title: [panel.title, parts[ci].label].filter(Boolean).join(" · "), slots: panel.slots.map(tone) }))),
+    groups,
   };
 }
 

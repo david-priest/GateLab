@@ -16,6 +16,7 @@ import type { CellImageSource } from "./imageSource";
 import type { ChannelDisplay } from "./imageWallSettings";
 import { NATIVE_HOP } from "./cvwDecode";
 import { useCellImage } from "./useCellImage";
+import { useSourceGeneration } from "./useSourceGeneration";
 
 export interface CellInspectorEntry {
   readonly id: string;
@@ -124,24 +125,27 @@ export function CellInspector({
   const exposure = own?.exposure ?? 1;
   const outline = own?.outline ?? false;
 
-  // The file's measured full scale per channel, from the worker, once per file.
-  const [info, setInfo] = useState<{ id: string; info: SourceInfo | null; error: string | null } | null>(null);
+  // The file's measured full scale per channel, from the worker, once per file and per attachment:
+  // replaced images are another recording, measured again.
+  const generation = useSourceGeneration(service, entry?.id ?? null);
+  const [info, setInfo] = useState<{ id: string; generation: number; info: SourceInfo | null; error: string | null } | null>(null);
   useEffect(() => {
     if (!service || !entry || !images) return;
     const known = service.knownInfo(entry.id);
     if (known) {
-      setInfo({ id: entry.id, info: known, error: null });
+      setInfo({ id: entry.id, generation, info: known, error: null });
       return;
     }
     let live = true;
     service.info(entry.id).then(
-      (found) => { if (live) setInfo({ id: entry.id, info: found, error: null }); },
-      (error: unknown) => { if (live) setInfo({ id: entry.id, info: null, error: error instanceof Error ? error.message : String(error) }); },
+      (found) => { if (live) setInfo({ id: entry.id, generation, info: found, error: null }); },
+      (error: unknown) => { if (live) setInfo({ id: entry.id, generation, info: null, error: error instanceof Error ? error.message : String(error) }); },
     );
     return () => { live = false; };
-  }, [service, entry, images]);
-  const scale = info && entry && info.id === entry.id ? info.info?.scale ?? null : null;
-  const sourceError = info && entry && info.id === entry.id ? info.error : null;
+  }, [service, entry, images, generation]);
+  const current = info && entry && info.id === entry.id && info.generation === generation ? info : null;
+  const scale = current?.info?.scale ?? null;
+  const sourceError = current?.error ?? null;
 
   const spec = useMemo<RenderSpecMessage | null>(() => {
     if (!channels || !scale) return null;

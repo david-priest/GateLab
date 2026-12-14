@@ -207,3 +207,19 @@ export function resolvePerSampleValue(
   const v = metadataRow?.[spec.field];
   return v && v.length ? v : NA_VALUE;
 }
+
+/**
+ * A file's replicate unit: the file itself (its id), or its value in the unit's column. A file with
+ * no value there is a unit of its own, "(NA)" and its file name, so files without a recorded unit
+ * are neither pooled into one unit nor paired with one another across groups. As a group or a
+ * facet, a missing value stays the one level "(NA)" (resolvePerSampleValue).
+ */
+export function resolveReplicateUnit(
+  spec: PerSampleFactor,
+  entry: { id: string; name: string },
+  metadataRow: Record<string, string> | undefined,
+): string {
+  if (spec.kind === "sample") return entry.id;
+  const v = metadataRow?.[spec.field];
+  return v && v.length ? v : `${NA_VALUE} ${entry.name}`;
+}

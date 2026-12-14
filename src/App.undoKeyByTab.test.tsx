@@ -2,7 +2,8 @@
 //
 // Ctrl-Z on the Plotting, Layout or Illustration tab never undoes a gating edit made out of sight,
 // whether the key comes from a <select> or a button; where the tab has its own undo, that takes
-// it (review finding U16, 2026-12-10). Synthetic D1/D2, channels FSC-A/SSC-A.
+// it (review finding U16, 2026-12-10). On the Gating tab, an open dialog keeps the key from the
+// gating behind it (CORE-2, 2026-12-12). Synthetic D1/D2, channels FSC-A/SSC-A.
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -167,5 +168,60 @@ describe("U16: Ctrl-Z on another tab leaves the gating alone", () => {
     // The figure's own undo takes the key: Plot 2 goes, and the gating is untouched.
     expect(plotTabs()).toBe(before);
     expect(await backToGatingAndCount()).toEqual({ gates: 1, populations: 2 });
+  });
+});
+
+describe("CORE-2: Ctrl-Z inside the new-gate dialog leaves the gating behind it alone", () => {
+  // Depth of a population row in the tree: its connector strip is one segment wide per level.
+  const rowDepthWidth = (row: Element) => {
+    const strip = row.querySelector<HTMLElement>(".tree-connectors-fill");
+    return strip ? Number.parseFloat(strip.style.width) : 0;
+  };
+  const rowNamed = (name: string) => [...host.querySelectorAll(".pop-row")].find((row) => row.textContent?.includes(name))!;
+
+  for (const focus of ["Parent population select", "Also create a population checkbox"] as const) {
+    it(`from the ${focus}: no gate is undone, and the new population goes under the parent shown`, async () => {
+      await openTwoFilesWithGate();
+      // A second gate drawn while the first gate's population is active: the dialog offers it as the parent.
+      act(() => plotHarness.props!.onNewGate({ gate_type: "rectangle", vertices: [[0, 0], [150, 150]], x_channel: "FSC-A", y_channel: "SSC-A" }));
+      const nameInput = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Gate name:"))!.querySelector("input")!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(nameInput, "Small");
+        nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const createPopulation = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+        .find((el) => el.parentElement?.textContent?.includes("Also create a population"))!;
+      if (!createPopulation.checked) act(() => createPopulation.click());
+      const parentSelect = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Parent population:"))!.querySelector("select")!;
+      const parentShown = parentSelect.selectedOptions[0]?.textContent ?? "";
+      expect(parentShown).not.toBe("");
+      expect(parentShown).not.toBe("All events");
+
+      const target = focus === "Parent population select" ? parentSelect : createPopulation;
+      target.focus();
+      ctrlZ(target);
+      await settle();
+      // The dialog is still open and nothing behind it changed.
+      expect(host.querySelector(".gl-modal-backdrop")).not.toBeNull();
+      expect(plotHarness.props!.payload.gates).toHaveLength(1);
+      expect(host.querySelectorAll(".pop-row").length).toBe(2);
+
+      act(() => buttonWithText("Create")!.click());
+      await settle();
+      const rows = host.querySelectorAll(".pop-row");
+      expect(rows.length).toBe(3);
+      // All events (depth 0) > the first gate's population (depth 1) > Small (depth 2).
+      const parentDepth = rowDepthWidth(rowNamed(parentShown));
+      expect(parentDepth).toBeGreaterThan(0);
+      expect(rowDepthWidth(rowNamed("Small"))).toBe(2 * parentDepth);
+    });
+  }
+
+  it("once the dialog is closed, Ctrl-Z undoes the gating again", async () => {
+    await openTwoFilesWithGate();
+    expect(host.querySelector(".gl-modal-backdrop")).toBeNull();
+    ctrlZ(document.body);
+    await settle();
+    expect(plotHarness.props!.payload.gates).toHaveLength(0);
   });
 });

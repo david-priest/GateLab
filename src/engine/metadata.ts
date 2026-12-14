@@ -33,11 +33,16 @@ export interface ParsedMetadata {
   rowCount: number;
 }
 
-/** Split one delimited line into fields, honouring double-quoted fields (RFC-4180-ish). */
+/**
+ * Split one delimited line into fields, honouring double-quoted fields (RFC-4180-ish). As in
+ * splitRecords, a cell is quoted only when the quote opens it (after any spaces); a quote further
+ * into a cell (5" dish) is a character, and the delimiters after it still end cells.
+ */
 function splitLine(line: string, delim: string): string[] {
   const out: string[] = [];
   let cur = "";
   let inQuotes = false;
+  let cellStart = true;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     if (inQuotes) {
@@ -47,12 +52,17 @@ function splitLine(line: string, delim: string): string[] {
           i++;
         } else inQuotes = false;
       } else cur += c;
-    } else if (c === '"') {
+    } else if (c === '"' && cellStart) {
       inQuotes = true;
+      cellStart = false;
     } else if (c === delim) {
       out.push(cur);
       cur = "";
-    } else cur += c;
+      cellStart = true;
+    } else {
+      cur += c;
+      cellStart = cellStart && c === " ";
+    }
   }
   out.push(cur);
   return out.map((s) => s.trim());

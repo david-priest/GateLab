@@ -17,11 +17,16 @@ const ids = (v, label, all, required = true) => {
  * data and channel manifest, the samples' metadata and the assay. The revision moves with every new
  * core state, selecting a population or gate included, so it is not compared, nor are the viewed and
  * checked flags, the plot pool or the gate visibility: a search used to end when the user clicked a
- * population in the tab.
+ * population in the tab. A file gated under its own copy of the tree is scored on that copy, whose
+ * gates describe does not list, so each population's count on every file is compared as well: an
+ * edit to a file's own gate that moves an event in or out of any population ends the search.
  */
 const scoringKey = (d) => JSON.stringify({
   root: d.rootPopulationId,
-  populations: d.populations.map(({ id, name, parentId, gates }) => ({ id, name, parentId, gates })),
+  populations: d.populations.map(({ id, name, parentId, gates, counts }) => ({
+    id, name, parentId, gates,
+    counts: (counts ?? []).map(({ sampleId, n, parentN, notEvaluated }) => [sampleId, n, parentN, notEvaluated ?? null]),
+  })),
   gates: d.gates,
   manifest: manifestHash(d),
   metadata: d.samples.map(({ id, metadata }) => [id, metadata ?? null]),
@@ -34,7 +39,7 @@ export function createGatingFit(relay) {
   const publish = async (s, message, status = "searching") => relay.call("gatingTask", { id: s.id, mode: s.mode, target: s.target, status, candidates: s.candidates.length, budget: s.budget, message });
   const check = async (s) => {
     const d = await relay.call("describe", {});
-    if (scoringKey(d) !== scoringKey(s.base)) throw new Error("Data, assay, sample metadata or the live gating changed. Start a new fit from the current state.");
+    if (scoringKey(d) !== scoringKey(s.base)) throw new Error("Data, assay, sample metadata or the gating (the live tree, or a file's own copy of it) changed. Start a new fit from the current state.");
     if (d.gatingTask?.id !== s.id || d.gatingTask?.status !== "searching") throw new Error("The user ended or replaced this search.");
     return d;
   };

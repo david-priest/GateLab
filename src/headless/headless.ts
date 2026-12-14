@@ -42,6 +42,7 @@ import { populationTreeOrder } from "../engine/populations";
 import { exportPopulationFcs, type FcsExportAssay } from "../engine/fcsExport";
 import type { Gate, PopulationMap } from "../engine/models";
 import { coreReducer, initialCoreState, recomputeOwnTreeGating } from "../store";
+import { cytobankNameHoldsSeveralFiles } from "../cytobankTailoredNames";
 
 /** The parts of a tree that gating reads. */
 export interface GatingTree {
@@ -268,7 +269,11 @@ export function importGatingOnto(sample: Sample, fileName: string, text: string,
     const tailored = cytobankTailoredFiles(text);
     const { file: own, candidates } = cytobankSourceForLoadedFile(tailored, fileName);
     gatingMl = tailored.length ? cytobankDocumentForFile(text, own) : text;
-    if (own) notes.push(`Cytobank tailored ${own.gates} gate(s) for this file; its own coordinates were used.`);
+    // A name more than one Cytobank file holds gives neither file's coordinates
+    // (cytobankDocumentForFile), and the gate count is theirs together.
+    if (own && !own.fileId && cytobankNameHoldsSeveralFiles(text, own.fileName)) {
+      notes.push(`Cytobank tailored gates for more than one file named "${own.fileName}", and this file could be any of them; none of their coordinates were used.`);
+    } else if (own) notes.push(`Cytobank tailored ${own.gates} gate(s) for this file; its own coordinates were used.`);
     else if (candidates.length > 1) {
       notes.push(`Cytobank tailored gates for ${candidates.map((c) => `"${c.fileName}"`).join(", ")}, which differ only in case, and this file could be any of them; none of their coordinates were used.`);
     }
@@ -285,9 +290,19 @@ export function importGatingOnto(sample: Sample, fileName: string, text: string,
   const gains = kind === "gatingml" ? gatingMlGains(sample) : null;
   let res: GatingMLResult;
   try {
-    res = importGatingML(
+    const parseWith = (applied: DisplaySpillover | null) => importGatingML(
       gatingMl, sample.channels.map((c) => c.key), pnnMap, sample.instrument,
-      { ...gatingMLImportOptionsFor(sample, appliedImportMatrix(sample, workspaceMatrix, choice)), ...(gains?.size ? { gains } : {}) });
+      { ...gatingMLImportOptionsFor(sample, applied), ...(gains?.size ? { gains } : {}) });
+    res = parseWith(appliedImportMatrix(sample, workspaceMatrix, choice));
+    // A Gating-ML file that defines the matrix its gates were compensated with has it installed in
+    // place of the FCS file's (below), so its gates are parsed again against that matrix. Parsed
+    // against the FCS file's, a gate declared uncompensated on a detector only the FCS file's
+    // matrix covers was left out as a clash: GateLab's own export of a file compensated with an
+    // installed matrix did not import back whole.
+    const fileMatrix = !workspaceSpillover && res.spectrum_matrix && sample.instrument === "flow"
+      ? sample.externalSpilloverPreview({ channels: res.spectrum_matrix.channels, matrix: res.spectrum_matrix.matrix }).display
+      : null;
+    if (fileMatrix) res = parseWith(appliedImportMatrix(sample, fileMatrix, choice));
   } catch (e) {
     // Gates on channels the file lacks stop the import, with the gates and channels named.
     throw new HeadlessError(`${fileName}: ${e instanceof Error ? e.message : String(e)}`);

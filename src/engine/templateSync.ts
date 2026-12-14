@@ -114,7 +114,10 @@ export function syncLockedCopy(copy: StoredHierarchy, before: TemplateTree, afte
     gateMap[id] = copyId;
     const was = before.gates[id];
     const own = copy.gates[copyId];
-    const tailored = !!(own && was && !gateGeometryEquals(own, was) && gateIdentity(was) === gateIdentity(t));
+    // The same gate whatever its name: a rename is structure, which the copy takes (name below),
+    // and keeps the file's tailoring; it dropped every file's until 2026-12. A gate of another
+    // kind or on other channels is another gate, which the copy takes as the template has it.
+    const tailored = !!(own && was && !gateGeometryEquals(own, was) && gateIdentity({ ...was, name: t.name }) === gateIdentity(t));
     const next: Gate = tailored
       ? { ...own, name: t.name, color: t.color }
       : { ...structuredClone(t), gate_id: copyId, label_offset: own?.label_offset ?? t.label_offset } as Gate;

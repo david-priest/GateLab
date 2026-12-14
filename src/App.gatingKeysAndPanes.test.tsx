@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
 // Keyboard and layout details of the Gating tab: Escape closes a dialog, Delete or Backspace
-// deletes the selected gate (Undo restores it), each message also shows at the top of the centre
-// pane, and the Panel and Metadata tabs give their tables the width the gate pane took.
+// deletes the selected gate (Undo restores it) except from the file list, each message also
+// shows at the top of the centre pane, and the Panel and Metadata tabs give their tables the
+// width the gate pane took.
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -149,6 +150,39 @@ describe("Gating tab keyboard and layout", () => {
     await settle();
     expect(plotHarness.props!.payload.gates).toHaveLength(1);
     key({ key: "Backspace" });
+    await settle();
+    expect(plotHarness.props!.payload.gates).toHaveLength(0);
+  });
+
+  it("leaves the selected gate alone on Delete or Backspace in the file list (CORE-4)", async () => {
+    await openTwoFiles();
+    drawRectangle();
+    const createPopulation = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+      .find((el) => el.parentElement?.textContent?.includes("Also create a population"))!;
+    if (!createPopulation.checked) act(() => createPopulation.click());
+    act(() => button("Create")!.click());
+    await settle();
+    expect(plotHarness.props!.payload.gates).toHaveLength(1);
+    expect(host.querySelectorAll(".pop-row")).toHaveLength(2);
+
+    // The D2 row clicked (viewing D2) and then focused by keyboard: the gate is still selected.
+    const row = () => [...host.querySelectorAll<HTMLElement>(".gl-sample-row")].find((r) => r.textContent?.includes("D2.fcs"))!;
+    act(() => row().click());
+    await settle();
+    if (!host.querySelector(".gate-card.selected")) act(() => host.querySelector<HTMLElement>(".gate-card")!.click());
+    act(() => row().focus());
+    expect(document.activeElement).toBe(row());
+    expect(host.querySelector(".gate-card.selected")).not.toBeNull();
+    for (const name of ["Delete", "Backspace"]) {
+      expect(key({ key: name }, row()).defaultPrevented).toBe(false);
+      await settle();
+    }
+    expect(plotHarness.props!.payload.gates).toHaveLength(1);
+    expect(host.querySelectorAll(".pop-row")).toHaveLength(2);
+    expect(host.querySelector(".gl-action-note")?.textContent ?? "").not.toContain("Deleted gate");
+
+    // Outside the file list the key still deletes it.
+    expect(key({ key: "Delete" }).defaultPrevented).toBe(true);
     await settle();
     expect(plotHarness.props!.payload.gates).toHaveLength(0);
   });

@@ -12,6 +12,7 @@ import { fileHierarchyId } from "../engine/hierarchies";
 import type { Gate, GateProvenance, GateTransforms, Vertex } from "../engine/models";
 import { cloneArms } from "../engine/models";
 import type { Sample } from "../engine/sample";
+import { onReferenceAxes } from "../engine/pooledPlot";
 import { buildHostedMemberships, gatingStateForTree, hostedMembershipReader, workspaceHierarchyTrees, type HierarchyTree } from "../host/hostedMemberships";
 import { AgentCommandError, commandToAction, type AgentCommand } from "./commands";
 import {
@@ -341,6 +342,23 @@ export function createAgentHandler(adapter: AgentAdapter, options: AgentHandlerO
   /** The sample whose channels and transforms stand for the data: the viewed one, else the first. */
   const reference = (all: ReturnType<typeof loaded>) => all.find((s) => s.view.viewed) ?? all[0] ?? null;
 
+  /**
+   * A sample's events on the reference's display transforms, the ones every display-space command
+   * is built on (`transformsFor`): with per-file transforms (CyTOF cofactors 5 and 50) one raw value
+   * then reads as one display value whichever file it comes from, so an open range edge, a stats
+   * threshold and a pooled distribution are in the units of the gate the agent draws. A channel the
+   * reference lacks stays on the sample's own transform.
+   */
+  const onReference = (all: ReturnType<typeof loaded>, sample: Sample, channels: readonly string[]): Sample => {
+    const ref = reference(all);
+    return ref ? onReferenceAxes(ref.view.sample, sample, channels) : sample;
+  };
+  /** The transform `onReference` puts a sample's channel on. */
+  const transformOnReference = (all: ReturnType<typeof loaded>, sample: Sample, channel: string) => {
+    const ref = reference(all)?.view.sample;
+    return ref && ref.index(channel) !== undefined && sample.index(channel) !== undefined ? ref.transformSpec(channel) : sample.transformSpec(channel);
+  };
+
   const channelsOf = (sample: Sample): AgentChannel[] =>
     sample.channels.map((channel, idx) => ({
       key: channel.key, label: sample.channelLabel(idx), pnn: channel.pnn, marker: channel.marker,
@@ -355,13 +373,14 @@ export function createAgentHandler(adapter: AgentAdapter, options: AgentHandlerO
       return { [x]: ref.view.sample.transformSpec(x), [y]: ref.view.sample.transformSpec(y) };
     };
     // The data's extent on a channel over every loaded sample, a little past the last event, so an
-    // open side of a range takes every event and is still drawn within the chart.
+    // open side of a range takes every event and is still drawn within the chart. In display space
+    // every sample is read on the reference's transform, the one the range is built on.
     const dataEdge = (channel: string, space: "raw" | "display"): [number, number] => {
       let lo = Infinity, hi = -Infinity;
       for (const s of all) {
         const idx = s.view.sample.index(channel);
         if (idx === undefined) continue;
-        const column = space === "display" ? s.view.sample.displayColumn(idx) : s.view.sample.rawColumnData(idx);
+        const column = space === "display" ? onReference(all, s.view.sample, [channel]).displayColumn(idx) : s.view.sample.rawColumnData(idx);
         for (let i = 0; i < column.length; i++) {
           const v = column[i];
           if (!Number.isFinite(v)) continue;
@@ -459,11 +478,14 @@ export function createAgentHandler(adapter: AgentAdapter, options: AgentHandlerO
         if (xi === undefined) throw new AgentCommandError(`Unknown channel “${x}”.`);
         if (y !== undefined && yi === undefined) throw new AgentCommandError(`Unknown channel “${y}”.`);
         if (y !== undefined && yi === xi) throw new AgentCommandError("x and y must be two different channels.");
-        transformX ??= sample.transformSpec(x);
-        if (y !== undefined) transformY ??= sample.transformSpec(y);
+        // On the reference's transforms, so the valleys are thresholds a display-space command cuts
+        // at, and a pool is one axis rather than each file's own.
+        transformX ??= transformOnReference(all, sample, x);
+        if (y !== undefined) transformY ??= transformOnReference(all, sample, y);
+        const shown = onReference(all, sample, y === undefined ? [x] : [x, y]);
         const mask = s.gating.masks[populationId];
-        const cx = sample.displayColumn(xi);
-        const cy = yi === undefined ? null : sample.displayColumn(yi);
+        const cx = shown.displayColumn(xi);
+        const cy = yi === undefined ? null : shown.displayColumn(yi);
         for (let i = 0; i < cx.length; i++) {
           if (mask && !mask[i]) continue;
           const vx = cx[i], vy = cy ? cy[i] : 0;
@@ -512,8 +534,19 @@ export function createAgentHandler(adapter: AgentAdapter, options: AgentHandlerO
       : params.pooled ? (all.filter((s) => s.view.checked).length ? all.filter((s) => s.view.checked) : all) : (reference(all) ? [reference(all)!] : []);
     if (!chosen.length) throw new AgentCommandError("No data is loaded.");
     const ref = chosen[0].view.sample;
-    const keys = [...new Set([...(channels ?? ref.channels.map((c) => c.key)), ...Object.keys(thresholds)])];
-    for (const key of keys) if (ref.index(key) === undefined) throw new AgentCommandError(`Unknown channel “${key}”.`);
+    // Every sample read must hold every channel named, as a distribution over them must: a sample
+    // without one would add its events to n and none of its values to the median. With no channels
+    // named, the channels every chosen sample holds.
+    const keys = [...new Set([
+      ...(channels ?? ref.channels.map((c) => c.key).filter((key) => chosen.every((s) => s.view.sample.index(key) !== undefined))),
+      ...Object.keys(thresholds),
+    ])];
+    for (const key of keys) {
+      for (const s of chosen) {
+        if (s.view.sample.index(key) !== undefined) continue;
+        throw new AgentCommandError(`Unknown channel “${key}”${chosen.length > 1 ? ` in sample “${s.view.id}”` : ""}.`);
+      }
+    }
     const groups = params.pooled ? [{ series: "pooled", parts: chosen }] : chosen.map((s) => ({ series: s.view.id, parts: [s] }));
     const populations: AgentPopulationStats[] = [];
     for (const popId of populationIds) {
@@ -531,7 +564,8 @@ export function createAgentHandler(adapter: AgentAdapter, options: AgentHandlerO
             const sample = s.view.sample;
             const idx = sample.index(key);
             if (idx === undefined) continue;
-            const column = sample.displayColumn(idx);
+            // On the reference's transform, so a threshold is the cut a display-space range makes there.
+            const column = onReference(all, sample, [key]).displayColumn(idx);
             const mask = s.gating.masks[popId];
             for (let i = 0; i < column.length; i++) {
               if (mask && !mask[i]) continue;

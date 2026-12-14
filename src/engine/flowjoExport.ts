@@ -79,9 +79,11 @@ export interface FlowJoExportSample {
    * files beside it (flowjoExportFolder.ts). The DataSet uri is then this path with each segment
    * percent-encoded, which FlowJo, FlowKit and GateLab resolve against the .wsp's folder, and the
    * SampleNode is named by its last segment, the name written: `fileName` unless Chrome would not
-   * write that name. Groups still name the sample by `fileName`.
+   * write that name. Groups name the sample by `fileId` where both give one, else by `fileName`.
    */
   folderPath?: string;
+  /** GateLab's id for the loaded file, which tells apart two files of one name (groups' `fileIds`). */
+  fileId?: string;
   gates: Record<string, Gate>;
   gate_order: string[];
   populations: PopulationMap;
@@ -90,8 +92,11 @@ export interface FlowJoExportSample {
 
 export interface FlowJoExportOpts {
   samples: FlowJoExportSample[];
-  /** GateLab's groups, written as FlowJo groups: each names the files (by `fileName`) in it. */
-  groups?: readonly { name: string; fileNames: readonly string[] }[];
+  /**
+   * GateLab's groups, written as FlowJo groups: each names the files in it, by `fileId` where the
+   * group and the sample both give one (two loaded files may share a name), else by `fileName`.
+   */
+  groups?: readonly { name: string; fileNames: readonly string[]; fileIds?: readonly string[] }[];
   /** Written as the workspace's modification time; injectable for deterministic tests. */
   now?: Date;
   /**
@@ -3262,7 +3267,9 @@ export function exportFlowJoWorkspace(opts: FlowJoExportOpts): FlowJoExportResul
     // GateLab's groups, as FlowJo groups over the same samples: membership only, since each
     // sample's own tree already carries the group's coordinates.
     ...(opts.groups ?? []).flatMap((group) => {
-      const refs = samples.flatMap((s, i) => (group.fileNames.includes(s.fileName) ? [`          <SampleRef sampleID="${i + 1}" />`] : []));
+      const member = (s: FlowJoExportSample): boolean =>
+        group.fileIds && s.fileId !== undefined ? group.fileIds.includes(s.fileId) : group.fileNames.includes(s.fileName);
+      const refs = samples.flatMap((s, i) => (member(s) ? [`          <SampleRef sampleID="${i + 1}" />`] : []));
       if (!refs.length) return [];
       return [
         `    <GroupNode name="${escAttr(group.name)}" annotation="" owningGroup="${escAttr(group.name)}" expanded="1" sortPriority="10" count="-1">`,

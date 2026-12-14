@@ -9,6 +9,7 @@ import { useI18n } from "../ui/i18n";
 import { NATIVE_HOP } from "./cvwDecode";
 import type { RenderSpecMessage, RenderedPicture } from "./cvwProtocol";
 import type { ImageService, RenderResult, SourceInfo } from "./imageService";
+import { useSourceGeneration } from "./useSourceGeneration";
 import { fillLabel, keepLayoutCanvas, type CanvasLabel } from "../plots/layoutCanvasExport";
 
 export interface LayoutImageWallProps {
@@ -51,11 +52,13 @@ type Tile = { picture: RenderedPicture | null; cols: number; rows: number; aspec
 export function LayoutImageWall({ recipe, service, width, height }: LayoutImageWallProps) {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [info, setInfo] = useState<{ fileKey: string; info: SourceInfo | null; error: string | null } | null>(null);
+  const [info, setInfo] = useState<{ fileKey: string; generation: number; info: SourceInfo | null; error: string | null } | null>(null);
   const [tiles, setTiles] = useState<Map<number, Tile>>(() => new Map());
   // Events whose render failed: shown as empty tiles, and no longer waited for.
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set());
   const fileKey = recipe.sampleId;
+  // Replaced images are another recording: the scale and the pictures are asked for again.
+  const generation = useSourceGeneration(service, fileKey);
   const attached = !!service?.hasSource(fileKey);
 
   // The file's full scale, once.
@@ -63,23 +66,28 @@ export function LayoutImageWall({ recipe, service, width, height }: LayoutImageW
     if (!service || !attached) { setInfo(null); return; }
     let live = true;
     const known = service.knownInfo(fileKey);
-    if (known) { setInfo({ fileKey, info: known, error: null }); return; }
+    if (known) { setInfo({ fileKey, generation, info: known, error: null }); return; }
     service.info(fileKey).then(
-      (value) => { if (live) setInfo({ fileKey, info: value, error: null }); },
-      (error: unknown) => { if (live) setInfo({ fileKey, info: null, error: error instanceof Error ? error.message : String(error) }); },
+      (value) => { if (live) setInfo({ fileKey, generation, info: value, error: null }); },
+      (error: unknown) => { if (live) setInfo({ fileKey, generation, info: null, error: error instanceof Error ? error.message : String(error) }); },
     );
     return () => { live = false; };
-  }, [service, attached, fileKey]);
+  }, [service, attached, fileKey, generation]);
 
   const spec = useMemo<RenderSpecMessage | null>(() => {
-    if (!info || info.fileKey !== fileKey || !info.info) return null;
+    if (!info || info.fileKey !== fileKey || info.generation !== generation || !info.info) return null;
     return { display: recipe.display, scale: info.info.scale, exposure: recipe.exposure, hop: NATIVE_HOP, composite: true, channels: [], ...(recipe.outline ? { outline: recipe.outline } : {}) };
-  }, [info, fileKey, recipe.display, recipe.exposure, recipe.outline]);
+  }, [info, fileKey, generation, recipe.display, recipe.exposure, recipe.outline]);
 
   // Every event's composite on the batch lane, drawn as they arrive.
   const eventsKey = recipe.events.join(",");
   useEffect(() => {
-    if (!service || !spec) return;
+    if (!service || !spec) {
+      // Not the pictures of another recording while this one's scale is asked for.
+      setTiles((prev) => (prev.size ? new Map() : prev));
+      setFailed((prev) => (prev.size ? new Set() : prev));
+      return;
+    }
     const next = new Map<number, Tile>();
     const lost = new Set<number>();
     let live = true;

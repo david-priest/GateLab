@@ -5,17 +5,17 @@ cff-version: 1.2.0
 message: "If you use GateLab, please cite it as below."
 type: software
 title: "GateLab"
-version: 0.11.4
-date-released: "2026-12-11"
+version: 0.11.5
+date-released: "2026-12-14"
 license: MIT
-doi: 10.5281/zenodo.24964094
+doi: 10.5281/zenodo.25108208
 identifiers:
   - type: doi
     value: 10.5281/zenodo.22787965
     description: "The concept DOI: every version of GateLab."
   - type: doi
-    value: 10.5281/zenodo.24964094
-    description: "GateLab 0.11.3."
+    value: 10.5281/zenodo.25108208
+    description: "GateLab 0.11.4."
 repository-code: "https://github.com/david-priest/GateLab"
 url: "https://david-priest.github.io/GateLab/"
 abstract: "Browser-based manual gating of flow and mass cytometry data, with the cell images of the BD FACSDiscover S8 imaging sorter. FCS files are parsed, transformed and gated locally; several population trees per workspace, one of them current for every file, tailored per file or per group; FlowJo workspace and FACSChorus import and export; Gating-ML 2.0; compensation; statistics and publication figures. The S8's cell images are decoded from its waveform files in the browser, shown on the plot and on an image wall, and counted and measured into channels that can be gated."

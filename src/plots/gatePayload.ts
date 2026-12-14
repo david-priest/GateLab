@@ -3,9 +3,9 @@
 // only gates on the current axes are drawn, vertices/center are forward-transformed to
 // display space, and per-gate counts (within the active population) become labels.
 
-import type { Sample } from "../engine/sample";
+import type { GateSpaceRef, Sample } from "../engine/sample";
 import { axesFromCovariance, ellipseBoundary } from "../engine/ellipse";
-import { isUnbounded, type Gate } from "../engine/models";
+import { isUnbounded, UNBOUNDED, type EllipseGate, type Gate } from "../engine/models";
 import { } from "../engine/gates";
 import { gateSpaceBadge } from "../engine/gateSpaceBadge";
 import { spiderOverlayShape, type QuadrantArms } from "../engine/quadrantOverlay";
@@ -302,6 +302,89 @@ export function keepOpenSides(sample: Sample, gate: Gate, edited: [number, numbe
     const hiY = i >= 2 ? 1 : 0;
     return [openX[hiX] ? sides.x[hiX] : x, openY[hiY] ? sides.y[hiY] : y];
   });
+}
+
+/**
+ * The display value an axis draws every event below its table at, or null for an axis with no
+ * such floor. A biex axis's inverse stops at its table's first raw value, and every event below
+ * that value is drawn on the table's first display value.
+ */
+function displayFloor(sample: Sample, channel: string): number | null {
+  const floor = sample.rawToDisplay(channel, sample.displayToRaw(channel, -Infinity));
+  return Number.isFinite(floor) ? floor : null;
+}
+
+/**
+ * One coordinate of a rectangle side drawn on the plot, in the gate's own space. A side drawn at
+ * or below the floor of a biex axis holds, on the plot, every event drawn on the floor: all
+ * those below the table. Converted to raw it landed on the table's first raw value and left them
+ * out, so in a raw-space gate it is stored with no lower bound, as the FlowJo import stores a
+ * biex lower bound at or below the table (flowjoWorkspace.ts, openLowerBoundAtOrBelow).
+ */
+export function rectangleSideFromDisplay(sample: Sample, gate: GateSpaceRef, channel: string, v: number): number {
+  if (sample.gateSpace(gate) === "raw") {
+    const floor = displayFloor(sample, channel);
+    if (floor !== null && v <= floor) return -UNBOUNDED;
+  }
+  return sample.displayToGate(gate, channel, v);
+}
+
+/**
+ * A polygon's or rectangle's vertices as the plot hands them back after a drag or a click, in
+ * the gate's own space. A coordinate the plot hands back where it drew it was not moved, and
+ * keeps the gate's stored value: converted through the display it would land where the display
+ * can take it, and an edge beyond a biex table's floor moved up onto the floor on a plain click.
+ * A moved coordinate is converted (a rectangle's by rectangleSideFromDisplay), and an open side
+ * stays open (keepOpenSides). The plot draws a rectangle as its box, corners in the order
+ * buildPlotGates gives them, and a polygon as its vertices in their order.
+ */
+export function gateVerticesFromPlot(sample: Sample, gate: Gate, edited: [number, number][]): [number, number][] {
+  if (gate.gate_type !== "polygon" && gate.gate_type !== "rectangle") return edited;
+  let stored: [number, number][] = gate.vertices;
+  if (gate.gate_type === "rectangle") {
+    const xs = gate.vertices.map((v) => v[0]);
+    const ys = gate.vertices.map((v) => v[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    stored = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  }
+  const sameShape = stored.length === edited.length;
+  const back = (channel: string, i: number, k: 0 | 1, moved: number): number => {
+    if (sameShape && moved === sample.gateToDisplay(gate, channel, stored[i][k])) return stored[i][k];
+    return gate.gate_type === "rectangle"
+      ? rectangleSideFromDisplay(sample, gate, channel, moved)
+      : sample.displayToGate(gate, channel, moved);
+  };
+  const converted = edited.map(([x, y], i) => [back(gate.x_channel, i, 0, x), back(gate.y_channel, i, 1, y)] as [number, number]);
+  return keepOpenSides(sample, gate, converted);
+}
+
+/**
+ * An ellipse's mean after its body was dragged on the plot, in the gate's own space. The plot
+ * draws the ellipse as its sampled boundary (buildPlotGates) and moves every point of it by the
+ * drag; the mean moves on the plot by that same step, from where the plot draws it. Taking the
+ * centroid of the moved boundary instead put the mean where the boundary's centroid is, which
+ * under a non-affine map (a logicle W changed after drawing, a raw ellipse on a transformed axis)
+ * is not the mean's own place, so every drag also moved the ellipse by that bias (second code
+ * review, REND-1). An axis the drag did not move keeps its stored coordinate.
+ */
+export function ellipseMeanFromPlot(sample: Sample, gate: EllipseGate, edited: [number, number][]): [number, number] {
+  const drawn = ellipseBoundary(gate).map(([x, y]) => [
+    sample.gateToDisplay(gate, gate.x_channel, x),
+    sample.gateToDisplay(gate, gate.y_channel, y),
+  ] as [number, number]);
+  if (drawn.length !== edited.length || edited.length === 0) {
+    // Not the boundary this file's plot drew: its moved centroid is all there is to go on.
+    const cx = edited.reduce((a, v) => a + v[0], 0) / edited.length;
+    const cy = edited.reduce((a, v) => a + v[1], 0) / edited.length;
+    return [sample.displayToGate(gate, gate.x_channel, cx), sample.displayToGate(gate, gate.y_channel, cy)];
+  }
+  const step = (k: 0 | 1) => edited.reduce((a, v, i) => a + (v[k] - drawn[i][k]), 0) / edited.length;
+  const moved = (k: 0 | 1, channel: string): number => {
+    const d = step(k);
+    if (d === 0) return gate.mean[k];
+    return sample.displayToGate(gate, channel, sample.gateToDisplay(gate, channel, gate.mean[k]) + d);
+  };
+  return [moved(0, gate.x_channel), moved(1, gate.y_channel)];
 }
 
 /**

@@ -8,7 +8,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FlowJo11ExportModal, FlowJoExportModal, type FlowJoExportFolderOption } from "./CrudModals";
+import { FlowJo11ExportModal, FlowJoExportModal, flowJo11WritesNoPopulation, type FlowJoExportFolderOption } from "./CrudModals";
+import { exportFlowJo11Workbench } from "../engine/flowjo11Export";
+import { writeFcs } from "../engine/fcsExport";
+import { parseFcs } from "../engine/fcs";
+import { Sample } from "../engine/sample";
+import { linkChildToParent, newGate, newGateRef, newPopulation, newRootPopulation, type PopulationMap } from "../engine/models";
 import { hasUiTranslation, I18nProvider } from "./i18n";
 import type { FlowJoFolderPreview } from "../engine/flowjoExportFolder";
 
@@ -191,5 +196,55 @@ describe("FlowJo11ExportModal", () => {
       "The folder must be an absolute path, such as /Users/name/Data or C:\\Data.",
       "{populations} population(s) across {samples} sample(s).",
     ]) expect(hasUiTranslation("ja", source)).toBe(true);
+  });
+});
+
+describe("a FlowJo 11 export every gate of which is left out", () => {
+  // D1.fcs: two events, FSC-A 5 and 50. "A or B" combines two rectangles with OR, which the
+  // workbench export leaves out; it is the tree's only population, so the workbench held no
+  // population at all, and the dialog offered Export ("1 population(s) across 1 sample(s)").
+  const d1 = () => {
+    const bytes = writeFcs([Float32Array.from([5, 50]), Float32Array.from([5, 50])], [{ name: "FSC-A", desc: "" }, { name: "SSC-A", desc: "" }]);
+    return new Sample(parseFcs(bytes.slice().buffer as ArrayBuffer));
+  };
+  function tree(withOr: boolean) {
+    const root = newRootPopulation();
+    let populations: PopulationMap = { [root.population_id]: root };
+    const a = newGate("A", "rectangle", "FSC-A", "SSC-A", [[0, 0], [10, 0], [10, 10], [0, 10]]);
+    const b = newGate("B", "rectangle", "FSC-A", "SSC-A", [[40, 40], [60, 40], [60, 60], [40, 60]]);
+    const pop = withOr
+      ? newPopulation("A or B", [newGateRef(a.gate_id, true), newGateRef(b.gate_id, true)], root.population_id, "or")
+      : newPopulation("A", [newGateRef(a.gate_id, true)], root.population_id);
+    populations[pop.population_id] = pop;
+    populations = linkChildToParent(populations, pop.population_id, root.population_id);
+    return { sample: d1(), fileName: "D1.fcs", gates: { [a.gate_id]: a, [b.gate_id]: b }, gate_order: [a.gate_id, b.gate_id], populations, root_population_id: root.population_id };
+  }
+
+  it("is told from one that writes a population", () => {
+    const refused = exportFlowJo11Workbench({ samples: [tree(true)], fcsFolder: "/Users/D1", name: "x" });
+    expect(refused.warnings.some((w) => w.includes('"A or B" combines gates with OR'))).toBe(true);
+    expect(flowJo11WritesNoPopulation(refused.analysis)).toBe(true);
+    const written = exportFlowJo11Workbench({ samples: [tree(false)], fcsFolder: "/Users/D1", name: "x" });
+    expect(flowJo11WritesNoPopulation(written.analysis)).toBe(false);
+  });
+
+  it("offers no Export, and says why beside it", () => {
+    const onExport = vi.fn();
+    act(() => root.render(
+      <FlowJo11ExportModal
+        files={[{ id: "a", name: "D1.fcs", hierarchy: "Tree", checked: true }]}
+        plan={() => ({ warnings: ['"A or B" combines gates with OR, which GateLab does not export. It and the populations below it were left out.'], sampleCount: 1, populationCount: 1, empty: true })}
+        initialFolder="/Users/D1/fcs"
+        onCancel={vi.fn()}
+        onExport={onExport}
+      />,
+    ));
+    expect(host.textContent).toContain("No gate can be written to the workbench, so there is nothing to export.");
+    expect(host.textContent).not.toContain("population(s) across");
+    const exportButton = [...host.querySelectorAll("button")].find((b) => b.textContent === "Export")!;
+    expect(exportButton.disabled).toBe(true);
+    act(() => exportButton.click());
+    expect(onExport).not.toHaveBeenCalled();
+    expect(hasUiTranslation("ja", "No gate can be written to the workbench, so there is nothing to export.")).toBe(true);
   });
 });

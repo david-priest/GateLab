@@ -69,6 +69,18 @@ interface Props {
    * that makes that identity visible on the canvas.
    */
   interactionToken?: string;
+  /**
+   * The revision of the gates `payload` was built from (the store's gate_version). A dragged gate
+   * is held where it was dropped until a payload holding the edit is painted, or one of a later
+   * revision: an edit the store reshaped (or an Undo) must not keep the dragged geometry on screen.
+   */
+  gateVersion?: number;
+  /**
+   * While true nothing is drawn: the gating behind `payload` lags gate moves still being made
+   * (App, plotMoveSettle.ts), and the renderer keeps each dragged gate where it was dropped. The
+   * latest payload is drawn once it turns false.
+   */
+  holdPaint?: boolean;
   fontSizes?: GatingFontSizes;
   onNewGate?: (g: NewGate) => void;
   onGateEdit?: (g: { gate_id: string; vertices: [number, number][] }) => void;
@@ -126,6 +138,8 @@ interface PendingGateEdit {
   seq?: number;
   /** Canvas identity that emitted these display-space vertices. */
   interactionToken?: string;
+  /** The gate revision of the last payload handed over when the edit was made. */
+  gateVersion?: number;
 }
 
 function sameCoordinate(a: unknown, b: number): boolean {
@@ -186,6 +200,8 @@ export function GatingPlot({
   visible = true,
   hidden = false,
   interactionToken,
+  gateVersion,
+  holdPaint = false,
   fontSizes = DEFAULT_GATING_FONT_SIZES,
   onNewGate,
   onGateEdit,
@@ -216,6 +232,9 @@ export function GatingPlot({
   const retryRef = useRef<number | null>(null);
   const pendingGateEditsRef = useRef(new Map<string, PendingGateEdit>());
   const desiredInteractionTokenRef = useRef(interactionToken);
+  /** gateVersion of the latest payload (payloadRef): both are set from the same render. */
+  const gateVersionRef = useRef(gateVersion);
+  const holdPaintRef = useRef(holdPaint);
   const paintedInteractionTokenRef = useRef<string | undefined>(undefined);
   const callbacksRef = useRef({
     onNewGate,
@@ -236,6 +255,8 @@ export function GatingPlot({
   modeRef.current = mode;
   visibleRef.current = visible;
   desiredInteractionTokenRef.current = interactionToken;
+  gateVersionRef.current = gateVersion;
+  holdPaintRef.current = holdPaint;
   callbacksRef.current = {
     onNewGate,
     onGateEdit,
@@ -265,7 +286,7 @@ export function GatingPlot({
   };
 
   const schedulePaint = (retry = false) => {
-    if (!mountedRef.current || !visibleRef.current || !payloadRef.current) return;
+    if (!mountedRef.current || !visibleRef.current || !payloadRef.current || holdPaintRef.current) return;
 
     if (retry) {
       // A hidden or not-yet-laid-out tab can remain at zero width indefinitely. Keep one
@@ -292,7 +313,7 @@ export function GatingPlot({
 
   const paint = () => {
     const p = payloadRef.current;
-    if (!mountedRef.current || !visibleRef.current || !p) return;
+    if (!mountedRef.current || !visibleRef.current || !p || holdPaintRef.current) return;
     const api = apiRef.current;
     const el = containerRef.current;
     if (!api || !el) {
@@ -318,11 +339,16 @@ export function GatingPlot({
     // Clearing it in the gate_edit callback races the commit and causes the polygon to snap
     // back to its old coordinates.
     const targetInteractionToken = desiredInteractionTokenRef.current;
+    const payloadGateVersion = gateVersionRef.current;
     for (const [gateId, edit] of pendingGateEditsRef.current) {
       // A latch contains display-space vertices. It must never be merged into a payload for
       // another sample/assay identity, even when that payload happens to reuse the same gate id.
       const contextChanged = edit.interactionToken !== targetInteractionToken;
-      if (!contextChanged && !payloadContainsEdit(p, gateId, edit)) continue;
+      // A payload of a later gate revision was built after the edit reached the store (the
+      // handler dispatches it at once), so it holds the edit or something newer.
+      const laterRevision = edit.gateVersion !== undefined && payloadGateVersion !== undefined &&
+        payloadGateVersion > edit.gateVersion;
+      if (!contextChanged && !laterRevision && !payloadContainsEdit(p, gateId, edit)) continue;
       api.clearPendingEdit(gateId, edit.seq);
       if (pendingGateEditsRef.current.get(gateId) === edit) {
         pendingGateEditsRef.current.delete(gateId);
@@ -386,6 +412,7 @@ export function GatingPlot({
           vertices: e.vertices.map(([x, y]) => [x, y]),
           seq: e.seq,
           interactionToken: paintedInteractionTokenRef.current,
+          gateVersion: gateVersionRef.current,
         });
         handler(e);
       }),
@@ -507,6 +534,12 @@ export function GatingPlot({
     schedulePaint();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fontSizes.tick, fontSizes.axis, fontSizes.title, fontSizes.gate]);
+
+  // Held paints are drawn, with the latest payload, once the hold ends.
+  useEffect(() => {
+    if (!holdPaint) schedulePaint();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [holdPaint]);
 
   // The gating tab stays mounted while hidden. Wake the renderer explicitly when it is
   // selected again; do not rely on an incidental click or resize to reveal the plot.
