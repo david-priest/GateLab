@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StoredHierarchy } from "../engine/hierarchies";
 import type { CoreState } from "../store";
 import type { Gate } from "../engine/models";
@@ -8,6 +8,7 @@ import {
   figureDisplaySample,
   figureRanges,
   type FigurePage,
+  type FigurePanel,
   type FigurePanelData,
   type FigureSource,
   type FigureSpec,
@@ -35,6 +36,26 @@ function gatePlacements(trees: Record<string, StoredHierarchy>): unknown[] {
   ]);
 }
 
+const NO_FAILED_FILES: Readonly<Record<string, string>> = {};
+
+/** A panel that could not be computed says so in its problem, which starts with these words. */
+export const NOT_COMPUTED = "Not computed";
+
+/** The problem of a panel that could not be computed, from the error that stopped it. */
+export function notComputedProblem(error: unknown, fileName?: string): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return `${NOT_COMPUTED}${fileName ? ` (${fileName})` : ""}: ${message}`;
+}
+
+export function isNotComputed(panel: FigurePanelData | undefined): boolean {
+  return !!panel && !panel.config && !!panel.problem?.startsWith(NOT_COMPUTED);
+}
+
+/** The first not-computed panel's problem, for the page's banner, or null. */
+function firstNotComputed(data: Record<string, FigurePanelData>): string | null {
+  return Object.values(data).find(isNotComputed)?.problem ?? null;
+}
+
 export function useFigurePanels(
   page: FigurePage | undefined,
   figure: FigureSpec,
@@ -48,6 +69,8 @@ export function useFigurePanels(
   refreshKey: number = 0,
   /** The workspace a chart panel's models are built from (buildFigureChartPanel). */
   state: CoreState,
+  /** Files that could not be prepared (useFigureSources), with their errors: their panels say so. */
+  failedFiles: Readonly<Record<string, string>> = NO_FAILED_FILES,
 ) {
   const specsKey = JSON.stringify(figure.transforms);
   // Under the "gating" policy the figure is drawn on the Gating tab's own transforms, as they
@@ -104,6 +127,7 @@ export function useFigurePanels(
     gatingKey,
     refreshKey,
     pending,
+    failedFiles,
     projected.map((s) => [
       s.id,
       s.name,
@@ -121,6 +145,41 @@ export function useFigurePanels(
       tree.populations,
     ]),
   ]);
+  // One panel, as the build below and a retry make it. A panel that throws (the browser refusing
+  // the memory it needs, "Array buffer allocation failed") is left not computed and says why, and
+  // the other panels are built: before, one such panel emptied the whole page, and a heatmap's
+  // rows were drawn grey with 0 events, which reads as data.
+  const buildOne = useRef<(panel: FigurePanel) => FigurePanelData>(() => ({ config: null, mappings: [] }));
+  buildOne.current = (panel) => {
+    const lost = panel.samples.find((id) => failedFiles[id] !== undefined);
+    if (lost !== undefined)
+      return { config: null, mappings: [], problem: notComputedProblem(failedFiles[lost], projected.find((s) => s.id === lost)?.name ?? lost) };
+    const options = figureStyle({
+      ...defaultIllustrationConfig(),
+      heatmapStat: summaryStat,
+      maxEvents: Math.min(
+        maxEvents,
+        Math.max(100, Math.floor(1_000_000 / Math.max(1, page?.panels.length ?? 1))),
+      ),
+    });
+    try {
+      // A chart panel is built by the Plotting tab's builders from the prepared files, not as a flow plot.
+      return panel.plot.type === "chart"
+        ? buildFigureChartPanel(panel, figure, projected, trees, { ...options, state, gatingSources: sources }, ranges)
+        : buildFigurePanel(
+            panel,
+            // Built without the figure's label offsets: those only move labels on a built panel,
+            // and are put on below, so a label drag repaints its panel rather than rebuilding all.
+            { ...figure, showGates: true, labelOffsets: undefined },
+            projected,
+            trees,
+            options,
+            ranges,
+          );
+    } catch (error) {
+      return { config: null, mappings: [], problem: notComputedProblem(error) };
+    }
+  };
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -131,41 +190,13 @@ export function useFigurePanels(
     }
     const data: Record<string, FigurePanelData> = {};
     let index = 0;
-    const options = figureStyle({
-      ...defaultIllustrationConfig(),
-      heatmapStat: summaryStat,
-      maxEvents: Math.min(
-        maxEvents,
-        Math.max(100, Math.floor(1_000_000 / Math.max(1, page.panels.length))),
-      ),
-    });
+    const build = buildOne.current;
     function next() {
       if (cancelled) return;
-      try {
-        const panel = page!.panels[index++];
-        // A chart panel is built by the Plotting tab's builders from the prepared files, not as a flow plot.
-        data[panel.key] = panel.plot.type === "chart"
-          ? buildFigureChartPanel(panel, figure, projected, trees, { ...options, state, gatingSources: sources }, ranges)
-          : buildFigurePanel(
-          panel,
-          // Built without the figure's label offsets: those only move labels on a built panel,
-          // and are put on below, so a label drag repaints its panel rather than rebuilding all.
-          { ...figure, showGates: true, labelOffsets: undefined },
-          projected,
-          trees,
-          options,
-          ranges,
-        );
-        if (index < page!.panels.length) timer = setTimeout(next, 0);
-        else setResult({ key, data, pending: false, error: null });
-      } catch (error) {
-        setResult({
-          key,
-          data: {},
-          pending: false,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      const panel = page!.panels[index++];
+      data[panel.key] = build(panel);
+      if (index < page!.panels.length) timer = setTimeout(next, 0);
+      else setResult({ key, data, pending: false, error: firstNotComputed(data) });
     }
     if (page.panels.length) timer = setTimeout(next, 0);
     else setResult({ key, data, pending: false, error: null });
@@ -176,6 +207,30 @@ export function useFigurePanels(
     // Style and panel dimensions are intentionally excluded: those repaint existing data only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+  // Retry builds the panels that were not computed again, one at a time, and keeps the others.
+  const current = useRef({ result, key, page });
+  current.current = { result, key, page };
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(retryTimer.current), []);
+  const retry = useCallback(() => {
+    const { result: at, key: atKey, page: atPage } = current.current;
+    if (!atPage || at.key !== atKey || at.pending) return;
+    const failed = atPage.panels.filter((panel) => isNotComputed(at.data[panel.key]));
+    if (!failed.length) return;
+    clearTimeout(retryTimer.current);
+    const data = { ...at.data };
+    setResult({ ...at, pending: true });
+    let index = 0;
+    const next = () => {
+      // A rebuild started since (a new key) replaces this retry.
+      if (current.current.key !== atKey) return;
+      const panel = failed[index++];
+      data[panel.key] = buildOne.current(panel);
+      if (index < failed.length) retryTimer.current = setTimeout(next, 0);
+      else setResult({ key: atKey, data, pending: false, error: firstNotComputed(data) });
+    };
+    retryTimer.current = setTimeout(next, 0);
+  }, []);
   // Label placements are the gates' own and live in the trees, so a move changes no panel's
   // events: the built panels stay and the placements are laid over them here, keyed by the
   // placements alone. A figure saved with placements of its own still lays those on top.
@@ -220,5 +275,6 @@ export function useFigurePanels(
     pending: pending || result.key !== key || result.pending,
     projected,
     ranges,
+    retry,
   };
 }

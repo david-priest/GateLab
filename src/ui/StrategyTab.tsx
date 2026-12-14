@@ -5,7 +5,7 @@
 // by the rules the Illustration and Layout tabs pool by (pooledStrategy.ts).
 
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import type { CoreState, Derived } from "../store";
+import { recomputeOwnTreeGating, type CoreState, type Derived } from "../store";
 import type { Sample } from "../engine/sample";
 import { loadMiniPlots } from "../plots/loadPlots";
 import { GATE_EDGE_MODES, type GateEdgeMode } from "./gateEdgeModes";
@@ -14,6 +14,8 @@ import { computeGatingStrategy, buildStrategyPayload, buildPooledStrategyPayload
 import { computeMultiPopStrategy, buildMultiStrategyPayload, flowLayout, tidyLayout } from "../engine/multiStrategy";
 import { computePooledGatingStrategy, computePooledMultiPopStrategy, type StrategyLeftOut, type StrategyMember } from "../engine/pooledStrategy";
 import { figureHierarchies, resolvePopulationInTree, type FigureSample } from "../engine/figure";
+import { canonicalGateId } from "../engine/hierarchies";
+import { templateOf } from "../engine/groups";
 import { useFigureSources } from "./useFigureSources";
 import { useGateInk } from "../plots/gateInk";
 import { FigureStyleFollow, useFigureStyle } from "./figureStyle";
@@ -243,6 +245,43 @@ export function StrategyTab({
     // The sources change identity as each file is prepared; poolReady says when they are all there.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [poolReady, pooled, poolList, sources.sources, popId, trees, state.active_hierarchy_id]);
+  /**
+   * One file, the tree it is gated under when that is not the live tree but of its family (the
+   * file's own copy, or its group's), as the Gating tab counts it: the file's own gates, its
+   * gating, and the live tree's populations followed into it. Null when the file is on the live tree.
+   */
+  const viewedFileTree = useMemo(() => {
+    const hid = files.find((file) => file.id === activeSampleId)?.hierarchyId;
+    if (!hid || hid === state.active_hierarchy_id) return null;
+    if (templateOf(hid, state.hierarchies)?.id !== templateOf(state.active_hierarchy_id, state.hierarchies)?.id) return null;
+    const tree = trees[hid];
+    return tree?.root_population_id && tree.populations[tree.root_population_id] ? tree : null;
+  }, [files, activeSampleId, state.active_hierarchy_id, state.hierarchies, trees]);
+  const viewedFileGating = useMemo(
+    () => (viewedFileTree ? recomputeOwnTreeGating(sample, viewedFileTree) : null),
+    // The sample is mutable; its revision says when its events changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sample, viewedFileTree, dataRevision],
+  );
+  /** The viewed file's tree as the strip, the grid and the tree page trace it: its own when it has one, else the live tree. */
+  const fileTree = useMemo(() => {
+    if (!viewedFileTree || !viewedFileGating) {
+      return { id: state.active_hierarchy_id, gates: state.gates, populations: state.populations, rootId, masks: derived.masks, resolve: (id: string): string | null => id };
+    }
+    return {
+      id: viewedFileTree.id,
+      gates: viewedFileTree.gates,
+      populations: viewedFileTree.populations,
+      rootId: viewedFileTree.root_population_id ?? "",
+      masks: viewedFileGating.masks,
+      resolve: (id: string): string | null => {
+        const resolved = resolvePopulationInTree(id, viewedFileTree, trees, state.active_hierarchy_id);
+        return resolved.missing ? null : resolved.id;
+      },
+    };
+  }, [viewedFileTree, viewedFileGating, state.active_hierarchy_id, state.gates, state.populations, rootId, derived.masks, trees]);
+  /** The tree whose gate ids the drawn panels carry, for the step menu; set at each draw. */
+  const drawnTreeRef = useRef<string>(state.active_hierarchy_id);
   /** What the last pooled draw left out: gates the files do not hold alike, and files left out. */
   const [poolReport, setPoolReport] = useState<{ drawn: number; omittedGates: string[]; leftOut: StrategyLeftOut[] } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -372,22 +411,32 @@ export function StrategyTab({
       const fontSizes = { tick: fontTick, axis_label: fontAxis, gate_label: fontGate, title: fontTitle };
       const cap = allEvents ? Infinity : maxEvents;
       // A channel no global scale sets is framed as the Gating tab frames it, not on its outermost events.
-      const frames = strategyFrames(sample, state.gates, globalScales);
+      // One file is traced through the tree it is gated under (fileTree); a pool through its
+      // reference file's, the first member's: the panels carry that tree's gate ids.
+      // Pooled, on the reference file's display transforms, which every pooled file's events are
+      // drawn on (onReferenceAxes), not the viewed file's.
+      const drawnTree = members ? members[0]?.tree.id ?? state.active_hierarchy_id : fileTree.id;
+      drawnTreeRef.current = drawnTree;
+      const frames = strategyFrames(members?.[0]?.sample ?? sample, members ? state.gates : fileTree.gates, globalScales);
       // A dragged label goes to the gate itself, as on the Illustration tab: the offset is in
       // the gate's own orientation, since a strategy panel draws a gate on its own channels.
       const onLabelMove = labelsMovable
-        ? (gateId: string, offset: [number, number], quadrant?: number) => onGateLabelMoveRef.current?.(state.active_hierarchy_id, gateId, offset, quadrant)
+        ? (gateId: string, offset: [number, number], quadrant?: number) => onGateLabelMoveRef.current?.(drawnTree, gateId, offset, quadrant)
         : undefined;
 
       if (mode === "multi") {
         const pool = members
           ? computePooledMultiPopStrategy(members, multiPops, state.active_hierarchy_id, trees, { maxEvents: cap, globalScales: frames })
           : null;
-        const computed = pool ? pool.nodes : computeMultiPopStrategy(sample, state.gates, state.populations, rootId, derived.masks, multiPops, {
-          maxEvents: cap,
-          globalScales: frames,
-        });
-        const nodes = layout === "flow" ? flowLayout(computed, nColumns, state.populations) : tidyLayout(computed, state.populations);
+        const computed = pool ? pool.nodes : computeMultiPopStrategy(
+          sample, fileTree.gates, fileTree.populations, fileTree.rootId, fileTree.masks,
+          multiPops.map(fileTree.resolve).filter((id): id is string => id !== null),
+          { maxEvents: cap, globalScales: frames },
+        );
+        // The panels are of the reference file's tree when pooled, else of the file's: their
+        // populations are that tree's, which a tailored file's copy gives ids of its own.
+        const drawnPopulations = pool ? pool.drawn[0]?.tree.populations ?? state.populations : fileTree.populations;
+        const nodes = layout === "flow" ? flowLayout(computed, nColumns, drawnPopulations) : tidyLayout(computed, drawnPopulations);
         // Fit ticked: the panels are sized so the grid's columns fill the width (fitPanelSize). Where
         // that is smaller than Plot size the text is drawn smaller by the same ratio, so a fitted
         // strategy is the strategy at Plot size seen smaller rather than small panels under
@@ -395,7 +444,7 @@ export function StrategyTab({
         // scrolls.
         // The gutters are as wide as the busiest one's lines need, so lines that run side by side
         // stay apart.
-        const arrows = showArrows ? strategyArrows(nodes, state.populations) : [];
+        const arrows = showArrows ? strategyArrows(nodes, drawnPopulations) : [];
         const gridGap = showArrows ? strategyArrowGap(arrows) : 8;
         // The rows sit close unless a line runs between them, which a tree's never do.
         const gridRowGap = showArrows ? strategyArrowRowGap(arrows) : 8;
@@ -447,7 +496,7 @@ export function StrategyTab({
           drawStrategyArrows(containerRef.current, arrows, { color: pubStyle ? "#444444" : null, width: arrowWidth, anchor: arrowAnchor });
         }
         shownChannels.current = pool ? pool.channels : nodes.flatMap(node => node.gates.flatMap(g => {
-          const gate = state.gates[g.gate_id]; return gate ? [gate.x_channel, gate.y_channel] : [];
+          const gate = fileTree.gates[g.gate_id]; return gate ? [gate.x_channel, gate.y_channel] : [];
         }));
         setPanelCount(nodes.length);
         setPoolReport(pool ? { drawn: pool.drawn.length, omittedGates: pool.omittedGates, leftOut: pool.leftOut } : null);
@@ -457,12 +506,14 @@ export function StrategyTab({
       let effMode = displayMode;
       if (gateView.includes("forward") && gateView.includes("back") && effMode === "pseudocolor") effMode = "scatter";
       const pool = members ? computePooledGatingStrategy(members, trees, { fullPath, maxEvents: cap }) : null;
-      const steps = pool ? pool.steps : computeGatingStrategy(sample, state.gates, state.populations, rootId, popId, { fullPath, maxEvents: cap });
+      const tracedId = fileTree.resolve(popId);
+      if (!pool && tracedId === null) { containerRef.current?.replaceChildren(); setPanelCount(0); setPoolReport(null); return; }
+      const steps = pool ? pool.steps : computeGatingStrategy(sample, fileTree.gates, fileTree.populations, fileTree.rootId, tracedId ?? popId, { fullPath, maxEvents: cap });
       // Remembered so Fit can act on exactly the plots on screen, rather than every channel a
       // gate happens to use.
       shownChannels.current = steps.flatMap((s) => [s.x_channel, s.y_channel]);
       const back = gateView.includes("back");
-      const finalMask = back ? derived.masks[popId] ?? null : null;
+      const finalMask = back && tracedId !== null ? fileTree.masks[tracedId] ?? null : null;
       const parts: StrategyPart[] = pool
         ? pool.drawn.map((member) => ({ sample: member.sample, finalMask: back ? member.gating.masks[member.populationId] ?? null : null }))
         : [];
@@ -526,7 +577,7 @@ export function StrategyTab({
   }, [mode, multiPops, sample, popId, fullPath, gateView, displayMode, maxEvents, allEvents, plotSize, nColumns, fitToColumns,
       pointSize, pointAlpha, densityColorPower, contourThreshold, contourLevels, kdeBandwidth, pubStyle, gateLineWidth, gateEdgeMode, gateLabelBold, labelBackground, showArrows, arrowWidth, arrowAnchor, layout, fontTick, fontAxis, fontTitle, fontGate,
       // The width matters only where the panels are fitted to it.
-      state.gates, state.gate_version, globalScales, derived, dataRevision, fitToColumns ? availableWidth : 0, pooled, members, trees, labelsMovable]);
+      state.gates, state.gate_version, globalScales, derived, dataRevision, fitToColumns ? availableWidth : 0, pooled, members, trees, labelsMovable, fileTree]);
 
   const toggleGateView = (v: GateView) =>
     setGateView((prev) => {
@@ -546,7 +597,8 @@ export function StrategyTab({
    */
   const treePage = () => {
     if (!exportTree || pooled) return null;
-    const rows = strategyTreeRows(state.populations, rootId, mode === "multi" ? multiPops : [popId], derived.masks, sample.fcs.nEvents);
+    const shown = (mode === "multi" ? multiPops : [popId]).map(fileTree.resolve).filter((id): id is string => id !== null);
+    const rows = strategyTreeRows(fileTree.populations, fileTree.rootId, shown, fileTree.masks, sample.fcs.nEvents);
     return rows.length ? composeStrategyTree(rows, { title: ["Gating tree", sampleName].filter((part) => !!part).join(" · "), fontSize: fontTitle }) : null;
   };
   /** The strategy as PNG, SVG or PDF; with the tree as the PDF's second page, or as a second file named "<strategy>_tree". */
@@ -710,17 +762,31 @@ export function StrategyTab({
     if (!panelCount) return;
     const text = textSizeItems(event.target);
     const cell = (event.target as HTMLElement).closest<HTMLElement>(".mini-plot-cell");
-    const owner = cell ? stepOwners.find((entry) => entry.gateId === cell.dataset.plotKey) : undefined;
+    // A panel's key is its gate in the tree drawn, which for a tailored file is the file's copy:
+    // followed back to the live tree's gate by lineage.
+    const plotKey = cell?.dataset.plotKey;
+    const drawnTree = trees[drawnTreeRef.current];
+    const liveTree = trees[state.active_hierarchy_id];
+    const owner = plotKey
+      ? stepOwners.find((entry) => entry.gateId === plotKey) ??
+        (drawnTree && liveTree && drawnTree.id !== liveTree.id
+          ? stepOwners.find((entry) => canonicalGateId(entry.gateId, liveTree, trees) === canonicalGateId(plotKey, drawnTree, trees))
+          : undefined)
+      : undefined;
     const gate = owner ? state.gates[owner.gateId] : undefined;
     const shown = owner ? owner.parentId ?? rootId : null;
+    // Pooled, the plot pools the same files as the step, the first of them the reference file, as
+    // the strategy sent from this menu does (strategyRecipe).
+    const stepSampleId = pooled ? poolList[0] : activeSampleId;
+    const stepPool = pooled && poolList.length > 1 ? { pool: { sampleIds: [...poolList] } } : {};
     const stepItems: MenuEntry[] = owner && gate && shown && state.populations[shown]
       ? [
           {
             label: t("Add this plot to the Layout tab"),
             title: t("The events this step shows, {population}, on {x} against {y}, as a plot the Layout tab keeps drawing from the live gates", { population: state.populations[shown]?.name ?? "", x: gate.x_channel, y: gate.y_channel }),
-            disabled: !activeSampleId || !onAddToLayout,
+            disabled: !stepSampleId || !onAddToLayout,
             onClick: () => {
-              if (activeSampleId && onAddToLayout) onAddToLayout({ kind: "biplot", sampleId: activeSampleId, populationId: shown, xChannel: gate.x_channel, yChannel: gate.y_channel, displayMode: layoutDisplayMode });
+              if (stepSampleId && onAddToLayout) onAddToLayout({ kind: "biplot", sampleId: stepSampleId, populationId: shown, xChannel: gate.x_channel, yChannel: gate.y_channel, displayMode: layoutDisplayMode, ...stepPool });
             },
           },
           {

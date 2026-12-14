@@ -178,6 +178,11 @@ const WORKSPACE_V3_ALLOWED_KEYS = [
   // back by readGatingStates; nothing in this workspace's gating reads it. Left off this list, a
   // workspace with a compensation profile and a saved state refused to reopen (2026-11-26).
   "gatingStates",
+  // How the app was being looked at when saved: the tab, pooling, selection, colouring and the
+  // Gating tab's further plots (workspaceViewState.ts). Display only: nothing in gating reads it.
+  // The saver writes it on every save; left off this list, every workspace with a compensation
+  // profile saved by 0.11.3 or 0.11.4 refused to reopen ("Unexpected: viewState").
+  "viewState",
 ] as const;
 
 const SAMPLE_V3_REQUIRED_KEYS = ["fileName", "dataPath", "logicleW", "assay"] as const;

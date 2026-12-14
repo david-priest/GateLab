@@ -50,6 +50,12 @@ export interface CompensationScreenPanelProps {
   readonly isStaged: (source: string, receiver: string) => boolean;
   /** False while a matrix cannot be edited (no profile, or Apply running). */
   readonly canStage: boolean;
+  /**
+   * Whether the matrix holds the pair, so a value can be staged for it: its source is a row and
+   * its receiver a column. An included receiver-only channel is read as a source here, as the
+   * solve reads it, but the matrix has no row to stage its value in.
+   */
+  readonly pairInMatrix: (source: string, receiver: string) => boolean;
   readonly onStage: (edits: readonly ScreenStageEdit[]) => void;
   readonly onRunAgain: () => void;
 }
@@ -62,6 +68,7 @@ export function CompensationScreenPanel({
   onSelect,
   isStaged,
   canStage,
+  pairInMatrix,
   onStage,
   onRunAgain,
 }: CompensationScreenPanelProps) {
@@ -87,9 +94,9 @@ export function CompensationScreenPanel({
   const oxideEdits = useMemo<ScreenStageEdit[]>(() => {
     if (!oxide || !result) return [];
     return result.pairs
-      .filter((pair) => pair.interaction === "oxide (+16)" && pair.coefficient > 0)
+      .filter((pair) => pair.interaction === "oxide (+16)" && pair.coefficient > 0 && pairInMatrix(pair.source, pair.receiver))
       .map((pair) => ({ source: pair.source, receiver: pair.receiver, value: pair.coefficient * oxide.ratio }));
-  }, [oxide, result]);
+  }, [oxide, result, pairInMatrix]);
   const running = state.status === "running";
 
   const renderRow = (pair: ScreenPair) => {
@@ -127,7 +134,12 @@ export function CompensationScreenPanel({
           </span>
         </td>
         <td>
-          {suggestion !== null && (
+          {suggestion !== null && !pairInMatrix(pair.source, pair.receiver) && (
+            <small className="gl-comp-screen-unstageable">
+              {t("The matrix has no {source} row to stage {value} in.", { source: pair.source, value: screenPercent(suggestion) })}
+            </small>
+          )}
+          {suggestion !== null && pairInMatrix(pair.source, pair.receiver) && (
             <button
               type="button"
               className="gl-mini-btn"

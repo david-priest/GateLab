@@ -23,6 +23,8 @@ function fakeService(attached: boolean) {
   };
   const service = {
     hasSource: () => attached,
+    sourceGeneration: () => 1,
+    subscribeSources: () => () => undefined,
     knownInfo: () => (attached ? info : null),
     info: async () => info,
     cached: () => null,

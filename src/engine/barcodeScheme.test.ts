@@ -208,7 +208,7 @@ describe("building the strategy", () => {
     expect(r.metadataColumns).toEqual(["condition", "file_name"]);
   });
 
-  it("draws every barcode gate as a polygon of five vertices, or eight for the display-plane pair split at the boundary", () => {
+  it("draws every barcode gate as a polygon of five vertices, or eight for the display-plane pair, which leaves the states' gap", () => {
     const s = resolveBarcodeScheme(parseBarcodeTable(TABLE), CHANNELS);
     const r = buildBarcodeGating(s, DEFAULT_BARCODE_TEMPLATE, 5);
     for (const g of Object.values(r.gates) as PolyRectGate[]) {
@@ -218,9 +218,10 @@ describe("building the strategy", () => {
     const neg = Object.values(r.gates).find((g) => g.name === "89-") as PolyRectGate;
     const pos = Object.values(r.gates).find((g) => g.name === "89+") as PolyRectGate;
     expect(neg.x_channel).toBe("103Rh_DNA");
-    // 89Y is on y: the negative band ends at the boundary and the positive band starts there.
-    expect(Math.max(...neg.vertices.map((v) => v[1]))).toBeCloseTo(DEFAULT_BARCODE_TEMPLATE.boundary);
-    expect(Math.min(...pos.vertices.map((v) => v[1]))).toBeCloseTo(DEFAULT_BARCODE_TEMPLATE.boundary);
+    // 89Y is on y: the negative band ends where the "--" state does (1.5, the boundary) and the
+    // positive band starts where the "-+" state does (1.8), so no event is in both.
+    expect(Math.max(...neg.vertices.map((v) => v[1]))).toBe(1.5);
+    expect(Math.min(...pos.vertices.map((v) => v[1]))).toBe(1.8);
     expect(Math.min(...neg.vertices.map((v) => v[0]))).toBe(DEFAULT_BARCODE_TEMPLATE.displayRange[0]);
     expect(Math.max(...neg.vertices.map((v) => v[0]))).toBe(DEFAULT_BARCODE_TEMPLATE.displayRange[1]);
   });

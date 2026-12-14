@@ -5,7 +5,7 @@
 
 import { recompute, type CoreState } from "../store";
 import type { Sample } from "./sample";
-import { populationDisplayNames, resolvePartitionLevels, resolvePerSampleValue, type PerSampleFactor } from "./factors";
+import { populationDisplayNames, resolvePartitionLevels, resolvePerSampleValue, resolveReplicateUnit, type PerSampleFactor } from "./factors";
 import { SAMPLE_ID_FIELD, sampleDisplayId } from "./metadata";
 import { figureHierarchies, resolveFigurePopulation } from "./figure";
 import { fileListOrder } from "./levelOrder";
@@ -175,8 +175,8 @@ export function buildCellValuesModel(
     const row = { ...metadata[entry.id], [SAMPLE_ID_FIELD]: sampleDisplayId(entry.name, metadata[entry.id]) };
     const group = resolvePerSampleValue(groupSpec, entry.name, row);
     const facet = facetSpec ? resolvePerSampleValue(facetSpec, entry.name, row) : null;
-    // A unit is the file itself, as the proportion boxplot takes it, or a metadata value.
-    const unit = byUnit ? (unitSpec.kind === "sample" ? entry.id : resolvePerSampleValue(unitSpec, entry.name, row)) : null;
+    // A unit is the file itself, as the proportion boxplot takes it, or a metadata value; a file with none is its own unit.
+    const unit = byUnit ? resolveReplicateUnit(unitSpec, entry, row) : null;
     const nEvents = entry.sample.fcs.nEvents;
     if (ids.some((id) => !id)) partial.push({ file: entry.name, populations: catLevels.filter((_, cat) => !ids[cat]) });
     ids.forEach((id, cat) => {

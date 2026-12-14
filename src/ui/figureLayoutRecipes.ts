@@ -2,11 +2,31 @@
 // Illustration tab's "Add … to the Layout tab" and the Layout tab's "Add Illustration selection"
 // both use, so a panel arrives as the same plot from either.
 
-import { resolveFigurePopulation, type FigurePanel, type FigureSpec, type FigureValue } from "../engine/figure";
+import { resolveFigurePopulation, type FigurePanel, type FigurePopulation, type FigureSpec, type FigureValue } from "../engine/figure";
 import type { StoredHierarchy } from "../engine/hierarchies";
 import type { LayoutDisplayMode, LayoutPlotRecipe, LayoutProportionsRecipe } from "../engine/layout";
 import type { IllustrationConfig } from "../engine/workspace";
 import { BASE_PROPORTIONS_SETTINGS, figureChartOwnSettings, PROPORTIONS_NO_FACTOR, PROPORTIONS_SAMPLE_FACTOR, type ProportionsSettings } from "../engine/proportionsSettings";
+
+/**
+ * The population a figure panel draws for a file, as buildFigurePanel finds it: the figure's
+ * explicit mapping for the file (Hierarchy mapping) first, else the population followed into the
+ * file's tree. Undefined where the panel draws none: the population missing, ambiguous or
+ * changed in the file's tree, or not among the populations the figure limits the file to.
+ */
+function drawnPopulation(
+  ref: FigurePopulation,
+  sampleId: string,
+  tree: StoredHierarchy,
+  figure: Pick<FigureSpec, "populationOverrides" | "samplePopulations">,
+  trees: Record<string, StoredHierarchy>,
+): string | undefined {
+  const override = figure.populationOverrides?.[sampleId]?.[JSON.stringify([ref.hierarchyId, ref.populationId])];
+  const resolved = resolveFigurePopulation(override ? { hierarchyId: tree.id, populationId: override, label: ref.label } : ref, tree, trees);
+  if (!resolved.id || resolved.status === "changed") return undefined;
+  if (figure.samplePopulations && !(figure.samplePopulations[sampleId] ?? []).some((limit) => resolveFigurePopulation(limit, tree, trees).id === resolved.id)) return undefined;
+  return resolved.id;
+}
 
 /** Layout plots for these panels: one per file and plot of each, the population followed into the file's tree. */
 export function figureLayoutRecipes(
@@ -25,14 +45,19 @@ export function figureLayoutRecipes(
     for (const sampleId of panel.samples) {
       const source = sourceOf(sampleId);
       if (!source) continue;
-      const resolved = resolveFigurePopulation(panel.population, source.tree, trees);
-      const populationId = resolved.id ?? source.tree.root_population_id;
-      if (!populationId) continue;
       // A panel overlaying populations is one plot of them there, each followed into the file's tree.
       const overlaid = panel.populations && panel.populations.length > 1
-        ? panel.populations.flatMap((ref) => resolveFigurePopulation(ref, source.tree, trees).id ?? [])
+        ? panel.populations.flatMap((ref) => drawnPopulation(ref, sampleId, source.tree, figure, trees) ?? [])
         : [];
-      perFile.push(overlaid.length > 1 ? { sampleId, populationId: overlaid[0], populationIds: overlaid } : { sampleId, populationId });
+      if (overlaid.length > 1) {
+        perFile.push({ sampleId, populationId: overlaid[0], populationIds: overlaid });
+        continue;
+      }
+      // The population the panel draws for this file; a file it does not draw is not sent, never
+      // its tree's root in the population's place.
+      const populationId = overlaid[0] ?? drawnPopulation(panel.population, sampleId, source.tree, figure, trees);
+      if (!populationId) continue;
+      perFile.push({ sampleId, populationId });
     }
     const recipe = (file: { sampleId: string; populationId: string; populationIds?: string[] }): LayoutPlotRecipe => ({
       kind: panel.plot.type as "biplot" | "histogram",

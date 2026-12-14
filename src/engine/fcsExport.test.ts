@@ -11,6 +11,8 @@ import {
   writeFcs,
 } from "./fcsExport";
 import { ARIA_SMALL, VENDOR_MATRIX_DIR } from "../testFixtures";
+import { columnsForGate, getGateMask } from "./gates";
+import type { PolyRectGate } from "./models";
 
 const CALIBUR = `${VENDOR_MATRIX_DIR}/curated-from-fcsparser/BD_FACSCalibur_FCS2.0.fcs`;
 const MUSE = `${VENDOR_MATRIX_DIR}/curated-from-fcsparser/Guava_Muse.fcs`;
@@ -396,6 +398,35 @@ describe("exportPopulationFcs — the source's metadata", () => {
     expect(Array.from(re.columns[1])).toEqual([10, 30]);
   });
 
+  it("leaves out a keyword the source left empty, so the keyword after it survives (FCS-3)", () => {
+    const s = richSample([
+      { name: "FL1-A", values: [100, 300, 500], extra: { "$P{n}V": "" } },
+      { name: "FL2-A", values: [200, 400, 600], marker: "CD4" },
+    ], { $SRC: "", $TIMESTEP: "0.01", $CYT: "Synthetic" });
+    // A rectangle on FL1-A 0..400 x FL2-A (CD4) 0..450 holds the first two events.
+    const gate: PolyRectGate = {
+      gate_id: "g", name: "CD4_positive", gate_type: "rectangle", x_channel: s.channels[0].key, y_channel: s.channels[1].key, space: "raw",
+      vertices: [[0, 0], [400, 0], [400, 450], [0, 450]], color: "#000", label_offset: null,
+    };
+    const mask = getGateMask(gate, columnsForGate(s.gateAssayData(), gate));
+    expect(Array.from(mask)).toEqual([1, 1, 0]);
+    for (const m of [null, mask]) {
+      const bytes = exportPopulationFcs(s, m, "original");
+      const re = reparse(bytes);
+      expect(re.nEvents).toBe(m ? 2 : 3);
+      expect(re.keywords["$TIMESTEP"]).toBe("0.01");
+      expect(re.keywords["$CYT"]).toBe("Synthetic");
+      expect(re.keywords["$P2S"]).toBe("CD4");
+      expect("$SRC" in re.keywords).toBe(false);
+      expect("$P1V" in re.keywords).toBe(false);
+      // No two delimiters in a row anywhere in TEXT.
+      const delim = String.fromCharCode(bytes[58]);
+      const text = new TextDecoder().decode(bytes.subarray(58, 58 + Number(new TextDecoder().decode(bytes.subarray(18, 26)).trim()) - 57));
+      expect(text.startsWith(delim)).toBe(true);
+      expect(text.includes(delim + delim)).toBe(false);
+    }
+  });
+
   it("writes no $PnG on a hardware log channel, which is written decoded on a linear scale", () => {
     const s = richSample([
       { name: "FSC-H", values: [1, 2] },
@@ -668,6 +699,34 @@ describe("exportPopulationFcs — $ORIGINALITY says whether the DATA segment is 
     expect(originality(richSample(channels(), { ...le, $ORIGINALITY: "DataModified" }))).toBe("DataModified");
     expect(originality(richSample(channels(), { ...le, $ORIGINALITY: "Appended" }))).toBe("Appended");
     expect(originality(richSample(channels(), { ...le, $ORIGINALITY: "Original" }))).toBe("NonDataModified");
+  });
+
+  it("is DataModified when GateLab added a derived channel, for every event and for a gated population (FCS-2)", () => {
+    const withDerived = () => {
+      const s = richSample([{ name: "FSC-A", values: [100, 300, 500] }, { name: "FL1-A", values: [200, 400, 600], marker: "CD4" }], le);
+      s.addDerivedChannel({ name: "Objects in image", feature: "ObjectCount", range: 256, values: Uint8Array.from([1, 2, 0]) });
+      return s;
+    };
+    // Control: the file as stored is its own DATA segment.
+    expect(originality(richSample([{ name: "FSC-A", values: [100, 300, 500] }, { name: "FL1-A", values: [200, 400, 600], marker: "CD4" }], le)))
+      .toBe("NonDataModified");
+    const all = reparse(exportPopulationFcs(withDerived(), null, "original"));
+    expect(all.channels.map((c) => c.name)).toEqual(["FSC-A", "FL1-A", "Objects in image"]);
+    expect(all.nEvents).toBe(3);
+    expect(all.keywords["$ORIGINALITY"]).toBe("DataModified");
+    // A rectangle on FSC-A 0..350 x Objects 0.5..2.5 holds events 1 and 2 (FSC 100 and 300 with 1
+    // and 2 objects), not event 3 (500, 0 objects).
+    const s = withDerived();
+    const gate: PolyRectGate = {
+      gate_id: "g", name: "CD4_positive", gate_type: "rectangle", x_channel: "FSC-A", y_channel: "Objects in image", space: "raw",
+      vertices: [[0, 0.5], [350, 0.5], [350, 2.5], [0, 2.5]], color: "#000", label_offset: null,
+    };
+    const mask = getGateMask(gate, columnsForGate(s.gateAssayData(), gate));
+    expect(Array.from(mask)).toEqual([1, 1, 0]);
+    const population = reparse(exportPopulationFcs(s, mask, "original"));
+    expect(population.nEvents).toBe(2);
+    expect(Array.from(population.columns[2])).toEqual([1, 2]);
+    expect(population.keywords["$ORIGINALITY"]).toBe("DataModified");
   });
 
   it("is DataModified when the values' type, width or byte order changed, even with every value equal", () => {

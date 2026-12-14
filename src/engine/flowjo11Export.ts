@@ -27,7 +27,8 @@
 //     ellipse in any other space (logicle, arcsinh, an older biex table) is written as its boundary
 //     traced on an axis FlowJo 11 has, to within 1% of a display channel, and named.
 //   • Quadrants: a straight crosshair is FlowJo 11's quad, its arms through the centre; FlowJo 11's
-//     own curl is its curlyQuad. GateLab numbers quadrants 1 to 4 as Q1 (x−, y+), Q2 (x+, y+), Q3
+//     own curl is its curlyQuad; a spider quadrant whose arms end on its plot's edges is its
+//     spiderQuad, and one that cannot be is refused by name. GateLab numbers quadrants 1 to 4 as Q1 (x−, y+), Q2 (x+, y+), Q3
 //     (x+, y−), Q4 (x−, y−); FlowJo 11 numbers a quad's populations 0 to 3 as Q4, Q3, Q1, Q2.
 //   • NOT and AND are FlowJo 11's not and and populations, which link the populations they combine
 //     rather than gates: a NOT links its operand and counts the operand's parent without it, an AND
@@ -43,7 +44,7 @@
 
 import { strToU8, zipSync } from "fflate";
 import type { Sample } from "./sample";
-import { isUnbounded, type EllipseGate, type Gate, type GateRef, type PolyRectGate, type Population, type PopulationMap, type QuadrantGate, type TransformSpec, type Vertex } from "./models";
+import { isUnbounded, spiderBox, type EllipseGate, type Gate, type GateRef, type PolyRectGate, type Population, type PopulationMap, type QuadrantGate, type TransformSpec, type Vertex } from "./models";
 import { FLOWJO_BIEX_TABLE_CHANNELS, biexBreakpoints } from "./biex";
 import { flowJoGridScale, type FlowJoGridScale, type FlowJoGridSpec } from "./flowjoGrid";
 import { axesFromCovariance, ellipseBoundary } from "./ellipse";
@@ -519,6 +520,73 @@ function quadrantJson(ctx: GateContext, gate: QuadrantGate): GateJson | null {
 }
 
 /**
+ * A spider quadrant (QuadrantArms) as FlowJo 11's spiderQuad: [centre, down, right, up, left] in
+ * display units, the arm ends on the plot's edges (y 0, x top, y top, x 0) and each quadrant the
+ * polygon of the centre, its two arm ends and the plot corner between them (clean-room notes,
+ * 2026-10-22). That is GateLab's quadrant within the box its ends span, so the box must be the plot:
+ * a raw space goes on a linear axis spanning the box, any other space on its own axis, where the
+ * ends must already lie on the edges. FlowJo 11 tests the four polygons with each event on its
+ * display channel, as the reader does (flowjoWorkspace.ts, spiderOnGrid): the centre and each end
+ * along its edge go half a channel down, as a polygon's vertices do (cornerShift), and the events
+ * still placed otherwise are named per file (spiderDifference). A spider that cannot be written so
+ * is refused by name.
+ */
+function spiderJson(ctx: GateContext, gate: QuadrantGate): GateJson | { refused: string } {
+  const arms = gate.arms!;
+  const [x0, x1, y0, y1] = spiderBox(arms);
+  const corners: Vertex[] = [[x0, y0], [x1, y1]];
+  const placed = ([0, 1] as const).map((k) => {
+    const channel = k === 0 ? gate.x_channel : gate.y_channel;
+    const fileScale = ctx.ch.fileScale(channel);
+    const raw = rawOn(ctx.sample, gate, k, corners).map((v) => v * fileScale);
+    const spec = spaceOf(ctx.sample, gate, channel);
+    const own = axisOfSpace(spec, fileScale, () => [Math.min(...raw), Math.max(...raw)]);
+    return own && raw.every((v) => own.axis.holds(v)) ? { ...own, spec, channel } : null;
+  });
+  const [ax, ay] = placed;
+  for (const [k, p] of placed.entries()) {
+    if (!p) {
+      const channel = k === 0 ? gate.x_channel : gate.y_channel;
+      return { refused: `The spider quadrant "${gate.name}" is on a ${channel} axis the workbench cannot declare, so its leaning arms cannot be written straight.` };
+    }
+  }
+  const top = (p: NonNullable<typeof ax>): number =>
+    p.axis.json.transformType === "Biex" ? p.axis.json.vectorLength : DISPLAY;
+  // Each axis's edges, the box's ends on it, and whether they are the plot's edges.
+  const edges = [ax!, ay!].map((p, k) => {
+    const [lo, hi] = k === 0 ? [x0, x1] : [y0, y1];
+    const [dlo, dhi] = [p.fromSpace(lo), p.fromSpace(hi)];
+    const t = top(p);
+    const tol = 1e-6 * t;
+    return { t, dlo, dhi, onEdges: Math.abs(dlo) <= tol && Math.abs(dhi - t) <= tol };
+  });
+  for (const [k, e] of edges.entries()) {
+    if (!e.onEdges) {
+      const channel = k === 0 ? gate.x_channel : gate.y_channel;
+      const at = (v: number) => (Math.round(v * 100) / 100).toString();
+      return {
+        refused: `The spider quadrant "${gate.name}" ends its arms at display ${at(e.dlo)} and ${at(e.dhi)} of its ${channel} axis (0 to ${e.t}); ` +
+          "FlowJo 11's spider quadrant ends every arm on its plot's edges, so it cannot hold it.",
+      };
+    }
+  }
+  const [tx, ty] = [edges[0].t, edges[1].t];
+  const dx = cornerShift(ax!.spec);
+  const dy = cornerShift(ay!.spec);
+  const fx = (v: number) => ax!.fromSpace(v) + dx;
+  const fy = (v: number) => ay!.fromSpace(v) + dy;
+  // An end slides along its edge, kept within it.
+  const along = (v: number, t: number) => Math.min(Math.max(v, 0), t);
+  return {
+    type: "spiderQuad",
+    xAxis: axisJson(ctx, gate.x_channel, ax!.axis),
+    yAxis: axisJson(ctx, gate.y_channel, ay!.axis),
+    xVertices: [fx(gate.center[0]), along(fx(arms.down[0]), tx), tx, along(fx(arms.up[0]), tx), 0],
+    yVertices: [fy(gate.center[1]), 0, along(fy(arms.right[1]), ty), ty, along(fy(arms.left[1]), ty)],
+  };
+}
+
+/**
  * FlowJo 11 tests a plain quad's arm on a biex axis with the event on its 4096-entry table: an event
  * is on the arm's upper side where the table entry at or below its value is at or above the entry
  * at or below the arm, and an event below the table's first entry on either axis is in no quadrant.
@@ -544,6 +612,9 @@ function quadArmOn(axis: AxisJson, display: number): number {
   return (Math.min(j, FLOWJO_BIEX_TABLE_CHANNELS - 1) + 0.5) / perCell;
 }
 
+/** FlowJo 11's gate types of four populations, numbered 0 to 3, that a GateLab quadrant gate is written as. */
+const QUAD_TYPES = new Set(["quad", "curlyQuad", "spiderQuad"]);
+
 /** FlowJo 11's population number for GateLab's quadrant 1 to 4. */
 const FJ11_QUADRANT: Record<number, number> = { 1: 2, 2: 3, 3: 1, 4: 0 };
 /** GateLab's quadrant for FlowJo 11's population number 0 to 3. */
@@ -554,6 +625,14 @@ function gateJson(ctx: GateContext, gate: Gate): GateJson | { refused: string } 
   for (const ch of [gate.x_channel, gate.y_channel]) {
     if (!ctx.ch.name.has(ch)) return { refused: `"${gate.name}" is on ${ch}, which the file does not have.` };
   }
+  // A Gating-ML boundMin or boundMax holds a value at the bound before the gate is tested; a
+  // FlowJo 11 axis has no such thing, so the gate would select other events there (as the FlowJo
+  // 10 workspace export refuses it, flowjoExport.ts gateFor).
+  const bounded = [gate.x_channel, gate.y_channel].find((ch) => {
+    const spec = spaceOf(ctx.sample, gate, ch);
+    return "bounds" in spec && spec.bounds !== undefined && (spec.bounds.min !== undefined || spec.bounds.max !== undefined);
+  });
+  if (bounded) return { refused: `"${gate.name}" holds ${bounded} to a Gating-ML bound, which a FlowJo 11 workbench cannot carry.` };
   switch (gate.gate_type) {
     case "rectangle":
       return rectangleJson(ctx, gate);
@@ -562,6 +641,7 @@ function gateJson(ctx: GateContext, gate: Gate): GateJson | { refused: string } 
     case "ellipse":
       return ellipseJson(ctx, gate);
     case "quadrant":
+      if (gate.arms) return spiderJson(ctx, gate);
       return quadrantJson(ctx, gate) ?? {
         refused: `The quadrant gate "${gate.name}" has curved arms the workbench cannot hold (only a curly quadrant's ` +
           "bend can be written); straighten it, or redraw it as a curly quadrant, to export it.",
@@ -783,21 +863,73 @@ function quadDifference(ch: SampleChannels, gate: QuadrantGate, quadrant: number
   return n;
 }
 
+/** Whether a written range or rectangle is biex on every axis, so FlowJo 11 tests it on its table. */
+function onTable(written: GateJson): boolean {
+  const axes = written.type === "range" ? [written.xAxis] : [written.xAxis, written.yAxis];
+  return axes.every((a) => (a as { transform: AxisJson }).transform.transformType === "Biex");
+}
+
+/**
+ * How many events of a parent one written spider quadrant holds otherwise than GateLab's quadrant
+ * does, with the spiderQuad tested as GateLab's .flowjo import tests it: the quadrant gate of its
+ * written centre and arm ends, the box the plot's edges, with each event on its display channel
+ * (flowjoGrid.ts). Time, written in seconds, is not checked.
+ */
+function spiderDifference(ch: SampleChannels, gate: QuadrantGate, quadrant: number, written: GateJson, parent: Uint8Array, data: ReturnType<Sample["gateAssayData"]>): number {
+  if (ch.fileScale(gate.x_channel) !== 1 || ch.fileScale(gate.y_channel) !== 1) return 0;
+  const axis = (a: unknown) => (a as { transform: AxisJson }).transform;
+  const [xs, ys] = [written.xVertices, written.yVertices];
+  const at = (k: number): [number, number] => [xs[k], ys[k]];
+  const grid: QuadrantGate = {
+    gate_id: `${gate.gate_id}:flowjo11`, name: gate.name, gate_type: "quadrant", x_channel: gate.x_channel, y_channel: gate.y_channel,
+    center: at(0), arms: { down: at(1), right: at(2), up: at(3), left: at(4) }, space: "display",
+    transforms: { [gate.x_channel]: gridSpecOf(axis(written.xAxis)), [gate.y_channel]: gridSpecOf(axis(written.yAxis)) },
+    color: "#000000", label_offset: null,
+  };
+  const a = getGateMask(grid, columnsForGate(data, grid), quadrant);
+  const b = getGateMask(gate, columnsForGate(data, gate), quadrant);
+  let n = 0;
+  for (let j = 0; j < parent.length; j++) if (parent[j] && a[j] !== b[j]) n++;
+  return n;
+}
+
 /**
  * How many events of a parent a written range or rectangle holds otherwise than GateLab's gate
  * does, with it tested as FlowJo 11 tests one biex on every axis: floor(lo × 16) ≤ entry <
  * floor(hi × 16), the entry the last of the 4096-entry table at or below the event (boundOnTable),
- * a bound beyond the display an open edge. One with a log or linear axis is not checked.
+ * a bound beyond the display an open edge. One with a log or linear axis is checked against the
+ * rule GateLab's .flowjo import reads it by (flowjo11Workbench.ts): each bound the raw value of its
+ * display position, both edges closed, a bound beyond the display an open edge. FlowJo 11's own rule
+ * for such a rectangle was not measured, so the events on an edge are named rather than moved.
  */
 function rectangleDifference(ch: SampleChannels, gate: PolyRectGate, written: GateJson, parent: Uint8Array, data: ReturnType<Sample["gateAssayData"]>): number {
   const range = written.type === "range";
   const channels = range ? [gate.x_channel] : [gate.x_channel, gate.y_channel];
   const axes = (range ? [written.xAxis] : [written.xAxis, written.yAxis]).map((a) => (a as { transform: AxisJson }).transform);
-  if (axes.some((a) => a.transformType !== "Biex")) return 0;
   const verts = range ? [written.xVertices] : [written.xVertices, written.yVertices];
   const raw = data.forGate({ ...gate, space: "raw" });
   const cols = channels.map((c) => raw.column(c));
   if (cols.some((c) => !c)) return 0;
+  if (!onTable(written)) {
+    const closed = axes.map((a, k) => {
+      const scale = flowJoGridScale(gridSpecOf(a) as FlowJoGridSpec);
+      const top = a.transformType === "Biex" ? a.vectorLength : DISPLAY;
+      const [lo, hi] = [Math.min(verts[k][0], verts[k][1]), Math.max(verts[k][0], verts[k][1])];
+      // In the file's own units, as the import holds the gate: a Time bound in ticks.
+      const fileScale = ch.fileScale(channels[k]);
+      const from = lo < 0 ? -Infinity : scale.centre(lo) / fileScale;
+      const to = hi > top ? Infinity : scale.centre(hi) / fileScale;
+      const col = cols[k]!;
+      return (j: number): boolean => col[j] >= from && col[j] <= to;
+    });
+    const ours = getGateMask(gate, columnsForGate(data, gate));
+    let n = 0;
+    for (let j = 0; j < parent.length; j++) {
+      if (!parent[j]) continue;
+      if (closed.every((t) => t(j)) !== (ours[j] === 1)) n++;
+    }
+    return n;
+  }
   const tests = axes.map((a, k) => {
     const b = a as Extract<AxisJson, { transformType: "Biex" }>;
     const table = flowJoGridScale({ kind: "flowjoChannels", channels: b.vectorLength, axis: { kind: "biex", maxValue: b.T, pos: b.M, neg: b.A, widthBasis: b.W, channelRange: b.vectorLength }, rule: "flowjo11" });
@@ -863,18 +995,42 @@ function ellipseDifference(ch: SampleChannels, gate: EllipseGate, written: GateJ
   return n;
 }
 
+/** Whether a gate is on a Time axis, which GateLab's .flowjo import keeps off FlowJo 11's grid. */
+function timeOffGrid(ch: SampleChannels, gate: Gate): boolean {
+  return [gate.x_channel, gate.y_channel].some((c) => isTime(ch.pnn.get(c) ?? c));
+}
+
 /**
  * How many events of a parent a written polygon holds otherwise than GateLab's gate does, with the
- * polygon tested as FlowJo 11 tests it (each event on its display channel, flowjoGrid.ts), which is
- * how GateLab's .flowjo import evaluates it. Time, written in seconds, is not checked.
+ * polygon tested as GateLab's .flowjo import evaluates it: as FlowJo 11 tests it (each event on its
+ * display channel, flowjoGrid.ts), except on a Time axis, which the import leaves off FlowJo 11's
+ * grid (flowjoWorkspace.ts, gridFor), testing the written polygon continuously, straight in each
+ * axis's display, with Time in the file's ticks (timeOffGrid).
  */
 function gridDifference(ch: SampleChannels, gate: Gate, written: GateJson, parent: Uint8Array, data: ReturnType<Sample["gateAssayData"]>): number {
-  if (ch.fileScale(gate.x_channel) !== 1 || ch.fileScale(gate.y_channel) !== 1) return 0;
   const axis = (a: unknown) => (a as { transform: AxisJson }).transform;
+  const timed = timeOffGrid(ch, gate);
+  const continuous = ([axis(written.xAxis), axis(written.yAxis)] as const).map((a, k) => {
+    const fileScale = ch.fileScale(k === 0 ? gate.x_channel : gate.y_channel);
+    switch (a.transformType) {
+      case "Linear":
+        return { spec: { kind: "identity" } as TransformSpec, at: (d: number) => (a.minRange + (d * (a.maxRange - a.minRange)) / DISPLAY) / fileScale };
+      case "Log":
+        return { spec: { kind: "wsplog", offset: a.decadesOffset, decades: a.numberDecades } as TransformSpec, at: (d: number) => d / DISPLAY };
+      case "Biex":
+        return {
+          spec: { kind: "biex", maxValue: a.T, pos: a.M, neg: a.A, widthBasis: a.W, channelRange: a.vectorLength, tableChannels: FLOWJO_BIEX_TABLE_CHANNELS } as TransformSpec,
+          at: (d: number) => d,
+        };
+    }
+  });
   const grid: PolyRectGate = {
     gate_id: `${gate.gate_id}:flowjo11`, name: gate.name, gate_type: "polygon", x_channel: gate.x_channel, y_channel: gate.y_channel,
-    vertices: written.xVertices.map((x, k) => [x, written.yVertices[k]] as Vertex), space: "display",
-    transforms: { [gate.x_channel]: gridSpecOf(axis(written.xAxis)), [gate.y_channel]: gridSpecOf(axis(written.yAxis)) },
+    vertices: written.xVertices.map((x, k) => (timed ? [continuous[0].at(x), continuous[1].at(written.yVertices[k])] : [x, written.yVertices[k]]) as Vertex),
+    space: "display",
+    transforms: timed
+      ? { [gate.x_channel]: continuous[0].spec, [gate.y_channel]: continuous[1].spec }
+      : { [gate.x_channel]: gridSpecOf(axis(written.xAxis)), [gate.y_channel]: gridSpecOf(axis(written.yAxis)) },
     color: "#000000", label_offset: null,
   };
   const a = getGateMask(grid, columnsForGate(data, grid));
@@ -947,6 +1103,16 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
     throw new Error("A FlowJo 11 workbench needs the folder the FCS files are in as an absolute path.");
   }
   refuseCompensationProfile(samples, "FlowJo 11 workbench");
+  // FlowJo 11 finds each file by its name in the one folder, where two files of one name cannot
+  // both be: it would read one of them for both samples.
+  const shared = [...new Set(samples.map((s) => s.fileName).filter((n, i, all) => all.indexOf(n) !== i))];
+  if (shared.length) {
+    throw new Error(
+      "A FlowJo 11 workbench names each FCS file by its name in one folder, where only one file of a name can be; " +
+        (shared.length === 1 ? `more than one of these files is named ${shared[0]}` : `files share each of the names ${shared.join(", ")}`) +
+        ", so FlowJo 11 would read one file for all of them. Rename them apart, or export them as workbenches of their own.",
+    );
+  }
   const lead = samples[0];
   const leadKey = strategyStructureKey(lead);
   const others = samples.filter((s) => strategyStructureKey(s) !== leadKey).map((s) => s.fileName);
@@ -1148,10 +1314,10 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
         if (i > 0 && JSON.stringify(v) !== JSON.stringify(shared)) desyncTable[sampleIds[i]] = gateDefinition(v as GateJson);
       });
       definition = {
-        name: plan.names, type: shared.type === "quad" || shared.type === "curlyQuad" ? shared.type : "gate", kind: "general",
+        name: plan.names, type: QUAD_TYPES.has(shared.type) ? shared.type : "gate", kind: "general",
         gateDefinition: gateDefinition(shared), desyncTable,
       };
-      if (plan.kind === "quad" && shared.type !== "quad" && shared.type !== "curlyQuad") continue;
+      if (plan.kind === "quad" && !QUAD_TYPES.has(shared.type)) continue;
       defNode.set(plan.key, node("populationDefinitions", definition, { uuid: id }));
     } else {
       const operands = plan.operands ?? [];
@@ -1473,6 +1639,15 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
                 "(an event below the table's first entry is in no quadrant).");
             }
           }
+          if (plan.kind === "quad" && written?.type === "spiderQuad" && parentId && masks[parentId]) {
+            const g = gateIn(i, plan);
+            const differ = g?.gate_type === "quadrant" && g.arms ? spiderDifference(ch, g, GATELAB_QUADRANT[number], written, masks[parentId], data) : 0;
+            if (differ) {
+              note(`${s.fileName}: the workbench tests the spider quadrant "${plan.names[number]}" with each event on its display channel, which puts ` +
+                `${differ} event${differ === 1 ? "" : "s"} of "${s.populations[parentId]?.name ?? "its parent"}" in it otherwise than GateLab ` +
+                "(as GateLab's .flowjo import reads the workbench's rule).");
+            }
+          }
           if (written?.type === "ellipse" && own?.gate_type === "ellipse" && parentId && masks[parentId]) {
             const differ = ellipseDifference(ch, own, written, masks[parentId], data);
             if (differ) {
@@ -1482,14 +1657,23 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
           }
           if ((written?.type === "range" || written?.type === "rectangle") && own?.gate_type === "rectangle" && parentId && masks[parentId]) {
             const differ = rectangleDifference(ch, own, written, masks[parentId], data);
-            if (differ) {
+            const parentName = s.populations[parentId]?.name ?? "its parent";
+            if (differ && onTable(written)) {
               note(`${s.fileName}: the workbench tests the ${written.type} "${plan.names[0]}" with each event on its biex table, which puts ` +
-                `${differ} event${differ === 1 ? "" : "s"} of "${s.populations[parentId]?.name ?? "its parent"}" on the other side of it than GateLab.`);
+                `${differ} event${differ === 1 ? "" : "s"} of "${parentName}" on the other side of it than GateLab.`);
+            } else if (differ) {
+              note(`${s.fileName}: GateLab's .flowjo import reads the ${written.type} "${plan.names[0]}", on a linear or log axis, with both edges closed, ` +
+                `which puts ${differ} event${differ === 1 ? "" : "s"} of "${parentName}" on the other side of it than GateLab ` +
+                "(FlowJo 11's own rule for an edge on such an axis was not measured).");
             }
           }
           if (written?.type === "polygon" && own && parentId && masks[parentId]) {
             const differ = gridDifference(ch, own, written, masks[parentId], data);
-            if (differ) {
+            if (differ && timeOffGrid(ch, own)) {
+              note(`${s.fileName}: the polygon "${plan.names[0]}" is on a Time axis, which GateLab's .flowjo import tests without FlowJo 11's ` +
+                "display channels (FlowJo 11's own rule there was not measured); its vertices, placed for those channels, put " +
+                `${differ} event${differ === 1 ? "" : "s"} of "${s.populations[parentId]?.name ?? "its parent"}" on the other side of it than GateLab.`);
+            } else if (differ) {
               note(`${s.fileName}: the workbench tests the polygon "${plan.names[0]}" with each event on its display channel, which puts ` +
                 `${differ} event${differ === 1 ? "" : "s"} of "${s.populations[parentId]?.name ?? "its parent"}" on the other side of it than GateLab ` +
                 "(as GateLab's .flowjo import reads the workbench's rule).");

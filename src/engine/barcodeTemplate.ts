@@ -48,8 +48,9 @@ export interface QcGateTemplate {
   /** Present when space is display. */
   transforms?: { x: QcAxisTransform; y: QcAxisTransform };
   /**
-   * The cofactor each arcsinh axis was written at, when known. A sample displayed at another
-   * cofactor rescales the vertices on import, so the gate keeps the events it held.
+   * The cofactor each arcsinh axis was written at, when known. On a sample displayed at another
+   * cofactor a rectangle's vertices are rescaled on import, and a polygon keeps this cofactor in
+   * its transform (its edges are straight in it), so the gate keeps the events it held.
    */
   cofactors?: { x?: number; y?: number };
   /**
@@ -57,6 +58,8 @@ export interface QcGateTemplate {
    * drawn against Time, whose span differs from file to file while the y limits do not.
    */
   xFull?: boolean;
+  /** The same on the y axis: a hand-written "y full" (see GateDeclaration). */
+  yFull?: boolean;
   /** A rectangle's edge rule; absent = closed, as every template rectangle was (models.ts). */
   bounds?: RectangleBounds;
 }

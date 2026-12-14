@@ -64,6 +64,7 @@ vi.mock("./imaging/imageService", () => {
   class RenderCancelled extends Error {}
   class ImageService {
     attach() {} detach() {} hasSource() { return true; } knownInfo() { return null; }
+    sourceGeneration() { return 1; } subscribeSources() { return () => undefined; }
     info() { return Promise.resolve({ eventCount: 3, imageCount: 3, hasImage: Uint8Array.from([1, 1, 1]), scale: {}, channelNames: {}, pixelAspectRatio: 0.3, recordingId: "r" }); }
     cached() { return null; }
     render() { return { promise: Promise.resolve({ kind: "no-image" as const }), cancel: () => undefined }; }

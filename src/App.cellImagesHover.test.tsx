@@ -70,6 +70,8 @@ vi.mock("./imaging/imageService", () => {
     attach(fileKey: string) { fake.attached.push(fileKey); }
     detach() { /* nothing */ }
     hasSource() { return true; }
+    sourceGeneration() { return 1; }
+    subscribeSources() { return () => undefined; }
     knownInfo() { return null; }
     info() {
       return Promise.resolve({
@@ -484,6 +486,29 @@ describe("hovering a cell", () => {
     await act(async () => { rank.click(); await new Promise((r) => setTimeout(r, 30)); });
     await settle();
     expect(host.textContent).toContain("Too few events in a class to rank");
+  });
+
+  it("pooled, keeps the plot's own point size: the viewed file's sizes are not handed to other files' points", async () => {
+    // Second code review, REND-5: the pooled cloud kept the single file's size_b64, one byte per
+    // point of D1 alone, so D2's points (and D1's, in the pool's order) took another event's size.
+    await openFiles(true, ["D1", "D2"]);
+    expect(host.querySelectorAll(".gl-sample-row")).toHaveLength(2);
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Size by"]')!.click(); });
+    const sizeList = host.querySelector<HTMLSelectElement>(".gl-searchable-select-panel select")!;
+    const sizeKey = [...sizeList.options].find((o) => o.textContent?.startsWith("Size (FSC)"))!.value;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(sizeList, sizeKey);
+      sizeList.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    await settle();
+    // One file: its three events sized 1800, 2200, 2600 from the 1st to the 99th percentile.
+    expect((plotCapture.payload as { size_b64?: string }).size_b64).toBeDefined();
+    act(() => host.querySelector<HTMLButtonElement>(".gl-pool-toggle [aria-checked=false]")!.click());
+    await settle();
+    // Pooled: both files' six events are drawn, each at the plot's own size.
+    expect(plotCapture.payload!.n_events).toBe(6);
+    expect((plotCapture.payload as { size_b64?: string }).size_b64).toBeUndefined();
   });
 
   it("pins the clicked cell and unpins on Escape", async () => {

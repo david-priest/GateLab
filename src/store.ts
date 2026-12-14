@@ -36,9 +36,11 @@ import {
   computeGateCounts,
   computeGateMasks,
   createGateMaskMemo,
+  gateMaskKey,
   pickPopColorSlot,
   ensurePopColorSlots,
   type GateMaskMemo,
+  type GatingReuse,
   type MaskMap,
   type GateCount,
   type GateMaskCache,
@@ -50,6 +52,8 @@ import { syncLockedCopy, gateGeometryEquals, copyInStepOnTemplateChannels, copyO
 import { onChannels } from "./engine/tailoredImport";
 import { isHexColor } from "./engine/palettes";
 import type { Sample } from "./engine/sample";
+import type { GateAssayData } from "./engine/gates";
+import { newestResult, withRetainedMasks } from "./gatingMaskRetention";
 import { realignFlowJoVertices } from "./engine/flowjoGrid";
 
 export interface CoreState {
@@ -265,7 +269,7 @@ function pushUndo(s: CoreState, affectsGating = true): Pick<CoreState, "undo" | 
 
 /** The edits of one gate's geometry that editGateIn carries to a tree that is not live. */
 export type GateEditAction = Extract<Action, {
-  type: "editGate" | "editGates" | "moveEllipse" | "reshapeEllipse" | "moveQuadrantCenter" | "setQuadrantCurl" | "revertGateToGroup" | "applyGateToGroup";
+  type: "editGate" | "editGates" | "moveEllipse" | "reshapeEllipse" | "moveQuadrantCenter" | "setQuadrantCurl" | "setQuadrantArm" | "growSpiderBox" | "revertGateToGroup" | "applyGateToGroup";
 }>;
 
 export type Action =
@@ -2941,6 +2945,15 @@ const gateMaskMemos = new WeakMap<Sample, GateMaskMemo>();
  */
 const ownTreeMaskMemos = new WeakMap<Sample, GateMaskMemo>();
 
+/**
+ * Drops a sample's gate-mask memos at once, for a sample released as it leaves the workspace
+ * (Sample.release): weakly held, they would otherwise stay as long as anything holds the sample.
+ */
+export function releaseGateMaskMemos(sample: Sample): void {
+  gateMaskMemos.delete(sample);
+  ownTreeMaskMemos.delete(sample);
+}
+
 /** Recompute full-data gate masks, population masks, and tree stats. */
 export function recomputeGating(sample: Sample | null, state: CoreState): GatingDerived {
   return recomputeGatingWith(sample, state, gateMaskMemos);
@@ -2993,8 +3006,9 @@ export function gatingKeyedByLiveTree(
     gateMaskMemos.set(sample, memo);
   }
   const gateMasks = computeGateMasks(live.gates, sample.gateAssayData(), memo);
-  const none = new Uint8Array(sample.fcs.nEvents);
-  const masks: MaskMap = {};
+  const n = sample.fcs.nEvents;
+  /** Each live population's counterpart in `own`, or null: the mapping the masks are keyed by. */
+  const ownIdOf: Record<string, string | null> = {};
   const populations: PopulationMap = {};
   const event_count: Record<string, number | null> = {};
   const percent_of_parent: Record<string, number | null> = {};
@@ -3002,14 +3016,31 @@ export function gatingKeyedByLiveTree(
   for (const [pid, pop] of Object.entries(live.populations)) {
     const ownId = pid === live.root_population_id ? ownRootId : counterpart(pid);
     const found = ownId !== null && own.populations[ownId] !== undefined;
-    masks[pid] = found ? own.masks[ownId!] ?? none : none;
+    ownIdOf[pid] = found ? ownId : null;
     event_count[pid] = found ? own.stats.event_count[ownId!] ?? null : null;
     percent_of_parent[pid] = found ? own.stats.percent_of_parent[ownId!] ?? null : null;
     percent_of_total[pid] = found ? own.stats.percent_of_total[ownId!] ?? null : null;
     populations[pid] = { ...pop, event_count: event_count[pid], percent_of_parent: percent_of_parent[pid] };
   }
-  return { masks, stats: { event_count, percent_of_parent, percent_of_total }, populations, gateMasks };
+  const keyedMasks = (): MaskMap => {
+    const ownMasks = own.masks;
+    const none = new Uint8Array(n);
+    const masks: MaskMap = {};
+    for (const [pid, ownId] of Object.entries(ownIdOf)) masks[pid] = ownId !== null ? ownMasks[ownId] ?? none : none;
+    return masks;
+  };
+  return withRetainedMasks<GatingDerived>(
+    { stats: { event_count, percent_of_parent, percent_of_total }, populations, gateMasks },
+    keyedMasks(),
+    keyedMasks,
+    keyedGatingScope,
+    sample,
+    `${live.root_population_id}\u0000${ownRootId}`,
+  );
 }
+
+/** The family scope of gatingKeyedByLiveTree's results (gatingMaskRetention). */
+const keyedGatingScope = {};
 
 function recomputeGatingWith(sample: Sample | null, state: GatingTree, memos: WeakMap<Sample, GateMaskMemo>): GatingDerived {
   if (!sample || !state.root_population_id || Object.keys(state.populations).length === 0) {
@@ -3022,13 +3053,26 @@ function recomputeGatingWith(sample: Sample | null, state: GatingTree, memos: We
     memos.set(sample, memo);
   }
   const gateMasks = computeGateMasks(state.gates, data, memo);
+  // The newest result of this tree on this sample, when it was made from the very same gates,
+  // tree and gate masks: the same answer, so it is returned rather than made again (and rather than
+  // two results of one tree each pushing the other's masks out, gatingMaskRetention).
+  const newest = newestResult<GatingDerived>(memos, sample, state.root_population_id);
+  const madeFrom = newest ? gatingInputs.get(newest) : undefined;
+  if (newest && madeFrom && madeFrom.gates === state.gates && madeFrom.populations === state.populations && sameMasks(madeFrom.gateMasks, gateMasks)) {
+    return newest;
+  }
   const pops = clonePops(state.populations);
+  // The last gating of this tree on this sample, when only gate masks changed since: populations
+  // that depend on none of the changed masks are taken from it (a moved leaf gate regates only the
+  // leaves that use it). Each such population's members are the same, so its mask and count are.
+  const reuse = reuseOfLastGating(lastGatings.get(memos)?.get(sample), state, data.n, gateMasks);
   const { masks, populations } = applyGatingStrategy(
     state.gates,
     pops,
     state.root_population_id,
     data,
     gateMasks,
+    reuse,
   );
 
   const rootCount = populations[state.root_population_id].event_count ?? 0;
@@ -3043,13 +3087,75 @@ function recomputeGatingWith(sample: Sample | null, state: GatingTree, memos: We
     else percent_of_total[pid] = rootCount > 0 ? round2(((pop.event_count ?? 0) / rootCount) * 100) : 0;
   }
 
-  return {
+  let byMemo = lastGatings.get(memos);
+  if (!byMemo) lastGatings.set(memos, (byMemo = new WeakMap()));
+  byMemo.set(sample, { populations: state.populations, rootId: state.root_population_id, n: data.n, gateMasks, masks, counts: event_count });
+
+  const result = withRetainedMasks<GatingDerived>(
+    { stats: { event_count, percent_of_parent, percent_of_total }, populations, gateMasks },
     masks,
-    stats: { event_count, percent_of_parent, percent_of_total },
-    populations,
-    gateMasks,
-  };
+    masksRebuiltFrom(sample, state.gates, state.populations, state.root_population_id, gateMasks),
+    memos,
+    sample,
+    state.root_population_id,
+  );
+  gatingInputs.set(result, { gates: state.gates, populations: state.populations, gateMasks });
+  return result;
 }
+
+/**
+ * What a result's masks are rebuilt from once given up (gatingMaskRetention): the tree and every
+ * gate's mask as first computed, so the same function sees the same inputs whatever the sample
+ * holds by then. Made here, apart from recomputeGatingWith: a closure keeps its whole enclosing
+ * scope, and there it would keep whatever else that scope holds.
+ */
+function masksRebuiltFrom(
+  sample: Sample,
+  gates: CoreState["gates"],
+  treePopulations: PopulationMap,
+  rootId: string,
+  gateMasks: GateMaskCache,
+): () => MaskMap {
+  return () => applyGatingStrategy(gates, clonePops(treePopulations), rootId, sample.gateAssayData(), gateMasks).masks;
+}
+
+/** What each result of recomputeGatingWith was made from. */
+const gatingInputs = new WeakMap<GatingDerived, { gates: CoreState["gates"]; populations: PopulationMap; gateMasks: GateMaskCache }>();
+
+function sameMasks(a: GateMaskCache, b: GateMaskCache): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => a[key] === b[key]);
+}
+
+/**
+ * The last gating of the same tree, if only gate masks changed since. A function of its own, not
+ * closures in recomputeGatingWith: a closure there would keep that scope, and the last gating's
+ * masks with it, for as long as anything keeps a closure made there.
+ */
+function reuseOfLastGating(last: LastGating | undefined, state: GatingTree, n: number, gateMasks: GateMaskCache): GatingReuse | undefined {
+  if (!last || last.populations !== state.populations || last.rootId !== state.root_population_id || last.n !== n) return undefined;
+  const keys = Object.keys(gateMasks);
+  if (keys.length !== Object.keys(last.gateMasks).length) return undefined;
+  const changed = new Set<string>();
+  for (const key of keys) {
+    if (!(key in last.gateMasks)) return undefined;
+    if (gateMasks[key] !== last.gateMasks[key]) changed.add(key);
+  }
+  return { masks: last.masks, counts: last.counts, changed };
+}
+
+interface LastGating {
+  populations: PopulationMap;
+  rootId: string;
+  n: number;
+  gateMasks: GateMaskCache;
+  masks: MaskMap;
+  counts: Record<string, number | null>;
+}
+
+/** The last gating made with each memo map for each sample, and what it was made from (recomputeGatingWith). */
+const lastGatings = new WeakMap<object, WeakMap<Sample, LastGating>>();
 
 /**
  * Derive the cheap, selection-specific view from stable gating results. This runs
@@ -3063,22 +3169,64 @@ export function derivePopulationView(
   if (!sample || !state.root_population_id || Object.keys(gating.populations).length === 0) {
     return EMPTY_DERIVED;
   }
-  const { masks, stats, populations, gateMasks } = gating;
+  const { stats, populations, gateMasks } = gating;
   const data = sample.gateAssayData();
 
   const { activeMask, displayMask, displayPopCount } =
     derivePopulationDisplaySelection(sample, state, gating);
-  const gateCounts = computeGateCounts(state.gates, activeMask, data, gateMasks);
+  const gateCounts = gateCountsReusing(sample, state.gates, activeMask, data, gateMasks);
 
-  return {
-    masks,
-    stats,
-    gateCounts,
-    activeMask,
-    displayMask,
-    displayPopCount,
-    populations,
-  };
+  // The masks stay the gating's, read through it and not copied, so a superseded view holds none
+  // of them (gatingMaskRetention).
+  const view = { stats, gateCounts, activeMask, displayMask, displayPopCount, populations } as Omit<Derived, "masks">;
+  Object.defineProperty(view, "masks", { enumerable: true, get: () => gating.masks });
+  return view as Derived;
+}
+
+/** The last gate counts made for each sample, and what they were counted from. */
+const gateCountMemos = new WeakMap<Sample, { activeMask: Uint8Array | null; gateMasks: GateMaskCache; counts: Record<string, GateCount> }>();
+
+function sameBytes(a: Uint8Array | null, b: Uint8Array | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/**
+ * computeGateCounts, counting again only the gates whose masks changed since the sample's last
+ * counts, when the population they are counted within holds the same events: each gate's count
+ * depends only on its own mask(s) and that population's events, so a gate whose mask objects are
+ * the same keeps the same count. After a gate move this counts one gate over the file, not every
+ * gate (about 0.23 s per move on a 3.2M-event, 26-gate workspace).
+ */
+function gateCountsReusing(
+  sample: Sample,
+  gates: Record<string, Gate>,
+  activeMask: Uint8Array | null,
+  data: GateAssayData,
+  gateMasks: GateMaskCache,
+): Record<string, GateCount> {
+  const previous = gateCountMemos.get(sample);
+  let counts: Record<string, GateCount>;
+  if (!previous || !sameBytes(previous.activeMask, activeMask)) {
+    counts = computeGateCounts(gates, activeMask, data, gateMasks);
+  } else {
+    const keysOf = (gid: string): string[] => gates[gid].gate_type === "quadrant"
+      ? [1, 2, 3, 4].map((q) => gateMaskKey(gid, q))
+      : [gateMaskKey(gid)];
+    const changed: Record<string, Gate> = {};
+    for (const gid of Object.keys(gates)) {
+      const kept = previous.counts[gid] !== undefined &&
+        keysOf(gid).every((key) => gateMasks[key] !== undefined && gateMasks[key] === previous.gateMasks[key]);
+      if (!kept) changed[gid] = gates[gid];
+    }
+    const fresh = computeGateCounts(changed, activeMask, data, gateMasks);
+    counts = {};
+    for (const gid of Object.keys(gates)) counts[gid] = fresh[gid] ?? previous.counts[gid];
+  }
+  gateCountMemos.set(sample, { activeMask, gateMasks, counts });
+  return counts;
 }
 
 /**

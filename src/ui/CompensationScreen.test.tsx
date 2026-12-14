@@ -79,6 +79,7 @@ describe("CompensationScreenPanel", () => {
       onRunAgain: () => void;
       populationName: string | null;
       canStage: boolean;
+      pairInMatrix: (source: string, receiver: string) => boolean;
       state: CompensationScreenState;
     }> = {},
   ) => act(() => root.render(
@@ -91,6 +92,7 @@ describe("CompensationScreenPanel", () => {
         onSelect={handlers.onSelect ?? (() => {})}
         isStaged={() => false}
         canStage={handlers.canStage ?? true}
+        pairInMatrix={handlers.pairInMatrix ?? (() => true)}
         onStage={handlers.onStage ?? (() => {})}
         onRunAgain={handlers.onRunAgain ?? (() => {})}
       />
@@ -131,6 +133,18 @@ describe("CompensationScreenPanel", () => {
     expect(button("Stage", rowFor("Nd143 → Tb159")!)!.disabled).toBe(true);
   });
 
+  it("offers no Stage for a pair the matrix has no row for, and says why", () => {
+    const onStage = vi.fn();
+    render(runCompensationScreen(simulated.data, matrixFrom(LACKING)), {
+      onStage,
+      pairInMatrix: (source) => source !== "Nd143Di",
+    });
+    const row = rowFor("Nd143 → Tb159")!;
+    expect(button("Stage", row)).toBeUndefined();
+    expect(row.querySelector(".gl-comp-screen-unstageable")?.textContent).toMatch(/^The matrix has no Nd143Di row to stage \d+\.\d\d% in\.$/);
+    expect(onStage).not.toHaveBeenCalled();
+  });
+
   it("says so when no pair disagrees, and shows the other readings on request", () => {
     render(runCompensationScreen(simulated.data, matrixFrom(TRUE_SPILL)));
     expect(host.textContent).toContain("No pair's matrix value disagrees with these events.");
@@ -167,6 +181,22 @@ describe("CompensationScreenPanel", () => {
     for (const edit of edits) {
       expect(edit.value / TRUE_SPILL[edit.source][edit.receiver]).toBeCloseTo(result.oxide!.ratio, 9);
     }
+  });
+
+  it("leaves out of the oxide batch a pair the matrix cannot hold", () => {
+    const run: Record<string, Record<string, number>> = {};
+    for (const [source, row] of Object.entries(TRUE_SPILL)) run[source] = { ...row };
+    run.Nd143Di.Tb159Di *= 2.5;
+    run.Nd144Di.Gd160Di *= 2.5;
+    run.Nd145Di.Dy161Di *= 2.5;
+    const shifted = simulatePanel({ events: 20_000, spill: run });
+    const result = runCompensationScreen(shifted.data, matrixFrom(TRUE_SPILL));
+    const onStage = vi.fn();
+    render(result, { onStage, state: done(result, shifted.data), pairInMatrix: (source) => source !== "Nd144Di" });
+    act(() => button("oxide values")!.click());
+    const edits = onStage.mock.calls[0][0] as ScreenStageEdit[];
+    expect(edits.map(({ source, receiver }) => `${source}>${receiver}`).sort())
+      .toEqual(["Nd143Di>Tb159Di", "Nd145Di>Dy161Di"]);
   });
 
   it("warns when every event is in scope, shows progress while reading, and reads again on request", () => {

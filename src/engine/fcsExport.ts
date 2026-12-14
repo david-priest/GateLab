@@ -150,9 +150,17 @@ function escDelim(s: string, delim: string): string {
   return s.split(delim).join(delim + delim);
 }
 
+/**
+ * The TEXT segment. A keyword whose value is empty is left out: FCS 3 forbids an empty value, and
+ * written as two delimiters in a row it reads as one escaped delimiter, so the reader joined it to
+ * the keyword after it and lost both (a source's empty $SRC took $TIMESTEP with it).
+ */
 function buildText(kw: [string, string][], delim: string): string {
   let t = delim;
-  for (const [k, v] of kw) t += escDelim(k, delim) + delim + escDelim(v, delim) + delim;
+  for (const [k, v] of kw) {
+    if (v === "") continue;
+    t += escDelim(k, delim) + delim + escDelim(v, delim) + delim;
+  }
   return t;
 }
 
@@ -336,9 +344,12 @@ function exportSource(sample: Sample, indices: readonly number[], assay: FcsExpo
     // Said of the source's events, not of this export's (layerKeywords).
     if (LAYER_KEYWORDS.has(upper)) continue;
     // FCS 2.0 $DFCiTOj, the compensation from parameter i into parameter j, names both by number:
-    // written under the export's numbers when both are exported, and left out otherwise.
+    // written under the export's numbers when both are exported, and left out otherwise. Like the
+    // spillover matrix it is compensation still to apply, so it goes on the original assay only:
+    // compensated or display values must not be compensated again.
     const dfc = /^(\$?)DFC(\d+)TO(\d+)$/i.exec(key);
     if (dfc) {
+      if (assay !== "original") continue;
       const i = exportedNumber.get(parseInt(dfc[2], 10));
       const j = exportedNumber.get(parseInt(dfc[3], 10));
       if (i !== undefined && j !== undefined) fileKeywords.push([`${dfc[1]}DFC${i}TO${j}`, value]);
@@ -483,9 +494,10 @@ function subset(full: NumericColumn, keep: readonly number[], double: boolean): 
  * segment", so this asks for the source's bytes: every event and every parameter in the source's
  * order, each written in the type and width it was stored in and in the same byte order, with no
  * value decoded or masked on read (integer data never qualifies, since it is written as float) and
- * no $PnE restated. Until 2026-09 any full original export was NonDataModified, including a
- * FACSCalibur's, whose log channel numbers were written as decoded linear doubles with $PnE 4,0
- * turned into 0,0, and integer files whose flag bits the reader had masked away.
+ * no $PnE restated, and no parameter added (a derived channel). Until 2026-09 any full original
+ * export was NonDataModified, including a FACSCalibur's, whose log channel numbers were written as
+ * decoded linear doubles with $PnE 4,0 turned into 0,0, and integer files whose flag bits the
+ * reader had masked away.
  */
 function dataSegmentUnchanged(
   sample: Sample,
@@ -495,6 +507,10 @@ function dataSegmentUnchanged(
 ): boolean {
   const kw = sample.fcs.keywords;
   if (keep.length !== sample.fcs.nEvents) return false;
+  // A channel GateLab computed (Sample.addDerivedChannel) is appended to the file's own channels,
+  // so it passes every test below, but the source never stored it: each event's record in the
+  // DATA segment carries a parameter the source's does not.
+  if (sample.fcs.channels.some((c) => c.derived)) return false;
   if (sample.channels.length !== sample.fcs.channels.length) return false;
   if (sample.channels.some((ch, i) => ch.columnIndex !== i)) return false;
   // writeFcs writes little-endian.

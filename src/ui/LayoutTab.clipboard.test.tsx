@@ -309,3 +309,25 @@ describe("Layout clipboard menus", () => {
     expect(changes).toHaveLength(0);
   });
 });
+
+describe("Duplicate and stacking order", () => {
+  it("stacks the copies as the originals are stacked, whatever the order of the sheet's list", () => {
+    // A heading over a box: first in the sheet's list but in front (z 1), as after "Bring to
+    // front" on it, which changes z and not the list.
+    const ws = createDefaultLayoutWorkspace();
+    ws.sheets[0].items = [
+      { id: "heading", x: 60, y: 60, width: 160, height: 32, z: 1, recipe: { kind: "text", text: "CD4_positive", fontSize: 18 } },
+      { id: "box", x: 40, y: 40, width: 260, height: 200, z: 0, recipe: { kind: "text", text: "Panel", fontSize: 18 } },
+    ];
+    const changes = mount(ws);
+    key({ key: "a", metaKey: true });
+    key({ key: "d", metaKey: true });
+    const items = sheetItems(changes);
+    expect(items).toHaveLength(4);
+    const copies = items.slice(2);
+    const copyOf = (text: string) => copies.find((item) => item.recipe.kind === "text" && item.recipe.text === text)!;
+    // Both copies above both originals (z 0 and 1): the box's copy at 2, the heading's at 3.
+    expect(copyOf("Panel").z).toBe(2);
+    expect(copyOf("CD4_positive").z).toBe(3);
+  });
+});

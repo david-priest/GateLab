@@ -9,6 +9,7 @@ import {
   computeBoxes,
   perUnitProps,
   nestedBarLayout,
+  type BarGroup,
   type SampleComposition,
   type UnitRow,
 } from "../engine/proportions";
@@ -259,6 +260,15 @@ export function log2RatioLeftOut(samples: SampleComposition[], catLevels: readon
     }
   });
   return out;
+}
+
+/**
+ * The stacked bars with an empty bar for each group whose files hold no events, which an average
+ * over replicate units leaves out: the group keeps its slot, as it does without averaging.
+ */
+function withEmptyBars(bars: BarGroup[], samples: readonly SampleComposition[], nCat: number): BarGroup[] {
+  const missing = [...new Set(samples.map((s) => s.group))].filter((group) => !bars.some((bar) => bar.group === group));
+  return [...bars, ...missing.map((group) => ({ key: `${group}|`, group, facet: null, segments: Array.from({ length: nCat }, (_, cat) => ({ cat, value: 0 })), total: 0 }))];
 }
 
 /** One value per replicate unit, as a boxplot, bars, points or lines draw them: its share or count, or its change from the baseline. */
@@ -555,11 +565,11 @@ export function ProportionsChart({
       : perSample;
     const stackedBars =
       !perUnit
-        ? computeStackedBars(sub, nCat, {
+        ? withEmptyBars(computeStackedBars(sub, nCat, {
             averagePerUnit,
             hasUnit: true,
             hasFacet: false,
-          }).sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group))
+          }), sub, nCat).sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group))
         : null;
     const xLabels = stackedBars
       ? stackedBars.map((bar) => bar.group)
@@ -1208,7 +1218,6 @@ export function composeProportionsChartSvg(
   const panels = [
     ...container.querySelectorAll<SVGSVGElement>("svg.gl-prop-panel, svg.gl-prop-heading"),
   ];
-  if (!panels.length) return null;
 
   const containerRect = container.getBoundingClientRect();
   const hasLiveLayout = containerRect.width > 0 && containerRect.height > 0;
@@ -1225,6 +1234,7 @@ export function composeProportionsChartSvg(
     fallbackPanelSizes.reduce((sum, size) => sum + size.width, 0) +
     Math.max(0, panels.length - 1) * panelGap;
   const fallbackPanelsHeight = Math.max(
+    0,
     ...fallbackPanelSizes.map((size) => size.height),
   );
 
@@ -1233,6 +1243,8 @@ export function composeProportionsChartSvg(
     legend && !legend.hidden
       ? [...legend.querySelectorAll<HTMLElement>(".gl-prop-legend-item")]
       : [];
+  // A Layout legend block holds the chart's legend and no panel; it is written all the same.
+  if (!panels.length && !legendItems.length) return null;
   const legendColumns = Math.min(
     4,
     Math.max(1, Math.ceil(legendItems.length / 10)),
@@ -1285,8 +1297,8 @@ export function composeProportionsChartSvg(
       `translate(${Math.round(x)},${Math.round(y)})`,
     );
     const clone = panel.cloneNode(true) as SVGSVGElement;
-    // A legend highlight is a way of looking at the chart, not part of it.
-    clone.querySelectorAll(".gl-prop-mark, .gl-prop-mark-group").forEach((mark) => mark.removeAttribute("opacity"));
+    // A legend highlight is a way of looking at the chart, not part of it: on the marks, and on a line chart's points.
+    clone.querySelectorAll(".gl-prop-mark, .gl-prop-mark-group, .gl-prop-point").forEach((mark) => mark.removeAttribute("opacity"));
     clone.setAttribute("x", "0");
     clone.setAttribute("y", "0");
     group.appendChild(clone);

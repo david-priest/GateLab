@@ -247,6 +247,27 @@ describe("gates drawn around known events, counted before and after", () => {
     expect(result.warnings.filter((w) => /tests the ellipse "C1"/.test(w) && /2 events /.test(w))).toHaveLength(1);
   });
 
+  it("a gate held to a Gating-ML bound is refused by name, as the FlowJo 10 export refuses it", () => {
+    // "Bounded" is a closed rectangle in flog display (T 262144, M 4.5, boundMin 0.2) from 0.2 to
+    // 0.5 on FL1-A, SSC-A raw 0 to 100,000. flog(x) = log10(x / 262144) / 4.5 + 1: FL1-A 30 is
+    // 0.124, taken to the bound 0.2 and so inside; 100 is 0.240 and 1000 0.463, inside; 10000 is
+    // 0.685, outside. GateLab holds events 0 to 2. A FlowJo 11 axis has no bound, so event 0 would
+    // fall outside: the gate is left out, by name. "Cells", beside it, is written.
+    const t = new Tree();
+    t.pop("Bounded", [{ gate: t.gate({
+      ...newGate("Bounded", "rectangle", "FL1-A", "SSC-A", [[0.2, 0], [0.5, 0], [0.5, 100000], [0.2, 100000]]), bounds: "closed" as const, space: "display" as const,
+      transforms: { "FL1-A": { kind: "flog", T: 262144, M: 4.5, bounds: { min: 0.2 } }, "SSC-A": { kind: "identity" } },
+    }) }]);
+    t.pop("Cells", [{ gate: t.gate({ ...newGate("Cells", "rectangle", "FSC-A", "SSC-A", [[0, 0], [5000, 0], [5000, 100000], [0, 100000]]), space: "raw" as const }) }]);
+    const bytes = fcsBytes([30, 100, 1000, 10000].map((v) => ({ "FL1-A": v, "SSC-A": 50000 })));
+    const { files, result } = roundTrip([t.entry(openSample(bytes), "D1.fcs")], [bytes]);
+    expect(files[0].before["/Bounded"]).toEqual([0, 1, 2]);
+    expect(files[0].after).toEqual({ "/Cells": [0, 1, 2, 3] });
+    expect(result.warnings).toEqual([
+      "\"Bounded\" holds FL1-A to a Gating-ML bound, which a FlowJo 11 workbench cannot carry. It and the populations below it were left out.",
+    ]);
+  });
+
   it("an open edge on a biex axis holds the events below the axis's floor", () => {
     const t = new Tree();
     const r = t.gate({ ...newGate("Negative", "rectangle", "FL1-A", "FL2-A", [[-UNBOUNDED, -UNBOUNDED], [atBiex(80), -UNBOUNDED], [atBiex(80), atBiex(80)], [-UNBOUNDED, atBiex(80)]]), flowjo_axes: { "FL1-A": { kind: "biex", maxValue: RANGE, pos: 4.5, neg: 0, widthBasis: -100, channelRange: 256 }, "FL2-A": { kind: "biex", maxValue: RANGE, pos: 4.5, neg: 0, widthBasis: -100, channelRange: 256 } } });
@@ -329,6 +350,31 @@ describe("polygons on FlowJo 11's grid", () => {
     expect(result.warnings).toEqual([
       "D1.fcs: the workbench tests the polygon \"Square\" with each event on its display channel, which puts 1 event of \"All Events\" " +
         "on the other side of it than GateLab (as GateLab's .flowjo import reads the workbench's rule).",
+    ]);
+  });
+
+  it("names the events a polygon on Time, which the .flowjo import tests off FlowJo 11's grid, comes back holding otherwise", () => {
+    // Raw Time (ticks, $TIMESTEP 0.01) × FSC-A. The square runs from tick 100 to 500 (1 to 5 s) and
+    // FSC-A 20,000 to 120,000; events at ticks 99.5, 300 and 499.5, FSC-A 50,000: GateLab holds
+    // events 1 and 2. Time goes out on a linear axis fitted to 1 to 5 s with three channels to
+    // spare at each end, 0.952 to 5.048 s, 62.5 channels a second; the edges at channels 3 and 253
+    // go half a channel down for FlowJo 11's grid, to 0.992 and 4.992 s (ticks 99.2 and 499.2). The
+    // import tests Time continuously, so it holds events 0 and 1: two events change side, named.
+    const t = new Tree();
+    const p = t.gate({ ...newGate("Stable", "polygon", "Time", "FSC-A", [[100, 20000], [500, 20000], [500, 120000], [100, 120000]]), space: "raw" as const });
+    t.pop("Stable", [{ gate: p }]);
+    const bytes = fcsBytes([99.5, 300, 499.5].map((tick) => ({ Time: tick, "FSC-A": 50000 })));
+    const { files, result } = roundTrip([t.entry(openSample(bytes), "D1.fcs")], [bytes]);
+    expect(files[0].before["/Stable"]).toEqual([1, 2]);
+    expect(files[0].after["/Stable"]).toEqual([0, 1]);
+    const def = Object.values(result.analysis.populationDefinitions as Record<string, { definition: { name: string[]; gateDefinition?: { xAxis: { transform: { minRange: number; maxRange: number } }; xVertices: number[] } } }>)
+      .find((d) => d.definition.name[0] === "Stable")!.definition.gateDefinition!;
+    expect(def.xAxis.transform.minRange).toBeCloseTo(0.952, 9);
+    expect(def.xAxis.transform.maxRange).toBeCloseTo(5.048, 9);
+    expect(def.xVertices.map((v) => Math.round(v * 1e6) / 1e6)).toEqual([2.5, 252.5, 252.5, 2.5]);
+    expect(result.warnings).toEqual([
+      "D1.fcs: the polygon \"Stable\" is on a Time axis, which GateLab's .flowjo import tests without FlowJo 11's display channels " +
+        "(FlowJo 11's own rule there was not measured); its vertices, placed for those channels, put 2 events of \"All Events\" on the other side of it than GateLab.",
     ]);
   });
 });
@@ -429,6 +475,25 @@ describe("quadrants", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("an event on the upper edge of a half-open rectangle on linear axes, which the .flowjo import reads closed, is named", () => {
+    // Raw FSC-A × SSC-A, both rectangles from 0 to 50,000 on FSC-A and 0 to 100,000 on SSC-A. Events
+    // at FSC-A 10,000, 50,000 and 100,000, SSC-A 50,000. By hand: the half-open "H" holds event 0
+    // (event 1 is on its excluded upper edge); the closed "C" holds events 0 and 1. GateLab's
+    // .flowjo import reads both closed, so "H" comes back holding event 1, and that event is named.
+    const t = new Tree();
+    const corners: Vertex[] = [[0, 0], [50000, 0], [50000, 100000], [0, 100000]];
+    t.pop("H", [{ gate: t.gate({ ...newGate("H", "rectangle", "FSC-A", "SSC-A", corners), space: "raw" as const, bounds: "half-open" as const }) }]);
+    t.pop("C", [{ gate: t.gate({ ...newGate("C", "rectangle", "FSC-A", "SSC-A", corners), space: "raw" as const, bounds: "closed" as const }) }]);
+    const bytes = fcsBytes([10000, 50000, 100000].map((x) => ({ "FSC-A": x, "SSC-A": 50000 })));
+    const { files, result } = roundTrip([t.entry(openSample(bytes), "D1.fcs")], [bytes]);
+    expect(files[0].before).toEqual({ "/H": [0], "/C": [0, 1] });
+    expect(files[0].after).toEqual({ "/H": [0, 1], "/C": [0, 1] });
+    expect(result.warnings).toEqual([
+      "D1.fcs: GateLab's .flowjo import reads the rectangle \"H\", on a linear or log axis, with both edges closed, which puts 1 event of " +
+        "\"All Events\" on the other side of it than GateLab (FlowJo 11's own rule for an edge on such an axis was not measured).",
+    ]);
+  });
+
   it("FlowJo 11's curly quadrant goes back as its curlyQuad", () => {
     const t = new Tree();
     const grid: TransformSpec = { kind: "flowjoChannels", channels: 256, axis: { kind: "biex", maxValue: RANGE, pos: 4.5, neg: 0, widthBasis: -100, channelRange: 256 }, rule: "flowjo11" };
@@ -439,6 +504,73 @@ describe("quadrants", () => {
     expect(files[0].after).toEqual(files[0].before);
     const defs = Object.values(result.analysis.populationDefinitions as Record<string, { definition: { type: string } }>);
     expect(defs.some((d) => d.definition.type === "curlyQuad")).toBe(true);
+  });
+
+  describe("a spider quadrant", () => {
+    // Raw FSC-A × SSC-A. Centre (100000, 100000); arm ends down (150000, 0), right (250000, 100000),
+    // up (100000, 250000), left (0, 100000): the box is 0 to 250,000 on both axes. Below the centre
+    // the vertical divider leans right, x = 100000 − (y − 100000) / 2, so at SSC-A 50,000 it is at
+    // FSC-A 125,000. By hand: event 0 (115000, 50000) left of it, Q4; 1 (200000, 200000) Q2;
+    // 2 (50000, 200000) Q1; 3 (50000, 50000) Q4; 4 (140000, 50000) right of it, Q3; a straight
+    // crosshair would put event 0 in Q3. Event 5 (124707.03, 50771.48): the divider is at 124614.26
+    // there, so GateLab holds it in Q3. On the linear axis 0 to 250,000 one display channel is
+    // 250000 / 256 units: event 5 is at display (127.70, 51.99), channel (127, 51). The spiderQuad
+    // goes out with its centre at (102.4, 102.4) and the down end at x 153.6, each half a channel
+    // down, (101.9, 101.9) and (153.1, 0); at channel row 51 that arm is at 101.9 + 50.9 × 51.2 /
+    // 101.9 = 127.47, so FlowJo 11, testing channel 127, puts event 5 in Q4.
+    const spiderEvents: Point[] = [[115000, 50000], [200000, 200000], [50000, 200000], [50000, 50000], [140000, 50000], [124707.03, 50771.48]]
+      .map(([x, y]) => ({ "FSC-A": x, "SSC-A": y }));
+    const spider = (t: Tree, extra: Partial<Gate> = {}) => {
+      const q = t.gate({
+        ...newQuadrantGate("S", "FSC-A", "SSC-A", [100000, 100000]), space: "raw" as const,
+        arms: { down: [150000, 0], right: [250000, 100000], up: [100000, 250000], left: [0, 100000] }, ...extra,
+      } as Gate);
+      return [1, 2, 3, 4].map((n) => t.pop(`Q${n}`, [{ gate: q, quadrant: n }]));
+    };
+
+    it("is FlowJo 11's spiderQuad, its arms ending on the plot's edges, and its quadrants come back", () => {
+      const t = new Tree();
+      const popIds = spider(t);
+      const bytes = fcsBytes(spiderEvents);
+      const { files, result } = roundTrip([t.entry(openSample(bytes), "D1.fcs")], [bytes]);
+      expect(files[0].before).toEqual({ "/Q1": [2], "/Q2": [1], "/Q3": [4, 5], "/Q4": [0, 3] });
+      expect(files[0].after).toEqual({ "/Q1": [2], "/Q2": [1], "/Q3": [4], "/Q4": [0, 3, 5] });
+      const def = Object.values(result.analysis.populationDefinitions as Record<string, { definition: { type: string; gateDefinition?: { type: string; xAxis: { transform: Record<string, unknown> }; xVertices: number[]; yVertices: number[] } } }>)
+        .find((d) => d.definition.gateDefinition)!.definition;
+      expect(def.type).toBe("spiderQuad");
+      const g = def.gateDefinition!;
+      expect(g.type).toBe("spiderQuad");
+      expect(g.xAxis.transform).toEqual({ transformType: "Linear", minRange: 0, maxRange: 250000 });
+      // 100,000 of 250,000 is display 102.4.
+      const expected = { x: [102.4 - 0.5, 153.6 - 0.5, 256, 102.4 - 0.5, 0], y: [102.4 - 0.5, 0, 102.4 - 0.5, 256, 102.4 - 0.5] };
+      expect(g.xVertices.map((v) => Math.round(v * 1e6) / 1e6)).toEqual(expected.x);
+      expect(g.yVertices.map((v) => Math.round(v * 1e6) / 1e6)).toEqual(expected.y);
+      // The stored counts are GateLab's; event 5, which the workbench's rule places otherwise, is named.
+      expect(popIds.map((id) => result.counts[0][id])).toEqual([1, 1, 2, 2]);
+      expect(result.warnings).toEqual(["Q4", "Q3"].map((q) =>
+        `D1.fcs: the workbench tests the spider quadrant "${q}" with each event on its display channel, which puts 1 event of "All Events" ` +
+          "in it otherwise than GateLab (as GateLab's .flowjo import reads the workbench's rule)."));
+    });
+
+    it("one whose arms end inside the plot on an axis the workbench cannot fit to them is refused by name, not written as a crosshair", () => {
+      // On biex display axes (FlowJo's own table) the axis is fixed at 0 to 256; ends at 20 and 230
+      // are not its edges.
+      const t = new Tree();
+      const q = t.gate({
+        ...newQuadrantGate("S", "FL1-A", "FL2-A", [100, 100]), space: "display" as const, transforms: { "FL1-A": BIEX, "FL2-A": BIEX },
+        arms: { down: [120, 20], right: [230, 100], up: [100, 230], left: [20, 90] },
+      });
+      for (const n of [1, 2, 3, 4]) t.pop(`Q${n}`, [{ gate: q, quadrant: n }]);
+      const bytes = fcsBytes([{ "FL1-A": atBiex(50), "FL2-A": atBiex(150) }]);
+      const result = exportFlowJo11Workbench({ samples: [t.entry(openSample(bytes), "D1.fcs")], fcsFolder: "/Users/D1/data", name: "synthetic", uuid: ids() });
+      expect(Object.keys(result.analysis.populations as Record<string, unknown>)).toHaveLength(1); // the root's
+      const defs = Object.values(result.analysis.populationDefinitions as Record<string, { definition: { type: string } }>);
+      expect(defs.some((d) => ["quad", "spiderQuad"].includes(d.definition.type))).toBe(false);
+      expect(result.warnings).toEqual([
+        "The spider quadrant \"S\" ends its arms at display 20 and 230 of its FL1-A axis (0 to 256); FlowJo 11's spider quadrant " +
+          "ends every arm on its plot's edges, so it cannot hold it. It and the populations below it were left out.",
+      ]);
+    });
   });
 });
 
@@ -510,6 +642,18 @@ describe("files sharing one tree", () => {
     expect(() => exportFlowJo11Workbench({
       samples: [a.entry(openSample(bytes), "D1.fcs"), b.entry(openSample(bytes), "D2.fcs")], fcsFolder: "/Users/D1", name: "x",
     })).toThrow(/D2\.fcs is gated under another than D1\.fcs/);
+  });
+
+  it("refuses two files of one name, which one folder cannot hold, naming it", () => {
+    // Batches B1 and B2 each hold a D1.fcs: the workbench would name both by one path, and FlowJo
+    // 11 would read B1's events for B2's sample, under B2's tailored gate.
+    const t = new Tree();
+    t.pop("Cells", [{ gate: t.gate(newGate("Cells", "rectangle", "FSC-A", "SSC-A", [[0, 0], [30000, 0], [30000, 100000], [0, 100000]])) }]);
+    const entries = ["D1.fcs", "D1.fcs", "D2.fcs"].map((name) => t.entry(openSample(fcsBytes([{}])), name));
+    expect(() => exportFlowJo11Workbench({ samples: entries, fcsFolder: "/Users/D1/data", name: "x" }))
+      .toThrow("A FlowJo 11 workbench names each FCS file by its name in one folder, where only one file of a name can be; more than one of these " +
+        "files is named D1.fcs, so FlowJo 11 would read one file for all of them. Rename them apart, or export them as workbenches of their own.");
+    expect(() => exportFlowJo11Workbench({ samples: [entries[0], entries[2]], fcsFolder: "/Users/D1/data", name: "x" })).not.toThrow();
   });
 
   it("needs the FCS folder as an absolute path", () => {

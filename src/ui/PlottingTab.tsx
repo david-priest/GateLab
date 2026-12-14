@@ -38,9 +38,10 @@ import { BASE_PROPORTIONS_SETTINGS, consistentPlotType, DEFAULT_RIDGELINE_STYLE,
 import { buildCellValuesModel } from "../engine/cellValuesModel";
 import { CellValuesChart, cellChartAxis, cellPlotType, splitsViolins, type CellChannelPart } from "./CellValuesChart";
 import { sharesValueAxis, valueAxisOptions } from "./chart/valueAxis";
-import { comparisonDescription, comparisonPaired, importedChartTests, importedRowsDrawn, pairsAdjustedOver } from "./chart/chartComparisons";
+import { comparisonDescription, comparisonPaired, importedChartTests, importedRowsDrawn, pairsAdjustedOver, type ChartChange } from "./chart/chartComparisons";
 import { isCompositionChart } from "./chart/compositionChart";
 import { columnValueOrder } from "../engine/levelOrder";
+import { perUnitProps } from "../engine/proportions";
 import { importedTestsOf, readTestsTable, type ReadTestsTable } from "./chart/importedTests";
 import { pickFilesWithChooser, pickFileSource, supportsFileSystemAccess } from "../engine/fsAccess";
 import { StatisticChart, statisticChartFrame } from "./StatisticChart";
@@ -58,7 +59,7 @@ import { useEveryPageMenu } from "./layoutHandoff/useEveryPageMenu";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import type { MenuEntry } from "./MenuButton";
 import { chartShelfAllowed, chartShelves, placeChartDimension, type ChartDimension, type ChartShelf } from "./plottingShelves";
-import { composeProportionsChartSvg, divisionWithinName, log2RatioLeftOut, proportionPanelTests, ProportionsChart, proportionTestPanels, proportionsFactorTitle, proportionsValueTitle } from "./ProportionsChart";
+import { changeFromBaseline, composeProportionsChartSvg, divisionWithinName, log2RatioLeftOut, proportionPanelTests, ProportionsChart, proportionTestPanels, proportionsFactorTitle, proportionsValueTitle } from "./ProportionsChart";
 
 // The chart moved to ProportionsChart.tsx and its label format to chart/chartFormat.ts; their
 // names stay exported from here, where other files and tests import them.
@@ -517,6 +518,16 @@ export function PlottingTab({
     heatmapClusterColumns,
     heatmapShowValues,
     heatmapCellSize,
+    referenceGroups,
+    summaryMark,
+    baselineGroup,
+    changeKind,
+    shapeSel,
+    groupBlockSel,
+    barCounts,
+    countFloor,
+    pAdjust,
+    importedTests,
   ]);
 
   useEffect(() => {
@@ -686,7 +697,7 @@ export function PlottingTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupBlockSel, metadataColumns, modelSettings, files, metadata, columnLevels]);
   const facetLevels = useMemo(() => plottingFacetLevels(modelSettings, files, metadata, columnLevels), [modelSettings, files, metadata, columnLevels]);
-  const unitLevels = useMemo(() => plottingFactorLevels(modelSettings, unitSel, files, metadata, columnLevels), [modelSettings, unitSel, files, metadata, columnLevels]);
+  const unitLevels = useMemo(() => plottingFactorLevels(modelSettings, unitSel, files, metadata, columnLevels, true), [modelSettings, unitSel, files, metadata, columnLevels]);
   const levels = { groups: groupLevels, facets: facetLevels, units: unitLevels };
   const replicates = useMemo(
     () => (unitModel && replicateMarks !== "none" ? { unitModel, statistic: replicateMarks, unitSel, unitLevels, test: rankTest && !together, comparisons: { comparisons, comparisonsShow } } : undefined),
@@ -778,7 +789,9 @@ export function PlottingTab({
           ...(changeBaseline ? { change: { group: changeBaseline, kind: changeKind ?? "difference" } } : {}),
         }
       : undefined;
-    return proportionsDataTable(model, titles, (id) => names.get(id) ?? id, unitSel === SAMPLE_OPT || unitSel === NONE_OPT, levels, composition ? "parent" : proportionValue, tests);
+    // The unit column follows the chart's change from its baseline, with the tests on or off.
+    const change: ChartChange | null = changeBaseline && !composition ? { group: changeBaseline, kind: changeKind ?? "difference" } : null;
+    return proportionsDataTable(model, titles, (id) => names.get(id) ?? id, unitSel === SAMPLE_OPT || unitSel === NONE_OPT, levels, composition ? "parent" : proportionValue, tests, change);
   },
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [heatmap, heatmapMatrix, stat, cells, model, cellModel, channelParts, channel, valueKind, modelSettings, files, metadata, activeState.gate_version, activeState.stored_hierarchies, dataRevisionKey, groupSel, unitSel, facetSel, groupLevels, facetLevels, unitLevels, statistic, errorBar, rankTest, together, comparisons, comparisonsShow, pairedLines, xAxis, plotType, proportionValue, panelWidth, chartHeight, fontTick, fontAxis, replicates, pAdjust, importedTests, referenceGroups, baselineGroup, changeKind]);
@@ -883,9 +896,18 @@ export function PlottingTab({
   const importedDrawn = useMemo(() => {
     if (!importedTests || !proportionChart) return { drawn: 0, severalFacets: [] as number[] };
     const facets = model.hasFacet ? columnValueOrder(model.perSample.map((row) => row.facet ?? ""), facetLevels) : [null];
-    const placed = importedChartTests(proportionTestPanels(model, facets, chartGroups, proportionValue, { imported: { tests: importedTests } }), importedTests);
+    // The groups along x as the chart draws them: with a change, not the baseline nor a group with no change from it.
+    const changed = changeBaseline
+      ? new Set(changeFromBaseline(perUnitProps(model.perSample, model.catLevels.length), { group: changeBaseline, kind: changeKind ?? "difference" }).map((unit) => unit.group))
+      : null;
+    const groups = changed ? chartGroups.filter((group) => changed.has(group)) : chartGroups;
+    // A line chart's reference groups take no part in its tests, as in the chart. The panels hold
+    // the units' shares, not their changes, so which facet holds a row where a facet has no
+    // baseline is left as it was.
+    const untested = plotType === "lines" && referenceGroups.length ? { untested: referenceGroups } : {};
+    const placed = importedChartTests(proportionTestPanels(model, facets, groups, proportionValue, { imported: { tests: importedTests }, ...untested }), importedTests);
     return { drawn: importedRowsDrawn(placed.tests.values(), comparisonsShow), severalFacets: placed.severalFacets };
-  }, [importedTests, proportionChart, model, facetLevels, chartGroups, proportionValue, comparisonsShow]);
+  }, [importedTests, proportionChart, model, facetLevels, chartGroups, proportionValue, comparisonsShow, changeBaseline, changeKind, plotType, referenceGroups]);
   const takeTestsTable = (read: ReadTestsTable, groups?: [string, string]) => {
     setImportedTests(importedTestsOf(read, groups));
     setRankTest(true);

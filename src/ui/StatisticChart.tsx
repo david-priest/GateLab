@@ -378,10 +378,15 @@ export function statisticChannelsFrame(
   const most = (of: (layout: (typeof layouts)[number]) => number) => Math.max(0, ...layouts.map(of));
   const margin = { top: most((l) => l.margin.top), right: most((l) => l.margin.right), bottom: most((l) => l.margin.bottom), left: most((l) => l.margin.left) };
   const inner = most((l) => l.width - l.margin.left - l.margin.right);
+  // The groups are the first channel's, then any a later channel alone holds; with the groups along
+  // x, each slot takes its group's colour among them, so a group keeps one colour in every channel.
+  const groups = columnValueOrder(frames.flatMap((frame) => frame.groups), order.groups);
+  const byGroup = chartXAxis(settings) === "groups";
+  const tone = <T extends { label: string; colour: number }>(slot: T): T => (byGroup ? { ...slot, colour: groups.indexOf(slot.label) } : slot);
   return {
     points: frames.flatMap((frame) => frame.points),
-    groups: frames[0]?.groups ?? [],
-    panels: frames.flatMap((frame, ci) => frame.panels.map((panel) => ({ ...panel, key: `c${ci}-${panel.key}`, channel: parts[ci].key, title: [panel.title, parts[ci].label].filter(Boolean).join(" · ") }))),
+    groups,
+    panels: frames.flatMap((frame, ci) => frame.panels.map((panel) => ({ ...panel, key: `c${ci}-${panel.key}`, channel: parts[ci].key, title: [panel.title, parts[ci].label].filter(Boolean).join(" · "), slots: panel.slots.map(tone) }))),
     axes: frames.flatMap((frame) => frame.axes),
     layout: {
       ...layouts[0],

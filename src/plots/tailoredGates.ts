@@ -13,6 +13,7 @@ import { templateOf } from "../engine/groups";
 import { tailoredGateIds } from "../engine/templateSync";
 import type { Gate } from "../engine/models";
 import { switchedOnGateIds, type CoreState, type GatingDerived } from "../store";
+import { overMasks } from "../gatingMaskRetention";
 
 /** A gate the viewed file holds at coordinates of its own, or its group's. */
 export interface TailoredVersion {
@@ -256,5 +257,6 @@ export function withOwnGateMasks(keyed: GatingDerived, own: GatingDerived, ownGa
       if (mask) gateMasks[gateMaskKey(liveId, quadrant)] = mask;
     }
   }
-  return { ...keyed, gateMasks };
+  // Laid over, not spread: a spread would read the population masks and keep them (gatingMaskRetention).
+  return overMasks(keyed, { gateMasks });
 }

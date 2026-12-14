@@ -28,7 +28,7 @@
  * cleared and named; a plot drawn on one is re-pointed to its nearest surviving ancestor.
  */
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import type { Gate, Population, PopulationMap, TransformSpec } from "./models";
+import { isUnbounded, type Gate, type Population, type PopulationMap, type TransformSpec } from "./models";
 import { ellipseBoundary } from "./ellipse";
 import { transformFromSpec } from "./sample";
 import { chorusDisplayFromKeywords, chorusAxisSpec } from "./chorusExperiment";
@@ -148,7 +148,11 @@ function rawVertices(
   const toRaw = (point: [number, number]): [number, number] => {
     if (gate.space !== "display" || !gate.transforms) return point;
     const tx = gate.transforms[axes[0]], ty = gate.transforms[axes[1]];
-    return [tx ? transformFromSpec(tx).inverse(point[0]) : point[0], ty ? transformFromSpec(ty).inverse(point[1]) : point[1]];
+    // An edge with no bound (+-UNBOUNDED, as Gating-ML import and the bisector give it) has none
+    // in raw values either, and is written as a raw-space one is. Through the inverse it became
+    // Infinity, which formatDouble writes as 0.0: the open side was written at 0.
+    const back = (spec: TransformSpec | undefined, v: number): number => (!spec || isUnbounded(v) ? v : transformFromSpec(spec).inverse(v));
+    return [back(tx, point[0]), back(ty, point[1])];
   };
   // Densify a raw-straight edge where Chorus would draw it straight in its biexponential: the
   // points between the corners, spaced evenly in raw, keep the outline where the two differ.

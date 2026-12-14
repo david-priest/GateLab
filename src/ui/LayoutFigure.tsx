@@ -19,6 +19,7 @@ import type { IllustrationConfig } from "../engine/workspace";
 import type { CoreState } from "../store";
 import { FigureGrid, colourFigureSummaries } from "./FigureGrid";
 import { headOverlaidPopulations } from "./overlayHeading";
+import { withCurrentPopulationNames } from "./figurePopulationNames";
 import { useFigurePanels } from "./useFigurePanels";
 import { inlineZoom, settleNaturalSize, type NaturalSize } from "./layout/naturalSize";
 
@@ -33,7 +34,8 @@ export function figureOfBlock(
   const first = config.figure?.plots[0];
   return {
     ...config,
-    figure: migrateFigure(config, files, trees, state.active_hierarchy_id, first?.x ?? "", first?.y ?? ""),
+    // Its populations named as their trees name them now, as the Illustration tab names them.
+    figure: withCurrentPopulationNames(migrateFigure(config, files, trees, state.active_hierarchy_id, first?.x ?? "", first?.y ?? ""), trees),
   };
 }
 

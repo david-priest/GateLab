@@ -2,7 +2,7 @@
 // moves, resizes, deletes, copies and the sheet's iteration. Synthetic items only.
 
 import { describe, expect, it } from "vitest";
-import { cloneLayoutWorkspace, copyLayoutItems, createLayoutSheet, type LayoutItem, type LayoutSheet, type LayoutWorkspace } from "../../engine/layout";
+import { applyLayoutPage, cloneLayoutWorkspace, copyLayoutItems, createLayoutSheet, defaultLayoutPage, pageSizePx, type LayoutItem, type LayoutSheet, type LayoutWorkspace } from "../../engine/layout";
 import { expandLayoutSheet } from "../../engine/layoutBatch";
 import {
   addPanelLetters,
@@ -206,6 +206,33 @@ describe("panel letters on a sheet", () => {
     const letters = tiled.items.filter((item) => item.recipe.kind === "text");
     expect(letters).toHaveLength(2);
     letters.forEach((letter, i) => expect(plots[i].x - letter.x).toBe(200 - letterOf(sheet, "p1").x));
+  });
+
+  it("letters the pages of a sheet in turn, each in reading order, when pages sit side by side", () => {
+    const sheet = sheetOf([]);
+    applyLayoutPage(sheet, { ...defaultLayoutPage(), columns: 2, rows: 1 });
+    const one = pageSizePx(sheet.page);
+    // Page 1: two panels, one above the other. Page 2: one panel level with the first.
+    sheet.items = [plot("p1-top", 80, 80), plot("p1-bottom", 80, 400), plot("p2-top", one.width + 80, 80)];
+    addPanelLetters(sheet, null);
+    expect(lettersByItem(sheet)).toEqual({ "p1-top": "A", "p1-bottom": "B", "p2-top": "C" });
+    expect(letterOf(sheet, "p2-top").recipe).toMatchObject({ text: "C" });
+  });
+
+  it("letters a grid of pages row by row of pages, as the export numbers them", () => {
+    const sheet = sheetOf([]);
+    applyLayoutPage(sheet, { ...defaultLayoutPage(), columns: 2, rows: 2 });
+    const one = pageSizePx(sheet.page);
+    // Page 1 holds two panels, one at its foot; pages 2 to 4 one each, added out of order.
+    sheet.items = [
+      plot("page4", one.width + 80, one.height + 80),
+      plot("page2", one.width + 80, 80),
+      plot("page1-foot", 80, one.height - 260),
+      plot("page3", 80, one.height + 80),
+      plot("page1", 80, 80),
+    ];
+    addPanelLetters(sheet, null);
+    expect(lettersByItem(sheet)).toEqual({ page1: "A", "page1-foot": "B", page2: "C", page3: "D", page4: "E" });
   });
 
   it("leaves a sheet without letters as it was", () => {

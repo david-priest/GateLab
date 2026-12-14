@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import cytofSrc from "../../vendor/GateLabR/inst/app/www/cytof_plot.js?raw";
 import miniSrc from "../../vendor/GateLabR/inst/app/www/mini_plot.js?raw";
-import { AVAILABLE_WIDTH_SRC, ELLIPSE_PIXEL_GEOMETRY_SRC, patchAvailableWidth, patchControlUnderlay, patchCytofForGateLab, patchMiniPlot, patchExactPlotSize, patchNoOuterTicks, patchPlotSide, patchOverlayDrawOrder, patchPlotWidthFloor, patchPointSizes, patchPolygonDraftKeys, patchTailoredGates } from "./loadPlots";
+import { AVAILABLE_WIDTH_SRC, ELLIPSE_PIXEL_GEOMETRY_SRC, patchAvailableWidth, patchControlUnderlay, patchCytofForGateLab, patchMiniPlot, patchExactPlotSize, patchNoOuterTicks, patchPlotSide, patchOverlayDrawOrder, patchPlotWidthFloor, patchPointSizes, patchPolygonDraftKeys, patchStaleDeferredAfterEdit, patchTailoredGates } from "./loadPlots";
 
 describe("GateLab cytof plot width", () => {
   it("lets the plot shrink to 300 px so it fits a phone's width", () => {
@@ -994,6 +994,31 @@ describe("GateLab cytof polygon draft", () => {
     expect(full).toContain("closeGateGaps: _closeGateGaps");
     expect(() => new Function(full)).not.toThrow();
     expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+describe("GateLab cytof drag ends that the renderer does not latch", () => {
+  it("drop the render deferred during the drag instead of drawing it, for each of the six", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const full = patchCytofForGateLab(cytofSrc);
+    expect(warn).not.toHaveBeenCalled();
+    const marker = "_deferredPlot = null; // GateLab: the deferred render predates this edit.";
+    // A quadrant's centre, a curly arm, a spider arm, a quadrant label, a gate label, an ellipse handle.
+    expect(full.split(marker).length - 1).toBe(6);
+    for (const report of ["'gate_quadrant_move'", "'gate_quadrant_curl'", "'gate_quadrant_arm'", "'gate_label_move'", "_notifyLabelMove(g_ref", "'ellipse_edit'"]) {
+      const at = full.indexOf(report);
+      expect(at, report).toBeGreaterThan(0);
+      const after = full.slice(at, full.indexOf("});", full.indexOf(marker, at)) + 3);
+      expect(after, report).toContain(marker);
+      expect(after, report).not.toContain("_flushDeferredPlot();");
+    }
+    // Latched polygon and rectangle drags keep their flush: the latch is drawn over the payload.
+    const vertexEnd = full.indexOf("_notifyGateEdit(gate);\n                _flushDeferredPlot();");
+    expect(vertexEnd).toBeGreaterThan(0);
+    // Idempotent, and the patched renderer still parses.
+    expect(patchStaleDeferredAfterEdit(full)).toBe(full);
+    expect(() => new Function(full)).not.toThrow();
     warn.mockRestore();
   });
 });

@@ -384,6 +384,42 @@ describe("what a switch would do", () => {
     expect(plan.uncovered).toEqual([{ name: "D2.fcs", wrongInstrument: false, missingChannels: ["FL2-A"], message: null }]);
   });
 
+  it("does not count a gate on a channel a CyTOF matrix's solve leaves out as recomputed", () => {
+    // Y89Di spills 1% into Ir191Di in the matrix, but the NNLS solve includes Y89Di only: Ir191Di
+    // is read from Original, so a gate on it keeps its members.
+    const canonical = validateAndCanonicalizeCompensationMatrix({
+      sourceChannels: ["Y89Di", "Ir191Di"], receiverChannels: ["Y89Di", "Ir191Di"],
+      matrix: [[1, 0.01], [0, 1]],
+    }, "cytof-spillover");
+    if (!canonical.ok) throw new Error("fixture matrix failed");
+    const d1 = new Sample({
+      version: "FCS3.1", nEvents: 3, instrument: "cytof", keywords: {},
+      channels: [
+        { index: 0, name: "Y89Di", marker: "CD45", bits: 32, range: 1000 },
+        { index: 1, name: "Ir191Di", marker: "DNA", bits: 32, range: 1000 },
+      ],
+      columns: [Float32Array.from([10, 20, 30]), Float32Array.from([100, 200, 300])],
+      spillover: null,
+    });
+    const dna = newGate("DNA_positive", "rectangle", "DNA", "DNA", [[150, 150], [400, 150], [400, 400], [150, 400]]);
+    const cd45 = newGate("CD45_positive", "rectangle", "CD45", "CD45", [[15, 15], [40, 15], [40, 40], [15, 40]]);
+    const root = newPopulation("All Events");
+    const dnaPositive = newPopulation("DNA_positive", [newGateRef(dna.gate_id)], root.population_id);
+    const cd45Positive = newPopulation("CD45_positive", [newGateRef(cd45.gate_id)], dnaPositive.population_id);
+    const populations: PopulationMap = Object.fromEntries(
+      [root, dnaPositive, cd45Positive].map((population) => [population.population_id, population]),
+    );
+    const plan = (gates: Record<string, Gate>, included?: readonly string[]) => planMatrixSwitch(
+      canonical.value, "cytof-spillover", [{ name: "D1.fcs", sample: d1 }], d1,
+      gates, populations, root.population_id, included,
+    );
+    expect(plan({ [dna.gate_id]: dna }, ["Y89Di"])).toMatchObject({ uncovered: [], gateCount: 0, populationCount: 0 });
+    // A gate on the included channel is, and so is every population below it.
+    expect(plan({ [dna.gate_id]: dna, [cd45.gate_id]: cd45 }, ["Y89Di"])).toMatchObject({ gateCount: 1, populationCount: 1 });
+    // Every receiver is in the solve where the included channels are not given.
+    expect(plan({ [dna.gate_id]: dna })).toMatchObject({ gateCount: 1, populationCount: 2 });
+  });
+
   it("names a copy that no row has", () => {
     expect(copyName("control", new Set(["control"]))).toBe("control copy");
     expect(copyName("control", new Set(["control", "control copy"]))).toBe("control copy 2");

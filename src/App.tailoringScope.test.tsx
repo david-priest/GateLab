@@ -40,6 +40,7 @@ vi.mock("./engine/fcs", async (importOriginal) => {
   return { ...actual, parseFcs: (buffer: ArrayBuffer) => syntheticFcs(new Uint8Array(buffer)[0]) };
 });
 import App from "./App";
+import { PLOT_MOVE_SETTLE_MS } from "./plotMoveSettle";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -75,7 +76,8 @@ async function switchOn() { if (switchLabel() !== "this file") act(() => cellsSw
 const references = (): { vertices: [number, number][]; color: string }[] => payload().gate_references ?? [];
 const badge = (name: string) => fileRow(name).querySelector(".gl-sample-tailored")?.textContent ?? null;
 async function view(name: string) { act(() => fileRow(name).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }))); await settle(); }
-async function drag(vertices: [number, number][]) { act(() => plotHarness.props!.onGateEdit({ gate_id: cells().gate_id, vertices })); await settle(); }
+// A move's gating is derived once the moves stop (plotMoveSettle.ts): wait past that.
+async function drag(vertices: [number, number][]) { act(() => plotHarness.props!.onGateEdit({ gate_id: cells().gate_id, vertices })); await settle(Math.ceil(PLOT_MOVE_SETTLE_MS / 20) + 3); }
 async function undo() { act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true })); }); await settle(); }
 /** Cells' menu, opened by a right-click on its row in the gate list, and one item of it. */
 async function menu(item: string) {

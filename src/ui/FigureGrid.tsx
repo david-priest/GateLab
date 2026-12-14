@@ -7,7 +7,7 @@ import type {
 } from "../engine/figure";
 import type { IllustrationConfig } from "../engine/workspace";
 import { drawFigurePlot } from "../plots/figurePlot";
-import { buildHeatmapMatrix, splitHeatmapPage } from "../engine/figureHeatmap";
+import { buildHeatmapMatrix, splitHeatmapPage, type HeatmapMatrix } from "../engine/figureHeatmap";
 import { FigureHeatmap } from "./FigureHeatmap";
 import { chartLeftMargin, FigureChartPanel, figureStatisticAxes, summaryChartPlacement, type FigureSummaryFrame } from "./FigureChartPanel";
 import type { FigureChartData } from "./figureChartData";
@@ -252,6 +252,25 @@ export function summaryFrame(panel: FigurePanel, size: number): FigureSummaryFra
 
 function prefix(group: FigureValue[], depth: number) {
   return JSON.stringify(group.slice(0, depth + 1));
+}
+
+/**
+ * What a heatmap row shows in place of its event count when none of its panels has a summary: its
+ * panels' problem, so a row that was not computed, or has nothing to show, is not drawn as a row
+ * of 0 events. Keyed by row.
+ */
+export function heatmapRowNotes(
+  matrix: HeatmapMatrix,
+  panels: Record<string, FigurePanelData>,
+): Record<string, string> {
+  const notes: Record<string, string> = {};
+  for (const row of matrix.rows) {
+    const own = [...new Set(row.panelKeys.filter((key): key is string => !!key))].map((key) => panels[key]);
+    if (!own.length || own.some((panel) => !panel || panel.config)) continue;
+    const problem = own.find((panel) => panel.problem)?.problem;
+    if (problem) notes[row.key] = problem;
+  }
+  return notes;
 }
 
 /** Normalisation is explicit and uses the whole visible page, never the sampled point cloud. */
@@ -565,7 +584,7 @@ export function FigureGrid({
         <tbody className="gl-figure-heatmap-body">
           <tr>
             <td colSpan={Math.max(1, rowDepth + grid.columns.length)} data-figure-panel="heatmap-matrix" onContextMenu={onMatrixContextMenu}>
-              <FigureHeatmap matrix={matrix} config={config} cellSize={Math.max(12, Math.min(120, config.heatmapCellSize ?? 28))} />
+              <FigureHeatmap matrix={matrix} config={config} cellSize={Math.max(12, Math.min(120, config.heatmapCellSize ?? 28))} rowNotes={heatmapRowNotes(matrix, panels)} />
             </td>
           </tr>
         </tbody>

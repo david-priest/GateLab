@@ -254,6 +254,8 @@ export function flowJo11WorkbenchToWorkspace(wb: FlowJo11Workbench): string {
   const pops = collection(a, "populations");
   const cytometers = collection(a, "cytometers");
   const matrices = spilloverMatrices(a);
+  /** Each gate definition's place in the workbench's listing, which every sample shares. */
+  const defIndex = new Map(Object.keys(defs).map((id, i) => [id, i]));
 
   const matrixXml = (node: Node): string => {
     const def = (node.definition ?? {}) as Json;
@@ -331,6 +333,26 @@ export function flowJo11WorkbenchToWorkspace(wb: FlowJo11Workbench): string {
       if (!c) continue;
       if (!childrenOf.has(c)) childrenOf.set(c, []);
       childrenOf.get(c)!.push(p);
+    }
+    // Siblings of one name are numbered in the order they are written ("Cells", "Cells (2)";
+    // flowjoWorkspace.ts), and a workbench may list each sample's populations in another order.
+    // Such siblings take the places they hold in the order of their gate definitions, which every
+    // sample shares, so one definition carries one name in every sample; other siblings stay put.
+    const defRank = (p: Node): [number, number] => [
+      defIndex.get(p.parents?.populationDefinitions?.[0] ?? "") ?? Infinity,
+      Number((p.definition as Json | undefined)?.populationNumber ?? 0),
+    ];
+    for (const kids of childrenOf.values()) {
+      const slotsByName = new Map<string, number[]>();
+      kids.forEach((p, i) => slotsByName.set(nameOf(p), [...(slotsByName.get(nameOf(p)) ?? []), i]));
+      for (const slots of slotsByName.values()) {
+        if (slots.length < 2) continue;
+        const ordered = slots.map((i) => kids[i]).sort((a, b) => {
+          const [ra, rb] = [defRank(a), defRank(b)];
+          return ra[0] !== rb[0] ? (ra[0] < rb[0] ? -1 : 1) : ra[1] - rb[1];
+        });
+        slots.forEach((slot, j) => { kids[slot] = ordered[j]; });
+      }
     }
     const pathOf = (p: Node): string => {
       const names: string[] = [];

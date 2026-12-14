@@ -7,6 +7,7 @@ import type { FigureChart, FigurePanel, FigurePanelData } from "../engine/figure
 import type { IllustrationConfig } from "../engine/workspace";
 import type { CellValuesModel } from "../engine/cellValuesModel";
 import { PROPORTIONS_NO_FACTOR, PROPORTIONS_SAMPLE_FACTOR, type ProportionsSettings } from "../engine/proportionsSettings";
+import type { SampleComposition } from "../engine/proportions";
 import { cellChartAxis, cellChartLayout, cellPanelAxes, cellPanels, cellPlotType, cellReplicateFrame, cellSlotN } from "./CellValuesChart";
 import { statisticAxisValues, statisticChartFrame, statisticGroups, statisticPanels, statisticPoints, statisticValueAxis } from "./StatisticChart";
 import { proportionPanelLayout } from "./PlottingTab";
@@ -165,6 +166,19 @@ function withoutGroupNames<T extends { perSample: { group: string }[] }>(model: 
   return { ...model, perSample: model.perSample.map((row) => ({ ...row, group: " ".repeat(groups.indexOf(row.group) + 1) })) };
 }
 
+/**
+ * A summary's composition with an empty row (no events) at each place none of whose files is drawn,
+ * the rows in the places' order, so every other bar stays under its own column, as a per-cell or
+ * statistic summary keeps an empty place.
+ */
+function withEmptyPlaces<T extends { catLevels: readonly string[]; perSample: SampleComposition[] }>(model: T, places: readonly string[]): T {
+  const placed = places.flatMap((place) => {
+    const rows = model.perSample.filter((row) => row.group === place);
+    return rows.length ? rows : [{ unit: "", group: place, facet: null, catCounts: model.catLevels.map(() => 0) }];
+  });
+  return { ...model, perSample: [...placed, ...model.perSample.filter((row) => !places.includes(row.group))] };
+}
+
 /** Cells with their groups named by blanks, one more for each group, for a summary drawn without its file labels. */
 function withoutCellGroupNames<T extends { violins: { group: string }[] }>(model: T, levels: readonly string[]): T {
   const name = (group: string) => " ".repeat(levels.indexOf(group) + 1);
@@ -214,7 +228,8 @@ export function FigureChartBody({
   if (data.valueKind === "proportion" && data.proportions) {
     // A composition's x axis is its files, named by the grid's headings when there is one.
     // A summary without its labels names each bar's group by blanks of its own length, which keeps the bars apart.
-    const model = !data.summary || labels ? data.proportions : withoutGroupNames(data.proportions);
+    const slotted = data.summary && data.groupLevels ? withEmptyPlaces(data.proportions, data.groupLevels) : data.proportions;
+    const model = !data.summary || labels ? slotted : withoutGroupNames(slotted);
     const groups = [...new Set(model.perSample.map((row) => row.group))];
     const frameAt = (panelWidth: number) => proportionPanelLayout("stacked", groups, groups.length, fonts.tick, panelWidth);
     const place = placed((panelWidth) => frameAt(panelWidth).margin);

@@ -102,6 +102,19 @@ describe("A Layout block's source", () => {
     expect(source.shows).toContain("2 files pooled");
   });
 
+  it("of a pooled plot names only the files it draws, and the one left out with why", () => {
+    const fx = fixture();
+    // D2's FSC-A carries a marker D1's does not: the pool cannot join it, so the plot draws D1 and D3.
+    const d2 = fcs(EVENTS.D2);
+    d2.channels = d2.channels.map((channel) => (channel.name === "FSC-A" ? { ...channel, marker: "CD45" } : channel));
+    const sample = new Sample(d2);
+    const samples = fx.ctx.samples.map((entry) => (entry.id === "D2" ? { ...entry, sample, derived: recomputeGating(sample, fx.state) } : entry));
+    const ctx = { ...fx.ctx, samples };
+    const source = describeLayoutBlock(item({ kind: "histogram", sampleId: "D1", populationId: fx.cd4, xChannel: "FSC-A", yChannel: null, displayMode: "pseudocolor", pool: { sampleIds: ["D1", "D2", "D3"] } }), ctx)!;
+    expect(source).toMatchObject({ kind: "pool", files: ["D1.fcs", "D3.fcs"] });
+    expect(source.shows).toContain("in 2 of 3 files pooled; not pooled: D2.fcs (");
+  });
+
   it("of a strategy gives the target population's count on its file", () => {
     const fx = fixture();
     const source = describeLayoutBlock(item({ kind: "strategy", sampleId: "D1", populationId: fx.cd8, fullPath: true, displayMode: "pseudocolor" }), fx.ctx)!;

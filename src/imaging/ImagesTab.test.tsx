@@ -42,6 +42,7 @@ function fakeService(hasImage: number[]) {
   };
   const service = {
     attach() {}, detach() {}, hasSource: () => true,
+    sourceGeneration: () => 1, subscribeSources: () => () => undefined,
     knownInfo: () => info, info: async () => info,
     cached: () => null,
     render(_fileKey: string, eventIndex: number, spec: unknown, lane: string) {

@@ -2,7 +2,7 @@
 // place among all the files the chart was made with, so a group or a level keeps one colour when a
 // Layout iteration or a panel draws only some of those files.
 
-import { divisionLevels, resolvePerSampleValue, type DivisionProfileLike, type PerSampleFactor } from "../engine/factors";
+import { divisionLevels, resolvePerSampleValue, resolveReplicateUnit, type DivisionProfileLike, type PerSampleFactor } from "../engine/factors";
 import { SAMPLE_ID_FIELD, sampleDisplayId } from "../engine/metadata";
 import { paletteColors, type PaletteName } from "../engine/palettes";
 import { PROPORTIONS_NO_FACTOR, PROPORTIONS_SAMPLE_FACTOR, type ProportionsSettings } from "../engine/proportionsSettings";
@@ -17,7 +17,8 @@ export type ColumnLevels = Readonly<Record<string, readonly string[]>>;
  * first file in the file list's order, as Illustration and the file list order them; the files
  * themselves in the file list's order. `factor` is a Group, Replicate unit or Facet picker's value;
  * a file resolves to its level as the Plotting models resolve it (no group is a group per file, a
- * file is named by its file name).
+ * file is named by its file name). As the replicate unit (`asUnit`), a file with no value in the
+ * column is a unit of its own, as the models take it (resolveReplicateUnit).
  */
 export function plottingFactorLevels(
   settings: Pick<ProportionsSettings, "files">,
@@ -25,12 +26,13 @@ export function plottingFactorLevels(
   files: readonly { id: string; name: string }[],
   metadata: Readonly<Record<string, Readonly<Record<string, string>> | undefined>>,
   columnLevels?: ColumnLevels,
+  asUnit = false,
 ): string[] {
   const spec: PerSampleFactor =
     factor === PROPORTIONS_NO_FACTOR || factor === PROPORTIONS_SAMPLE_FACTOR ? { kind: "sample" } : { kind: "metadata", field: factor };
   const values = fileListOrder(files, settings.files).map((entry) => {
     const row = { ...metadata[entry.id], [SAMPLE_ID_FIELD]: sampleDisplayId(entry.name, metadata[entry.id]) };
-    return resolvePerSampleValue(spec, entry.name, row);
+    return asUnit && spec.kind === "metadata" ? resolveReplicateUnit(spec, entry, row) : resolvePerSampleValue(spec, entry.name, row);
   });
   return columnValueOrder(values, spec.kind === "metadata" ? columnLevels?.[spec.field] : undefined);
 }
@@ -90,8 +92,8 @@ export function plottingColumnBy(
   const byKey = new Map<string, string>();
   for (const entry of fileListOrder(files, settings.files)) {
     const row = { ...metadata[entry.id], [SAMPLE_ID_FIELD]: sampleDisplayId(entry.name, metadata[entry.id]) };
-    // As the Plotting models key them: a unit that is the file by its id, a group by its file name.
-    const key = by === "unit" && spec.kind === "sample" ? entry.id : resolvePerSampleValue(spec, entry.name, row);
+    // As the Plotting models key them: a unit that is the file by its id (a file with no unit value its own unit), a group by its file name.
+    const key = by === "unit" ? resolveReplicateUnit(spec, entry, row) : resolvePerSampleValue(spec, entry.name, row);
     const value = resolvePerSampleValue({ kind: "metadata", field: column }, entry.name, row);
     const held = byKey.get(key);
     byKey.set(key, held === undefined || held === value ? value : "mixed");

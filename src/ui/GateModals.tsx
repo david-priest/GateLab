@@ -19,6 +19,7 @@ import {
   type QuadrantNaming,
 } from "../engine/quadrantNames";
 import { useI18n } from "./i18n";
+import { rectangleSideFromDisplay } from "../plots/gatePayload";
 
 interface Props {
   pending: NewGate;
@@ -221,7 +222,13 @@ export function GateModals({
       onConfirm={(nameInput, createPop, popNameInput, parentId) => {
         let gateName = nameInput.trim() || `Gate_${nGates + 1}`;
         if (createPop) gateName = appendSuffix(gateName, "gate");
-        const vertices = pending.vertices.map(toGating);
+        // A rectangle side drawn at or below a biex axis's floor holds the events drawn there.
+        const vertices = pending.gate_type === "rectangle"
+          ? pending.vertices.map((v): Vertex => [
+            rectangleSideFromDisplay(sample, spaceFields, pending.x_channel, v[0]),
+            rectangleSideFromDisplay(sample, spaceFields, pending.y_channel, v[1]),
+          ])
+          : pending.vertices.map(toGating);
         onConfirm({
           type: "addGate",
           gateType: pending.gate_type as "polygon" | "rectangle",

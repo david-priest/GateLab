@@ -114,8 +114,9 @@ function channelValue(config: Record<string, unknown> | null | undefined, list: 
 
 /**
  * Build the matrix for a page. Rows are the distinct population × file combinations among the
- * heatmap panels, in page order; columns each heatmap plot's channels, plots in page order. The file is
- * named in a row label only when the rows hold more than one file.
+ * heatmap panels, in page order; columns each heatmap plot's channels, plots in page order. The files
+ * are named in a row label only when the rows hold different files: by the file metadata values the
+ * row stands for, and by the file's name or the number of files.
  */
 export function buildHeatmapMatrix(
   page: FigurePage,
@@ -131,7 +132,7 @@ export function buildHeatmapMatrix(
   const columns: HeatmapMatrixColumn[] = [];
   const columnIndex = new Map<string, number>();
   const rowIndex = new Map<string, number>();
-  const rowsRaw: { key: string; population: string; samples: string[]; count: number; cells: Map<number, string> }[] = [];
+  const rowsRaw: { key: string; population: string; samples: string[]; groups: string; count: number; cells: Map<number, string> }[] = [];
   for (const panel of heatmapPanels) {
     if (!columnIndex.has(panel.plot.id)) {
       columnIndex.set(panel.plot.id, columns.length);
@@ -144,7 +145,12 @@ export function buildHeatmapMatrix(
     const key = `${panel.population.hierarchyId}|${panel.population.populationId}|${panel.samples.join(",")}`;
     if (!rowIndex.has(key)) {
       rowIndex.set(key, rowsRaw.length);
-      rowsRaw.push({ key, population: panel.population.label, samples: panel.samples, count: 0, cells: new Map() });
+      // The file metadata values the panel's row and column stand for (a pooled panel per value).
+      const groups = [...(page.rows[panel.row] ?? []), ...(page.columns[panel.column] ?? [])]
+        .filter((value) => value.dimension.startsWith("metadata:"))
+        .map((value) => value.label)
+        .join(" / ");
+      rowsRaw.push({ key, population: panel.population.label, samples: panel.samples, groups, count: 0, cells: new Map() });
     }
     const row = rowsRaw[rowIndex.get(key)!];
     // The plot's first column; its other channels follow it, read from the same panel.
@@ -154,8 +160,11 @@ export function buildHeatmapMatrix(
   }
   const sampleSets = new Set(rowsRaw.map((row) => row.samples.join(",")));
   const rows: HeatmapMatrixRow[] = rowsRaw.map((row) => {
-    const files = row.samples.map((id) => sampleLabel.get(id) ?? id);
-    const suffix = sampleSets.size > 1 ? ` · ${files.length > 1 ? `${files.length} files` : files[0]}` : "";
+    // Rows of other files are told apart by the metadata values they stand for and by their file,
+    // named as the page names it; a file the page does not name is counted, never shown by its id.
+    const files = row.samples.map((id) => sampleLabel.get(id));
+    const fileWord = files.length === 1 ? (files[0] ?? (row.groups ? "" : "1 file")) : `${files.length} files`;
+    const suffix = sampleSets.size > 1 ? ` · ${[row.groups, fileWord].filter(Boolean).join(" · ")}` : "";
     return {
       key: row.key,
       label: `${row.population}${suffix}`,

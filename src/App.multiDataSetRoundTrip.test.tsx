@@ -370,6 +370,26 @@ describe("data-set samples through a saved workspace", () => {
     for (const name of PLATE_SAMPLES) expect(host.textContent).toContain(name);
     expect(await countsBySample()).toEqual(EXPECTED);
   });
+
+  it("refuses a chosen folder whose plate of that name is another acquisition (FCS-5)", async () => {
+    await openPlateAndGate();
+    await click("Save As…");
+    const linked = [...saved.keys()].find((k) => k.endsWith(".gatelab"))!;
+
+    rerender();
+    remembered.clear();
+    // Another run's plate.fcs, with as many wells: its A02 holds 4 events, where the saved A02 held 3.
+    const other = fileHandle("plate.fcs", plateBytes(undefined, [[200, 210], [201, 211], [202, 212], [203, 213]]));
+    const folder = { kind: "directory", name: "run2", async *values() { yield other; } };
+    await openSaved(linked, () => folder);
+    expect(host.textContent).toContain("Linked FCS files unavailable");
+    await click("Choose FCS folder…");
+    const text = shown(host);
+    expect(text).toContain("Another acquisition");
+    expect(text).toContain("plate (data set 2 of 2, A02).fcs records $TOT 3");
+    expect(text).toContain("No workspace data were changed");
+    expect(host.querySelectorAll(".gl-sample-row")).toHaveLength(0);
+  });
 });
 
 // ── A FlowJo .wsp strategy on data-set samples ─────────────────────────────────────

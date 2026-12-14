@@ -496,6 +496,16 @@
 .gl-figure-warning button {
   margin-top: 8px;
 }
+/* A failure with its Retry: the message, the button under it, and what the button does. */
+.gl-figure-retry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.gl-figure-retry button {
+  margin-top: 4px;
+}
 .gl-figure-note {
   padding: 6px 15px;
   color: #5c687b;
@@ -562,6 +572,8 @@
 .gl-order-list-actions button { padding: 2px 7px; font-size: var(--gl-font-size-caption); }
 .gl-order-list-hint { font-size: var(--gl-font-size-caption); color: #64748b; }
 .gl-order-list-rows { border: 1px solid #e4e9f0; border-radius: 5px; max-height: 320px; overflow: auto; }
+.gl-figure-channel-order { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: 6px; }
+.gl-figure-channel-order .gl-order-list { margin-top: 0; }
 .gl-order-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; font-size: var(--gl-font-size-secondary); cursor: grab; user-select: none; -webkit-user-select: none; border-top: 1px solid #eef2f6; }
 .gl-order-row:first-child { border-top: 0; }
 .gl-order-row.is-chosen { background: #e6f0fc; }

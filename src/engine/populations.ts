@@ -104,6 +104,18 @@ export interface GatingResult {
 }
 
 /**
+ * An earlier gating of the same tree (same populations, root and file) that a regate may take
+ * from: a population none of whose references, nor any ancestor's, is to a gate mask in `changed`
+ * has the same members as then, so its mask and count are taken as they were.
+ */
+export interface GatingReuse {
+  masks: MaskMap;
+  counts: Record<string, number | null>;
+  /** gateMaskKey of every gate mask that is not the very one the earlier gating used. */
+  changed: ReadonlySet<string>;
+}
+
+/**
  * Apply the full gating strategy via BFS from the root population.
  * Mutates and returns `populations` (event_count / percent_of_parent) plus the
  * per-population event masks. `gateMasks` optionally supplies precomputed masks
@@ -115,6 +127,7 @@ export function applyGatingStrategy(
   rootPopulationId: string,
   data: AssayData | GateAssayData,
   gateMasks?: GateMaskCache,
+  reuse?: GatingReuse,
 ): GatingResult {
   const n = data.n;
   const result: MaskMap = {};
@@ -142,19 +155,67 @@ export function applyGatingStrategy(
   // events to decide 80k of them, once per gate reference. Indices also make the count exact
   // without a second full pass to add up a mask.
   const memberIndices: Record<string, Uint32Array> = {};
-  const rootIndices = new Uint32Array(n);
-  for (let i = 0; i < n; i++) rootIndices[i] = i;
-  memberIndices[rootPopulationId] = rootIndices;
+  // A leaf's events are never walked again: it keeps none.
+  const EMPTY_INDICES = new Uint32Array(0);
+  /**
+   * Populations taken from `reuse`, whose member indices are made from their mask only if a child
+   * is regated: the events of the mask in ascending order, as the walk keeps them.
+   */
+  const reusedMask: Record<string, Uint8Array> = {};
+  const indicesOf = (popId: string): Uint32Array => {
+    let indices = memberIndices[popId];
+    if (indices) return indices;
+    const mask = reusedMask[popId];
+    if (mask) {
+      indices = new Uint32Array(populationCounts[popId]);
+      let k = 0;
+      for (let i = 0; i < n; i++) if (mask[i]) indices[k++] = i;
+    } else {
+      indices = new Uint32Array(n);
+      for (let i = 0; i < n; i++) indices[i] = i;
+    }
+    memberIndices[popId] = indices;
+    return indices;
+  };
+  /** Whether a population's members may differ from `reuse`'s: its own references or an ancestor's. */
+  const regated = new Set<string>();
+  const takenAsBefore = (childId: string, parentId: string): boolean => {
+    if (!reuse || regated.has(parentId)) return false;
+    const child = populations[childId];
+    const mask = reuse.masks[childId];
+    const count = reuse.counts[childId];
+    if (!mask || mask.length !== n || typeof count !== "number") return false;
+    return child.gate_refs.every((ref) => gates[ref.gate_id] !== undefined && !reuse.changed.has(gateMaskKey(ref.gate_id, ref.quadrant)));
+  };
 
   const queue: string[] = [rootPopulationId];
   while (queue.length > 0) {
     const popId = queue.shift()!;
     const pop = populations[popId];
-    const parentIndices = memberIndices[popId];
+    // One scratch list per parent, reused by each of its children: a child keeps an exact-size
+    // copy of its events, and only when it has children of its own to walk them. A list the
+    // parent's size per child, kept as a view of it, held 96 x 12 MB at once under a debarcoding
+    // parent of 3.2M events, and the Illustration tab's second gating of the file failed with
+    // "Array buffer allocation failed".
+    let scratch: Uint32Array | null = null;
 
     for (const childId of pop.children) {
       const child = populations[childId];
       if (!child) continue;
+
+      if (takenAsBefore(childId, popId)) {
+        const childCount = reuse!.counts[childId] as number;
+        result[childId] = reuse!.masks[childId];
+        reusedMask[childId] = reuse!.masks[childId];
+        const parentCount = populationCounts[popId];
+        populationCounts[childId] = childCount;
+        child.event_count = childCount;
+        child.percent_of_parent = parentCount > 0 ? round2((childCount / parentCount) * 100) : 0;
+        queue.push(childId);
+        continue;
+      }
+      regated.add(childId);
+      const parentIndices = indicesOf(popId);
 
       // Resolve each reference's mask once, dropping references to gates that no longer exist.
       // An "and" over no surviving reference is still the parent, and an "or" over none is still
@@ -170,7 +231,7 @@ export function applyGatingStrategy(
       }
 
       const childMask = new Uint8Array(n);
-      const kept = new Uint32Array(parentIndices.length);
+      const kept = (scratch ??= new Uint32Array(parentIndices.length));
       let keptCount = 0;
       const requireAll = child.gate_refs.length === 0 || child.gate_logic !== "or";
 
@@ -193,10 +254,10 @@ export function applyGatingStrategy(
       }
 
       result[childId] = childMask;
-      memberIndices[childId] = kept.subarray(0, keptCount);
+      memberIndices[childId] = child.children.length ? kept.slice(0, keptCount) : EMPTY_INDICES;
 
       const childCount = keptCount;
-      const parentCount = populationCounts[popId] ?? parentIndices.length;
+      const parentCount = populationCounts[popId];
       populationCounts[childId] = childCount;
       child.event_count = childCount;
       child.percent_of_parent = parentCount > 0 ? round2((childCount / parentCount) * 100) : 0;

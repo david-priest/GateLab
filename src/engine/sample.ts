@@ -242,6 +242,12 @@ export interface SpilloverSnapshot {
   compensationEnabled: boolean;
   /** The external matrix as it was supplied, when the origin is external. */
   externalSource?: ExternalSpillover | null;
+  /**
+   * The profile hash of the Compensation tab's layer when that layer was the active one; absent
+   * or null when the file was on Original or on its own or an external matrix. Such a file is put
+   * back on that layer, not on the matrix: embedded compensation cannot be enabled beside it.
+   */
+  activeProfileHash?: string | null;
 }
 
 /**
@@ -304,6 +310,17 @@ export function maxCoefficientDelta(a: DisplaySpillover, b: DisplaySpillover): n
     }
   }
   return worst;
+}
+
+const spilloverIdentities = new WeakMap<DisplaySpillover, string>();
+/** A matrix's channels and coefficients as one exact string, computed once per matrix object. */
+function spilloverIdentity(spillover: DisplaySpillover): string {
+  let identity = spilloverIdentities.get(spillover);
+  if (identity === undefined) {
+    identity = JSON.stringify([spillover.channels, spillover.matrix]);
+    spilloverIdentities.set(spillover, identity);
+  }
+  return identity;
 }
 
 /** The axes a flow fluorescence channel can be shown on. */
@@ -548,8 +565,141 @@ function freezeTransformBinding(
     : Object.freeze({ kind: "cytof-asinh", cofactor: binding.cofactor });
 }
 
+/**
+ * A sample whose memory was released (Sample.release) after it left the workspace, used again.
+ * Its values are gone, so any answer it gave would be wrong; it refuses instead.
+ */
+export class ReleasedSampleError extends Error {
+  constructor(readonly sampleName: string) {
+    super(
+      `GateLab tried to use ${sampleName} after its data were released, when it left the workspace or its data were replaced. ` +
+        "Nothing was computed from it. Reload the workspace if the view looks wrong.",
+    );
+    this.name = "ReleasedSampleError";
+  }
+}
+
+/**
+ * The bytes of display-space columns kept cached across every open sample, with the least
+ * recently used let go first (David, 2026-12-14, option 1c). Every channel ever viewed was kept,
+ * which at 3.19 million events by 77 channels came to 0.98 GB beside the parsed values. The
+ * channels pinned by the app (Sample.pinDisplayChannels: the current tree's gate channels and the
+ * plotted pair) are never let go. A column let go is computed again from the same values by the
+ * same transform when it is next read, so nothing drawn, gated or counted changes.
+ *
+ * 512 MiB holds 40 columns of 3.3 million events, about half a whole 77-channel panel; the
+ * measurements are in the pull request that added the cache.
+ */
+export const DISPLAY_COLUMN_CACHE_BYTES = 512 * 1024 * 1024;
+
+interface CachedDisplayColumn {
+  readonly sample: WeakRef<Sample>;
+  readonly idx: number;
+  readonly bytes: number;
+}
+/** Every sample's cached display columns, least recently used first, by "<sample>:<channel>". */
+const displayColumnLru = new Map<string, CachedDisplayColumn>();
+let displayColumnLruBytes = 0;
+let displayColumnBudget = DISPLAY_COLUMN_CACHE_BYTES;
+/** Channel keys whose display columns are kept whatever the budget, by who pinned them. */
+const pinnedDisplayChannels = new Map<string, ReadonlySet<string>>();
+let nextSampleSerial = 0;
+
 export class Sample {
-  readonly fcs: FcsFile;
+  /**
+   * Pins the display columns of the channels `keys` for `owner` ("gating": the current tree's
+   * gate channels and the plotted pair), replacing what that owner pinned before; no keys unpins.
+   * A pinned channel's column is never let go to keep the cache within its budget.
+   */
+  static pinDisplayChannels(owner: string, keys: Iterable<string>): void {
+    const set = new Set(keys);
+    if (set.size === 0) pinnedDisplayChannels.delete(owner);
+    else pinnedDisplayChannels.set(owner, set);
+    Sample.evictDisplayColumns();
+  }
+
+  /** The bytes of display columns cached across every sample now. */
+  static cachedDisplayColumnBytes(): number {
+    return displayColumnLruBytes;
+  }
+
+  /**
+   * Sets the display-column cache budget (DISPLAY_COLUMN_CACHE_BYTES unless set) and lets go of
+   * what is over it; returns the budget it replaced. For tests and measurement.
+   */
+  static setDisplayColumnCacheBudget(bytes: number): number {
+    const previous = displayColumnBudget;
+    displayColumnBudget = bytes;
+    Sample.evictDisplayColumns();
+    return previous;
+  }
+
+  /** Lets go of the least recently used unpinned display columns until the cache is within budget. */
+  private static evictDisplayColumns(): void {
+    if (displayColumnLruBytes <= displayColumnBudget) return;
+    const pinned = new Set<string>();
+    for (const keys of pinnedDisplayChannels.values()) for (const key of keys) pinned.add(key);
+    for (const [key, entry] of displayColumnLru) {
+      if (displayColumnLruBytes <= displayColumnBudget) break;
+      const sample = entry.sample.deref();
+      if (!sample) {
+        displayColumnLru.delete(key);
+        displayColumnLruBytes -= entry.bytes;
+        continue;
+      }
+      if (pinned.has(sample.channels[entry.idx]?.key)) continue;
+      const column = sample.displayCache.get(entry.idx);
+      sample.forgetDisplayColumn(entry.idx);
+      // A mass cytometry gating column is the same array; one that is not is left as it was.
+      if (column && sample.gatingCache.get(entry.idx) === column) sample.gatingCache.delete(entry.idx);
+    }
+  }
+
+  /** This sample's place in the display-column cache's keys. */
+  private readonly serial = ++nextSampleSerial;
+  private displayCacheKey(idx: number): string {
+    return `${this.serial}:${idx}`;
+  }
+  private cacheDisplayColumn(idx: number, column: Float32Array): void {
+    this.forgetDisplayColumn(idx);
+    this.displayCache.set(idx, column);
+    displayColumnLru.set(this.displayCacheKey(idx), { sample: new WeakRef(this), idx, bytes: column.byteLength });
+    displayColumnLruBytes += column.byteLength;
+    Sample.evictDisplayColumns();
+  }
+  /** Marks a cached display column as just used. */
+  private touchDisplayColumn(idx: number): void {
+    const key = this.displayCacheKey(idx);
+    const entry = displayColumnLru.get(key);
+    if (!entry) return;
+    displayColumnLru.delete(key);
+    displayColumnLru.set(key, entry);
+  }
+  private forgetDisplayColumn(idx: number): void {
+    if (!this.displayCache.delete(idx)) return;
+    const key = this.displayCacheKey(idx);
+    const entry = displayColumnLru.get(key);
+    if (!entry) return;
+    displayColumnLru.delete(key);
+    displayColumnLruBytes -= entry.bytes;
+  }
+  private forgetDisplayColumns(): void {
+    for (const idx of [...this.displayCache.keys()]) this.forgetDisplayColumn(idx);
+  }
+
+  /** The parsed file; null once released. */
+  private _fcs: FcsFile | null;
+  /** The file's name, kept for the refusal once the sample is released. */
+  private releasedName: string | null = null;
+  /** The parsed file. A released sample refuses (ReleasedSampleError). */
+  get fcs(): FcsFile {
+    if (this._fcs === null) throw new ReleasedSampleError(this.releasedName ?? "a sample");
+    return this._fcs;
+  }
+  /** Whether release() has freed this sample's data. */
+  get released(): boolean {
+    return this._fcs === null;
+  }
   /** Auto-detected instrument (from channel names). The effective value can be overridden. */
   readonly detectedInstrument: "flow" | "cytof";
   private _instrumentMode: "auto" | "flow" | "cytof" = "auto";
@@ -612,7 +762,14 @@ export class Sample {
    * matrix in place with no gates to go with it.
    */
   spilloverSnapshot(): SpilloverSnapshot {
-    return { spillover: this._spillover, origin: this._spilloverOrigin, compensationEnabled: this.compensationEnabled, externalSource: this._externalSource };
+    const active = this.activeCompensatedLayerMetadata;
+    return {
+      spillover: this._spillover,
+      origin: this._spilloverOrigin,
+      compensationEnabled: this.compensationEnabled,
+      externalSource: this._externalSource,
+      activeProfileHash: active?.runtimeIdentity === "profile" ? active.profileHash : null,
+    };
   }
 
   /**
@@ -632,11 +789,29 @@ export class Sample {
     this._spillover = snapshot.spillover;
     this._spilloverOrigin = snapshot.origin;
     this._externalSource = snapshot.externalSource ?? null;
-    if (snapshot.compensationEnabled) this.setCompensation(true);
+    if (!snapshot.compensationEnabled) return;
+    // A file on a Compensation-tab profile goes back on that layer, which turning compensation
+    // off left installed. setCompensation(true) refuses beside a profile layer, so a rollback
+    // through it left the file on Original and threw out of the rollback itself.
+    if (snapshot.activeProfileHash) {
+      const status = this.compensatedLayerStatus();
+      if (
+        status.state === "missing" ||
+        status.metadata.runtimeIdentity !== "profile" ||
+        status.metadata.profileHash !== snapshot.activeProfileHash
+      ) {
+        throw new Error(
+          "The compensation profile this file was compensated with is no longer installed on it, so it was left on its original values.",
+        );
+      }
+      this.setActiveLayer("compensated");
+      return;
+    }
+    this.setCompensation(true);
   }
 
   constructor(fcs: FcsFile, opts: SampleOpts = {}) {
-    this.fcs = fcs;
+    this._fcs = fcs;
     this.detectedInstrument = fcs.instrument;
     this.cytofCofactor = opts.cytofCofactor ?? 5;
     this.hostedAssay = opts.hostedAssay ?? null;
@@ -694,7 +869,23 @@ export class Sample {
     if (!metadata) return "compensated:unavailable";
     return metadata.runtimeIdentity === "profile"
       ? `compensated:profile:${metadata.profileHash}`
-      : "compensated:legacy-embedded-fcs";
+      : this.legacyCompensatedBindingKey;
+  }
+
+  /**
+   * The assay identity of a Compensated layer computed from the file's own or an external matrix,
+   * under the matrix in place now. The file's own matrix keeps the key every such layer had until
+   * 2026-12, so what was saved under it still matches; any other matrix is named by its channels
+   * and coefficients. One key for every matrix let a Division fit or a pending gate edit made on
+   * one matrix's values stand on another's after a workspace's matrix replaced the file's.
+   */
+  get legacyCompensatedBindingKey(): string {
+    const current = this._spillover;
+    if (current === null) return "compensated:legacy-embedded-fcs";
+    const identity = spilloverIdentity(current);
+    return this.ownSpillover !== null && identity === spilloverIdentity(this.ownSpillover)
+      ? "compensated:legacy-embedded-fcs"
+      : `compensated:legacy-matrix:${identity}`;
   }
 
   /**
@@ -1472,10 +1663,63 @@ export class Sample {
     if (activeDataChanged) this.invalidateAll();
     this.publishRevisions(activeDataChanged, layerStateChanged);
   }
+  /**
+   * Frees the memory of a sample that has left the workspace or whose data were replaced (an R
+   * host's drawn assay switched): its parsed columns, every derived column and cache, and the
+   * compensated layer it holds. Something that still holds the object keeps only this shell, and
+   * any later use of its values throws ReleasedSampleError instead of answering from nothing.
+   * Call it only once nothing current refers to the sample. Releasing twice does nothing.
+   */
+  release(): void {
+    if (this._fcs === null) return;
+    this.releasedName = this._fcs.keywords?.["$FIL"]?.trim() || "a sample";
+    this._fcs = null;
+    this.compensatedLayer = null;
+    this.transformCache.clear();
+    this.forgetDisplayColumns();
+    this.gatingCache.clear();
+    this.pinnedCache.clear();
+    this.rangeCache.clear();
+    this.logicleParamsCache.clear();
+    this.biexWidthCache.clear();
+    this.dataRevisionListeners.clear();
+    this.layerRevisionListeners.clear();
+    this.channelScales = undefined;
+  }
+
+  /**
+   * Drops the display-space columns (and, for mass cytometry, the gating columns that are the
+   * same arrays) of every channel whose key is not in `keep`, to free memory. They are rebuilt
+   * on the next read, from the same values by the same transform, so nothing drawn, gated or
+   * counted changes. Returns the bytes let go.
+   */
+  dropDisplayColumns(keep: ReadonlySet<string> = new Set()): number {
+    this.assertLive();
+    const dropped = new Set<Float32Array>();
+    for (const [idx, column] of [...this.displayCache]) {
+      if (keep.has(this.channels[idx]?.key)) continue;
+      this.forgetDisplayColumn(idx);
+      dropped.add(column);
+    }
+    for (const [idx, column] of [...this.gatingCache]) {
+      if (keep.has(this.channels[idx]?.key)) continue;
+      this.gatingCache.delete(idx);
+      dropped.add(column);
+    }
+    let bytes = 0;
+    for (const column of dropped) bytes += column.byteLength;
+    return bytes;
+  }
+
+  /** Refuses use of a released sample's values (ReleasedSampleError). */
+  private assertLive(): void {
+    if (this._fcs === null) throw new ReleasedSampleError(this.releasedName ?? "a sample");
+  }
+
   /** Drop every derived cache — raw data changed underneath (compensation / instrument change). */
   private invalidateAll(): void {
     this.transformCache.clear();
-    this.displayCache.clear();
+    this.forgetDisplayColumns();
     this.gatingCache.clear();
     // A gate's pinned column is keyed by the assay binding, and every embedded or external
     // matrix shares one binding key, so a matrix replaced by another (or a derived channel
@@ -1893,6 +2137,7 @@ export class Sample {
 
   /** Active linear column for a resolved-channel index. */
   private activeLinearColumn(idx: number): NumericColumn {
+    this.assertLive();
     if (this._activeLayer === "compensated") return this.compensatedColumnData(idx);
     return this.originalColumnData(idx);
   }
@@ -1914,6 +2159,7 @@ export class Sample {
     idx: number,
     expected?: PersistedCompensatedLayerBinding,
   ): NumericColumn {
+    this.assertLive();
     const channel = this.resolvedChannel(idx);
     const status = this.compensatedLayerStatus(expected);
     if (status.state !== "ready") throw this.unavailableCompensatedLayerError(status);
@@ -1967,6 +2213,59 @@ export class Sample {
     return at;
   }
 
+  /**
+   * Remove the derived channels of these names; a name the file itself has, or one that is not
+   * a channel, is left alone. Used when a file's cell images are replaced by another recording:
+   * the counts made from the old one no longer describe the file. The file's own channels keep
+   * their indices and keys; a derived channel after a removed one moves up, and the scale
+   * settings kept for it move with it. A gate on a removed channel no longer holds this file's
+   * events, as for any file without the channel. Returns how many channels were removed.
+   */
+  removeDerivedChannels(names: readonly string[]): number {
+    const drop = new Set(names);
+    const removed = new Set<number>();
+    this.fcs.channels.forEach((own, column) => { if (own.derived && drop.has(own.name)) removed.add(column); });
+    if (removed.size === 0) return 0;
+    const keyOf = this.channels.map((c) => c.key);
+    const labels = new Map(this.channels.filter((c) => c.label !== undefined).map((c) => [c.key, c.label]));
+    const channels = this.fcs.channels.filter((_, column) => !removed.has(column));
+    const columns = this.fcs.columns.filter((_, column) => !removed.has(column));
+    channels.forEach((own, column) => { own.index = column; });
+    this.fcs.channels.length = 0;
+    this.fcs.channels.push(...channels);
+    this.fcs.columns.length = 0;
+    this.fcs.columns.push(...columns);
+    const resolved = resolveChannels(this.fcs);
+    for (const c of resolved) if (labels.has(c.key)) c.label = labels.get(c.key);
+    this.channels.length = 0;
+    this.channels.push(...resolved);
+    this.byName.clear();
+    this.channels.forEach((c, i) => this.byName.set(c.key, i));
+    // Settings kept by channel index follow their channel's key to its new index.
+    const moved = (oldIdx: number): number | undefined => {
+      const key = keyOf[oldIdx];
+      return key === undefined ? undefined : this.byName.get(key);
+    };
+    const remapMap = <V>(map: Map<number, V>) => {
+      const entries = [...map];
+      map.clear();
+      for (const [idx, value] of entries) { const at = moved(idx); if (at !== undefined) map.set(at, value); }
+    };
+    const remapSet = (set: Set<number>) => {
+      const entries = [...set];
+      set.clear();
+      for (const idx of entries) { const at = moved(idx); if (at !== undefined) set.add(at); }
+    };
+    remapMap(this.scatterCofactorOverride);
+    remapMap(this.wOverride);
+    remapMap(this.fluorBiexOverride);
+    remapSet(this.scatterArcsinh);
+    remapSet(this.fluorArcsinh);
+    this.invalidateAll();
+    this.publishRevisions(true, false);
+    return removed.size;
+  }
+
   /** True for a channel GateLab computed (addDerivedChannel), which a pooled plot's panel leaves out. */
   isDerivedChannel(idx: number): boolean {
     const channel = this.channels[idx];
@@ -2000,7 +2299,7 @@ export class Sample {
     if (version === this.scaleRosterVersion) return;
     this.scaleRosterVersion = version;
     this.transformCache.clear();
-    this.displayCache.clear();
+    this.forgetDisplayColumns();
     this.rangeCache.clear();
   }
 
@@ -2717,7 +3016,7 @@ export class Sample {
   }
   private invalidateChannel(idx: number): void {
     this.transformCache.delete(idx);
-    this.displayCache.delete(idx);
+    this.forgetDisplayColumn(idx);
     this.gatingCache.delete(idx);
     this.rangeCache.delete(idx);
   }
@@ -2818,25 +3117,54 @@ export class Sample {
     return this.transform(idx).kind;
   }
 
-  /** Display-space column (what the plot shows). Cached. */
+  /** Display-space column (what the plot shows). Cached, within DISPLAY_COLUMN_CACHE_BYTES. */
   displayColumn(idx: number): Float32Array {
+    this.assertLive();
     this.syncScaleRoster();
     const hit = this.displayCache.get(idx);
-    if (hit) return hit;
+    if (hit) {
+      this.touchDisplayColumn(idx);
+      return hit;
+    }
+    const out = this.computeDisplayColumn(idx);
+    this.cacheDisplayColumn(idx, out);
+    return out;
+  }
+
+  /**
+   * The display-space column for a computation that reads it once (an axis range, a summary of
+   * every channel): the cached one where it is cached, else computed by the same code and not
+   * kept, so a whole panel's ranges do not fill the cache.
+   */
+  transientDisplayColumn(idx: number): Float32Array {
+    this.assertLive();
+    this.syncScaleRoster();
+    const hit = this.displayCache.get(idx);
+    if (hit) {
+      this.touchDisplayColumn(idx);
+      return hit;
+    }
+    return this.computeDisplayColumn(idx);
+  }
+
+  private computeDisplayColumn(idx: number): Float32Array {
     const raw = this.activeLinearColumn(idx);
     const t = this.transform(idx);
     const out = new Float32Array(raw.length);
     if (t.kind === "identity") out.set(raw);
     else for (let i = 0; i < raw.length; i++) out[i] = t.forward(raw[i]);
-    this.displayCache.set(idx, out);
     return out;
   }
 
   /** Gating-space column (masks run on this). Flow → raw; CyTOF → display. */
   gatingColumn(idx: number): NumericColumn {
+    this.assertLive();
     if (this.gatingSpace === "raw") return this.activeLinearColumn(idx);
     const hit = this.gatingCache.get(idx);
-    if (hit) return hit;
+    if (hit) {
+      if (this.displayCache.get(idx) === hit) this.touchDisplayColumn(idx);
+      return hit;
+    }
     const col = this.displayColumn(idx); // CyTOF gating == display
     this.gatingCache.set(idx, col);
     return col;
@@ -3066,7 +3394,7 @@ export class Sample {
     this.syncScaleRoster();
     const hit = this.rangeCache.get(idx);
     if (hit) return hit;
-    const r = this.biexDisplayRange(idx) ?? robustAxisRange(this.displayColumn(idx), this.displayCeiling(idx));
+    const r = this.biexDisplayRange(idx) ?? robustAxisRange(this.transientDisplayColumn(idx), this.displayCeiling(idx));
     this.rangeCache.set(idx, r);
     return r;
   }

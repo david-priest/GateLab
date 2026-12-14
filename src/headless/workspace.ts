@@ -12,7 +12,7 @@
 // compensation manager on a worker, which is not here; such a workspace is refused, by sample,
 // unless it is a portable bundle that carries the compensated values (restorePortableAssayLayers).
 
-import { parseFcs, parseFcsDataSetFileName, extractNamedFcsDataSet, FcsMultipleDataSetsError } from "../engine/fcs";
+import { parseFcs, parseFcsDataSetFileName, extractNamedFcsDataSet, extractFcsDataSet, readFcsKeywords, FcsMultipleDataSetsError } from "../engine/fcs";
 import { Sample } from "../engine/sample";
 import {
   readWorkspaceEnvelope,
@@ -29,7 +29,7 @@ import {
 } from "../engine/workspaceV3";
 import { restorePortableAssayLayers } from "../engine/workspacePortableAssays";
 import { planWorkspaceFcsRelink, type WorkspaceFcsRequirement } from "../engine/workspaceRelink";
-import { identityKeywords } from "../engine/fileIdentity";
+import { compareIdentity, describeContradiction, identityKeywords, type RecordedIdentity } from "../engine/fileIdentity";
 import { planChannelKeyRemap, gateChannelKeys, remapGateChannels } from "../engine/workspaceChannelKeys";
 import { decodeDerivedChannel } from "../engine/derivedChannels";
 import { ChannelScales } from "../engine/channelScales";
@@ -72,19 +72,46 @@ function treeOf(state: CoreState, id: string): GatingTree | null {
     : null;
 }
 
-function readSample(bytes: Uint8Array, declaredName: string, linked: boolean, notes: string[]): Sample {
+function readSample(bytes: Uint8Array, declaredName: string, linked: boolean, notes: string[], identity?: RecordedIdentity): Sample {
   // One data set of a multi-data-set file is declared by a name that says which (fcs.ts). A
   // portable bundle carries it as an FCS file of its own, as the app extracted it; a linked file is
   // the whole file, from which that data set is taken, as the app relinks it (extractNamedFcsDataSet
   // refuses a file that no longer holds as many data sets).
   const dataSet = linked ? parseFcsDataSetFileName(declaredName) : null;
   const ab = (dataSet ? extractNamedFcsDataSet(bytes.slice().buffer as ArrayBuffer, dataSet.index, dataSet.count) : bytes.slice()).buffer as ArrayBuffer;
+  // The relink matched the data set's file by name alone, since its saved identity is the data
+  // set's own (planWorkspaceFcsRelink); it is compared once the data set is out of the file, as the
+  // app does with a recalled file. A same-named file of another acquisition is refused, as a single
+  // file of another acquisition is.
+  if (dataSet && identity) {
+    const comparison = compareIdentity(identity, identityKeywords(readFcsKeywords(ab)));
+    if (comparison.verdict === "contradicted") {
+      throw new Error(describeContradiction(`the workspace's ${declaredName}`, comparison.differ, `data set ${dataSet.index + 1} of ${dataSet.fileName}`) + "; it is another acquisition");
+    }
+  }
   try {
     return new Sample(parseFcs(ab));
   } catch (cause) {
     if (!(cause instanceof FcsMultipleDataSetsError)) throw cause;
-    // A workspace saved before GateLab read every data set holds such a file as its first one.
-    notes.push(`${declaredName} holds ${cause.dataSets.length} data sets and this workspace uses the first, as it was saved.`);
+    // A workspace saved before GateLab read every data set holds such a file as its first one,
+    // except one headless saved from --data-set between 2026-10-20 and 2026-12-10: it declared the
+    // file by its own name and recorded the acquisition of the data set it gated. That recorded
+    // identity decides where it confirms one data set, and a first data set it contradicts is
+    // never read as the saved one.
+    const count = cause.dataSets.length;
+    const verdicts = identity
+      ? cause.dataSets.map((d) => compareIdentity(identity, identityKeywords(readFcsKeywords(extractFcsDataSet(ab, d.index).slice().buffer as ArrayBuffer))))
+      : [];
+    const confirmed = verdicts.flatMap((v, index) => (v.verdict === "confirmed" ? [index] : []));
+    if (confirmed.length === 1 && confirmed[0] !== 0) {
+      const index = confirmed[0];
+      notes.push(`${declaredName} holds ${count} data sets and this workspace recorded the acquisition of data set ${index + 1}${cause.dataSets[index].label ? ` (${cause.dataSets[index].label})` : ""}, which it uses.`);
+      return new Sample(parseFcs(ab, { dataSet: index }));
+    }
+    if (verdicts[0]?.verdict === "contradicted") {
+      throw new Error(`${declaredName} holds ${count} data sets: ${describeContradiction("the workspace", verdicts[0].differ, "the first")}, and no one data set is confirmed as the acquisition it recorded`);
+    }
+    notes.push(`${declaredName} holds ${count} data sets and this workspace uses the first, as it was saved.`);
     return new Sample(parseFcs(ab, { dataSet: 0 }));
   }
 }
@@ -191,7 +218,7 @@ export async function openWorkspaceState(bytes: Uint8Array, workspacePath: strin
     if (!fcsBytes) throw new HeadlessError(`${workspacePath}: ${wss.fileName} could not be resolved.`);
     let sample: Sample;
     try {
-      sample = readSample(fcsBytes, wss.fileName, !fcsByPath?.[wss.dataPath], notes);
+      sample = readSample(fcsBytes, wss.fileName, !fcsByPath?.[wss.dataPath], notes, wss.identity);
     } catch (cause) {
       throw new HeadlessError(`Could not read ${wss.fileName}: ${cause instanceof Error ? cause.message : String(cause)}`);
     }

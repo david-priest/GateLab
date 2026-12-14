@@ -2,9 +2,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isDivaWorkspace, listDivaGateTrees, listDivaTubes, pairDivaTube, divaToGatingML } from "./divaWorkspace";
-import { importGatingML } from "./gatingml";
+import { gatingMLImportOptionsFor, importGatingML, resolveGatingMLCompensation } from "./gatingml";
 import { applyGatingStrategy } from "./populations";
-import { parseFcs } from "./fcs";
+import { parseFcs, type FcsFile } from "./fcs";
 import { Sample } from "./sample";
 import { S6_SOURCE_DIR as BASE } from "../testFixtures";
 
@@ -134,6 +134,46 @@ describe("Diva workspace import", () => {
       ["tube", "T1", 1, "t1.fcs"],
     ]);
   });
+
+  it("marks a compensated tube's gates as compensated, so the import evaluates them as Diva did", () => {
+    // Synthetic tube D1: Diva's matrix computes compensated V525-A = V525-A - 5 * V450-A, so the
+    // stored 10, 20, 30 (V450-A 1, 2, 3) are 5, 10, 15 compensated, and the rectangle V525-A
+    // 0..16 holds all 3 events, as Diva counted. On the stored values it holds 1 (10 only).
+    const comp = (on: boolean) => `<instrument_settings><compensation_enabled>${on}</compensation_enabled>
+      <parameter name="V525-A"><compensation><compensation_coefficient>1</compensation_coefficient><compensation_coefficient>-5</compensation_coefficient></compensation></parameter>
+      <parameter name="V450-A"><compensation><compensation_coefficient>0</compensation_coefficient><compensation_coefficient>1</compensation_coefficient></compensation></parameter>
+    </instrument_settings>`;
+    const xml = (on: boolean) => synthetic(ALL,
+      `<tube name="Tube_001"><data_filename>D1.fcs</data_filename>${comp(on)}<gates>${ALL}${regionGate(
+        "All Events\\CD4_positive", "CD4_positive", "All Events",
+        rect("V525-A", "SSC-A", [[0, 0], [16, 0], [16, 1000], [0, 1000]]), { count: 3 })}</gates></tube>`);
+    const file = (): FcsFile => ({
+      version: "FCS3.1", nEvents: 3, instrument: "flow", keywords: {}, spillover: null,
+      channels: ["FSC-A", "SSC-A", "V525-A", "V450-A"].map((name, index) => ({ index, name, marker: null, bits: 32, range: 262144 })),
+      columns: [[10, 20, 30], [100, 200, 300], [10, 20, 30], [1, 2, 3]].map((v) => Float32Array.from(v)),
+    });
+    const count = (on: boolean) => {
+      const conv = divaToGatingML(xml(on), 1);
+      const sample = new Sample(file());
+      const preview = conv.spillover ? sample.externalSpilloverPreview(conv.spillover.matrix).display : null;
+      const res = importGatingML(conv.gatingMl, sample.channelNames(),
+        Object.fromEntries(sample.channels.map((c) => [c.pnn, c.key])), "flow", gatingMLImportOptionsFor(sample, preview));
+      const resolved = resolveGatingMLCompensation(res.compensation, res.compensation_refs, true, preview);
+      // As the import applies it: the matrix installed, and compensation set as the gates ask.
+      if (resolved.target) {
+        sample.installExternalSpillover(conv.spillover!.matrix, conv.spillover!.name);
+        sample.setCompensation(true);
+      }
+      const strat = applyGatingStrategy(res.gates, res.populations, res.root_population_id, sample.gateAssayData());
+      const pop = Object.values(strat.populations).find((p) => p.name === "CD4_positive");
+      return { refs: res.compensation_refs, target: resolved.target, n: pop?.event_count };
+    };
+    // The V525-A dimension says it is compensated; SSC-A, outside the matrix, says nothing.
+    expect(divaToGatingML(xml(true), 1).gatingMl.match(/compensation-ref="FCS"/g)).toHaveLength(1);
+    expect(count(true)).toEqual({ refs: ["FCS"], target: true, n: 3 });
+    // Compensation off in the tube: no matrix, no compensation asked for, the stored values gated.
+    expect(count(false)).toEqual({ refs: [], target: null, n: 1 });
+  });
 });
 
 describe("which tube of an experiment IS the loaded file", () => {
@@ -217,6 +257,8 @@ describe.runIf(hasReal)("Diva import, real S6 experiment", () => {
       conv.gatingMl, sample.channelNames(),
       Object.fromEntries(sample.channels.map((c) => [c.pnn, c.key])), "flow");
     expect(res.n_gates_imported).toBe(18);
+    // The gates say so themselves, so the app's import compensates them as done by hand above.
+    expect(res.compensation_refs).toEqual(["FCS"]);
     const strat = applyGatingStrategy(
       res.gates, res.populations, res.root_population_id, sample.gateAssayData());
 

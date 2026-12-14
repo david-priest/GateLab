@@ -192,6 +192,10 @@ export class ImageService {
   private hoverSeq = 0;
   private nextId = 0;
   private disposed = false;
+  /** Per file, which attachment its source is: a new number on every attach, replacement or detach. */
+  private readonly generations = new Map<string, number>();
+  private generationSeq = 0;
+  private readonly generationListeners = new Set<() => void>();
 
   constructor(options: ImageServiceOptions = {}) {
     this.factory = options.workerFactory ?? defaultWorkerFactory;
@@ -205,6 +209,27 @@ export class ImageService {
     if (this.sources.get(fileKey) === source) return;
     this.detach(fileKey);
     this.sources.set(fileKey, source);
+    this.nextGeneration(fileKey);
+  }
+
+  /**
+   * Which attachment a file's source is: it changes whenever the source is attached, replaced or
+   * detached, so a view that keeps the file's scale or pictures asks again for the new source
+   * rather than showing the previous recording's. 0 for a file never attached.
+   */
+  sourceGeneration(fileKey: string): number {
+    return this.generations.get(fileKey) ?? 0;
+  }
+
+  /** Called after any file's source is attached, replaced or detached; returns the unsubscribe. */
+  subscribeSources(listener: () => void): () => void {
+    this.generationListeners.add(listener);
+    return () => { this.generationListeners.delete(listener); };
+  }
+
+  private nextGeneration(fileKey: string): void {
+    this.generations.set(fileKey, ++this.generationSeq);
+    for (const listener of [...this.generationListeners]) listener();
   }
 
   detach(fileKey: string): void {
@@ -240,6 +265,7 @@ export class ImageService {
     for (const key of [...this.cache.keys()]) {
       if (key.startsWith(`${fileKey}:`)) this.evict(key);
     }
+    this.nextGeneration(fileKey);
   }
 
   hasSource(fileKey: string): boolean {

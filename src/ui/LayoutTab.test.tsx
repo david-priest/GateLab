@@ -1893,6 +1893,32 @@ describe("pooled Layout plots", () => {
     expect(draws.plots.at(-1)!.config.x).toHaveLength(3);
   });
 
+  it("names and counts only the files a pooled plot draws, in its title, its item name and its Data list", async () => {
+    const fx = gatedFixture(true);
+    // D2's FSC-A carries a marker D1's does not, so the pool leaves D2 out and draws D1 and D3.
+    const d2 = fx.samples[1];
+    d2.sample = new Sample({ ...d2.sample.fcs, channels: d2.sample.fcs.channels.map((channel) => (channel.name === "FSC-A" ? { ...channel, marker: "CD45" } : channel)) });
+    const workspace = createDefaultLayoutWorkspace();
+    workspace.sheets[0].items.push({
+      id: "pooled", x: 57, y: 57, width: 300, height: 300, z: 1,
+      recipe: { kind: "biplot", sampleId: "D1", populationId: fx.rootId, xChannel: "FSC-A", yChannel: "SSC-A", displayMode: "pseudocolor", pool: { sampleIds: ["D1", "D2", "D3"] } },
+    });
+    mount(fx, { "FSC-A": [0, 40], "SSC-A": [0, 40] }, null, {}, workspace);
+    await flush();
+    const config = draws.plots.at(-1)!.config;
+    // Three events each from D1 and D3.
+    expect(config.x).toHaveLength(6);
+    expect(config.title).toBe("All Events · 2 of 3 files");
+    expect(element("pooled").dataset.title).toBe("All Events · 2 of 3 files");
+    select("pooled");
+    const data = host.querySelector('.gl-layout-source[aria-label="Data"]')!;
+    const entry = (term: string) => [...data.querySelectorAll("dt")].find((dt) => dt.textContent?.startsWith(term))?.nextElementSibling?.textContent;
+    expect(entry("Files")).toBe("D1.fcs, D3.fcs");
+    expect(entry("{files}")).toBe("D1.fcs, D3.fcs");
+    expect(entry("Shows")).toBe("FSC-A against SSC-A of All Events cells in 2 of 3 files pooled; not pooled: D2.fcs (channel FSC-A unavailable)");
+    expect(entry("n")).toBe("n = 6 events");
+  });
+
   it("draws a pooled strategy, strip or grid, from every pooled file's events and names the pool", async () => {
     const fx = gatedFixture();
     const workspace = createDefaultLayoutWorkspace();

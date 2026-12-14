@@ -5,7 +5,8 @@
 // way. The inspector, the sheet's hover note, the source placeholders of titles and text, and the
 // generated legend all read these descriptions.
 
-import { resolvePopulationInTree, type FigureSample } from "../engine/figure";
+import { figureHierarchies, resolvePopulationInTree, type FigureSample } from "../engine/figure";
+import { withCurrentPopulationNames } from "./figurePopulationNames";
 import { currentTreeHierarchies } from "./currentTrees";
 import type { DivisionProfileLike } from "../engine/factors";
 import { followsIteration, type LayoutChartRecipe, type LayoutFigureRecipe, type LayoutItem, type LayoutPlotRecipe, type LayoutProportionsPanel, type LayoutProportionsRecipe, type LayoutStrategyRecipe } from "../engine/layout";
@@ -28,6 +29,7 @@ import { chartXAxis } from "./chart/chartXAxis";
 import type { StoredHierarchy } from "../engine/hierarchies";
 import { computePooledGatingStrategy, computePooledMultiPopStrategy, type StrategyMember, type StrategyLeftOut } from "../engine/pooledStrategy";
 import { isCompositionChart } from "./chart/compositionChart";
+import { poolCompatibility, type PooledMember } from "../engine/pooledPlot";
 
 /** The requested strategy files, reference first, with the target followed into each tree. */
 export function strategyPoolMembers(
@@ -74,6 +76,45 @@ export function drawnStrategyPool(
   // Replace the latest signature for this recipe; cached ids never keep old gated masks alive.
   cache.set(key, { signature, drawnIds: new Set(computed.drawn.map((member) => member.id)), leftOut: computed.leftOut });
   return { drawn: computed.drawn, leftOut: computed.leftOut };
+}
+
+/**
+ * The pooled files that can join a plot, the reference file first: each with the plot's
+ * population followed into its own tree and its channels compatible with the reference's. The
+ * others are named with why, so a pool never narrows in silence. The plot draws the members
+ * (buildPooledPlotPayload), and its title and description name them.
+ */
+export function resolvePoolMembers(
+  recipe: LayoutPlotRecipe,
+  samples: readonly ChartSource[],
+  trees: Record<string, StoredHierarchy>,
+  templateTreeId?: string,
+): { members: PooledMember[]; leftOut: { name: string; reason: string }[] } {
+  const ids = recipe.pool?.sampleIds ?? [recipe.sampleId];
+  const reference = samples.find(({ id }) => id === recipe.sampleId) ?? samples.find(({ id }) => ids.includes(id)) ?? null;
+  const members: PooledMember[] = [];
+  const leftOut: { name: string; reason: string }[] = [];
+  if (!reference) return { members, leftOut };
+  const y = recipe.kind === "histogram" ? null : recipe.yChannel;
+  for (const id of [reference.id, ...ids.filter((candidate) => candidate !== reference.id)]) {
+    const view = samples.find((candidate) => candidate.id === id);
+    if (!view) {
+      leftOut.push({ name: id, reason: "not loaded" });
+      continue;
+    }
+    const resolved = resolvePopulationInTree(recipe.populationId, view.tree, trees, templateTreeId ?? reference.tree.id);
+    if (resolved.missing) {
+      leftOut.push({ name: view.name, reason: "no corresponding population" });
+      continue;
+    }
+    const reason = view === reference ? null : poolCompatibility(reference.sample, view.sample, recipe.xChannel, y);
+    if (reason) {
+      leftOut.push({ name: view.name, reason });
+      continue;
+    }
+    members.push({ id: view.id, name: view.name, sample: view.sample, tree: view.tree, gating: view.derived, populationId: resolved.id });
+  }
+  return { members, leftOut };
 }
 
 /** A group of a chart and how many replicate units (or cells, or files) it holds, per population where the chart has several. */
@@ -203,7 +244,16 @@ function plotSource(item: SourceItem, recipe: LayoutPlotRecipe, ctx: BlockSource
   const view = ctx.samples.find((entry) => entry.id === recipe.sampleId) ?? null;
   const name = fileNamer(ctx);
   const pool = recipe.pool && recipe.pool.sampleIds.length > 1 ? recipe.pool.sampleIds : null;
-  const files = (pool ?? [recipe.sampleId]).map(name);
+  // A pooled plot draws the files that can join it (resolvePoolMembers); the others are named as left out.
+  const pooled = pool
+    ? resolvePoolMembers(
+        recipe,
+        ctx.samples,
+        currentTreeHierarchies(ctx.state, ctx.samples.map((view) => view.tree.id)),
+        item.templateSampleId && item.templateSampleId !== recipe.sampleId ? ctx.samples.find((entry) => entry.id === item.templateSampleId)?.tree.id : undefined,
+      )
+    : null;
+  const files = pooled ? pooled.members.map((member) => name(member.id)) : [name(recipe.sampleId)];
   const label = (key: string) => (view ? view.sample.labelForKey(key) : key);
   const channels = [recipe.xChannel, ...(recipe.kind === "biplot" && recipe.yChannel ? [recipe.yChannel] : [])].filter(Boolean).map(label);
   // The populations as describePlot finds them, so a count is the one the title's {count} reads.
@@ -221,7 +271,10 @@ function plotSource(item: SourceItem, recipe: LayoutPlotRecipe, ctx: BlockSource
   }
   const what = recipe.kind === "histogram" ? `Histogram of ${channels[0] ?? "a channel"}` : `${channels[0] ?? "X"} against ${channels[1] ?? "Y"}`;
   const kind: BlockSourceKind = populations.length > 1 ? "overlay" : pool ? "pool" : "plot";
-  const where = pool ? `${files.length} files pooled` : files[0] ?? "";
+  // As a pooled strategy says it: "2 of 3 files pooled; not pooled: D3.fcs (why)".
+  const where = pooled && pool
+    ? `${pooled.members.length === pool.length ? pool.length : `${pooled.members.length} of ${pool.length}`} files pooled${pooled.leftOut.length ? `; not pooled: ${pooled.leftOut.map((entry) => `${entry.name} (${entry.reason})`).join(", ")}` : ""}`
+    : files[0] ?? "";
   const populationsPart = populations.length > 1 ? `${listWords(populations)} overlaid` : `${populations[0] ?? "the population"} cells`;
   return {
     kind,
@@ -273,7 +326,8 @@ function strategySource(item: SourceItem, recipe: LayoutStrategyRecipe, ctx: Blo
 }
 
 function figureSource(item: SourceItem, recipe: LayoutFigureRecipe, ctx: BlockSourceContext): BlockSource {
-  const spec = recipe.illustration.figure;
+  // Its populations named as their trees name them now, as the block draws them (figureOfBlock).
+  const spec = withCurrentPopulationNames(recipe.illustration.figure, figureHierarchies(ctx.state));
   const name = fileNamer(ctx);
   const files = (spec?.sampleIds ?? []).filter((id) => ctx.files.some((entry) => entry.id === id) || ctx.samples.some((entry) => entry.id === id)).map(name);
   const populations = [...new Set((spec?.populations ?? []).map((population) => population.label).filter(Boolean))];

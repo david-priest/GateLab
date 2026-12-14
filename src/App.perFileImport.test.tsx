@@ -63,11 +63,14 @@ const SPILLOVER: Record<number, { channels: string[]; matrix: number[][] }> = {
 };
 // The live/dead detector, labelled "aqua" in seed 1's $PnS and "Aqua" in seed 2's.
 const MARKER: Record<number, string> = { 1: "aqua", 2: "Aqua" };
+// Files recording FSC-A at an amplifier gain ($P1G) other than 1.
+const FSC_GAIN: Record<number, number> = { 14: 2, 15: 2 };
 function syntheticFcs(seed: number): FcsFile {
   return {
-    version: "FCS3.1", nEvents: 3, instrument: "flow", keywords: { ...(IDENTITY[seed] ?? {}) },
+    version: "FCS3.1", nEvents: 3, instrument: "flow",
+    keywords: { ...(IDENTITY[seed] ?? {}), ...(FSC_GAIN[seed] ? { $P1G: String(FSC_GAIN[seed]) } : {}) },
     channels: [
-      { index: 0, name: "FSC-A", marker: null, bits: 32, range: 262144 },
+      { index: 0, name: "FSC-A", marker: null, bits: 32, range: 262144, ...(FSC_GAIN[seed] ? { gain: FSC_GAIN[seed] } : {}) },
       { index: 1, name: "SSC-A", marker: null, bits: 32, range: 262144 },
       { index: 2, name: "V525-A", marker: MARKER[seed] ?? "aqua", bits: 32, range: 262144 },
       ...(SPILLOVER[seed] ? [{ index: 3, name: "V450-A", marker: "CD4", bits: 32, range: 262144 }] : []),
@@ -534,6 +537,40 @@ describe("a Cytobank file tailored for a name two loaded files carry", () => {
     for (let i = 0; i < 4; i++) await settle();
     await confirmImport();
     expect(errorText()).toContain('2 loaded files are named "d2.FCS" (Cytobank\'s "D2.fcs"); Cytobank\'s');
+  });
+
+  // Cytobank holds two files named D2.fcs (ids 101 and 102), each tailored. Neither's coordinates
+  // can be used, whichever loaded D2.fcs is chosen (cytobankDocumentForFile): the dialog asked, and
+  // the result said the tailoring was "applied to D2.fcs ..., as chosen" while every file followed
+  // the tree.
+  it("does not ask when two Cytobank files hold the name, and says none of their coordinates were imported", async () => {
+    const gate = (gid: string, fileName: string, max: number, fileId: string) => `
+      <gating:RectangleGate gating:id="${gid}">
+        <data-type:custom_info><cytobank><name>CD4_positive</name><id>1</id><gate_id>1</gate_id><type>RectangleGate</type>
+          <version>-1</version><compensation_id>-2</compensation_id>
+          <fcs_file_id>${fileId}</fcs_file_id><tailored>${fileName ? "true" : "false"}</tailored>
+          <fcs_file_filename>${fileName}</fcs_file_filename>
+        </cytobank></data-type:custom_info>
+        <gating:dimension gating:compensation-ref="uncompensated" gating:min="0" gating:max="${max}"><data-type:fcs-dimension data-type:name="FSC-A"/></gating:dimension>
+        <gating:dimension gating:compensation-ref="uncompensated" gating:min="0" gating:max="1000"><data-type:fcs-dimension data-type:name="SSC-A"/></gating:dimension>
+      </gating:RectangleGate>`;
+    const xml = `<?xml version="1.0"?><gating:Gating-ML xmlns:gating="${G}" xmlns:data-type="${D}">
+      <data-type:custom_info><cytobank><about>Gating-ML 2.0 export of Cytobank experiment number 000000.</about></cytobank></data-type:custom_info>
+      ${gate("Gate_1_base", "", 500, "")}${gate("Gate_1_D2a", "D2.fcs", 15, "101")}${gate("Gate_1_D2b", "D2.fcs", 25, "102")}</gating:Gating-ML>`;
+    await loadAndImport([fcs("D1.fcs", 1), fileOf("D2.fcs", Uint8Array.from([2])), fileOf("D2.fcs", Uint8Array.from([4]))], "D1.fcs",
+      fileOf("cytobank.xml", xml));
+    expect(host.querySelector('[aria-label="Which file Cytobank tailored gates for"]')).toBeNull();
+    await confirmImport();
+    expect(errorText()).toContain('Cytobank tailored gates for more than one file named "D2.fcs", and the 2 loaded files named "D2.fcs" could be any of them, so none of their coordinates were imported.');
+    expect(errorText()).not.toContain("as chosen");
+    // Every file follows the experiment's gate, FSC-A 0..500: all three events (FSC-A 10, 20, 30);
+    // either tailoring (0..15 or 0..25) would hold one or two.
+    for (const row of [...host.querySelectorAll<HTMLElement>(".gl-sample-row")]) {
+      await act(async () => { row.click(); });
+      for (let i = 0; i < 3; i++) await settle();
+      const cd4 = [...host.querySelectorAll(".pop-row")].map((r) => (r.textContent ?? "").replace(/\s+/g, " ").trim()).find((r) => r.startsWith("CD4_positive"));
+      expect(cd4, row.textContent ?? "").toMatch(/^CD4_positiveCD4_positive\+3\(/);
+    }
   });
 });
 
@@ -1098,5 +1135,42 @@ describe("one tree imported onto a file and a copy of it, the gates compensated"
     // D1.fcs follows D2's tree by choice and carries no matrix: it cannot be compensated, and the
     // result says so rather than "FCS compensation enabled" for all of them.
     expect(hint()).toMatch(/D1\.fcs[^|]*not compensated/);
+  });
+});
+
+describe("Cytobank-tailored gates on a channel with a gain, FSC-A at $P1G 2", () => {
+  const gate = (gid: string, fileName: string, max: number) => `
+    <gating:RectangleGate gating:id="${gid}">
+      <data-type:custom_info><cytobank><name>CD4_positive</name><id>1</id><gate_id>1</gate_id><type>RectangleGate</type>
+        <version>-1</version><compensation_id>-2</compensation_id>
+        <fcs_file_id>${fileName ? "101" : ""}</fcs_file_id><tailored>true</tailored>
+        <fcs_file_filename>${fileName}</fcs_file_filename>
+      </cytobank></data-type:custom_info>
+      <gating:dimension gating:compensation-ref="uncompensated" gating:min="0" gating:max="${max}"><data-type:fcs-dimension data-type:name="FSC-A"/></gating:dimension>
+      <gating:dimension gating:compensation-ref="uncompensated" gating:min="0" gating:max="1000"><data-type:fcs-dimension data-type:name="SSC-A"/></gating:dimension>
+    </gating:RectangleGate>`;
+  const xml = (rootInfo: string) => `<?xml version="1.0"?><gating:Gating-ML xmlns:gating="${G}" xmlns:data-type="${D}">${rootInfo}
+    ${gate("Gate_1_base", "", 25)}${gate("Gate_1_D2", "D2.fcs", 15)}</gating:Gating-ML>`;
+
+  // A Cytobank-style file without Cytobank's mark is on scale values (stored / $PnG): the tree was
+  // restated by $PnG and D2's tailored gate was not, so it was tested on half the scale.
+  it("reads a file on scale values' tailored gate on scale values, as the tree is read", async () => {
+    await loadAndImport([fcs("D1.fcs", 14), fcs("D2.fcs", 15)], "D1.fcs", fileOf("cytobank.xml", xml("")));
+    await confirmImport();
+    expect(hint()).toContain("Cytobank's tailored gates applied to the file they were tailored for: D2.fcs");
+    // FSC-A stored 10, 20, 30 is 5, 10, 15 on scale values; the standard's rectangle holds
+    // [0, 15) on D2 (5 and 10) and [0, 25) on D1 (all three).
+    expect((await countsOf("D2.fcs"))["CD4_positive"]).toBe(2);
+    expect((await countsOf("D1.fcs"))["CD4_positive"]).toBe(3);
+  });
+
+  // Cytobank's own export is read on stored values (gatingmlGain.ts), its tailored gates too.
+  it("leaves a Cytobank export's tailored gate on stored values, as its tree", async () => {
+    const mark = `<data-type:custom_info><cytobank><about>Gating-ML 2.0 export of Cytobank experiment number 000000.</about></cytobank></data-type:custom_info>`;
+    await loadAndImport([fcs("D1.fcs", 14), fcs("D2.fcs", 15)], "D1.fcs", fileOf("cytobank.xml", xml(mark)));
+    await confirmImport();
+    // Stored FSC-A 10, 20, 30, both edges in: [0, 15] holds 10 on D2, [0, 25] holds 10 and 20 on D1.
+    expect((await countsOf("D2.fcs"))["CD4_positive"]).toBe(1);
+    expect((await countsOf("D1.fcs"))["CD4_positive"]).toBe(2);
   });
 });

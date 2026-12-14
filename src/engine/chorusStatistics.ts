@@ -261,6 +261,35 @@ function reasonFor(
   return hitUnknown ? { kind: "unknown" } : { kind: "exact" };
 }
 
+/**
+ * Each Chorus row's parent row, by index (-1 for one directly under All Events when the table
+ * has no All Events row). Chorus writes the populations depth-first with no depth, so a row's
+ * parent is the previous row or one of its ancestors: the deepest of them whose count the row's
+ * Percent Parent is taken of. A row whose Percent Parent is not given fits any, and so goes
+ * beneath the previous row; one that fits none goes under All Events.
+ */
+export function chorusRowParents(rows: ChorusStatisticsPopulation[]): number[] {
+  const root = rows.findIndex((p) => p.name === ROOT_ROW);
+  // Chorus writes Percent Parent in full ("42.857142857142854"); the tolerance admits one
+  // rounded to a tenth of a percent.
+  const fits = (row: ChorusStatisticsPopulation, parentEvents: number | null): boolean => {
+    if (row.percentParent === null || parentEvents === null) return true;
+    if (parentEvents === 0) return row.events === 0;
+    return Math.abs((row.events * 100) / parentEvents - row.percentParent) <= 0.05;
+  };
+  const parents: number[] = rows.map(() => -1);
+  const stack: number[] = [root];
+  rows.forEach((row, i) => {
+    if (i === root) return;
+    let d = stack.length - 1;
+    while (d > 0 && !fits(row, rows[stack[d]].events)) d--;
+    parents[i] = stack[d];
+    stack.length = d + 1;
+    stack.push(i);
+  });
+  return parents;
+}
+
 export function compareChorusStatistics(
   stats: ChorusStatistics,
   files: FileCounts[],
@@ -276,17 +305,41 @@ export function compareChorusStatistics(
     if (!rec) { out.unmatchedFiles.push(file.fileName); continue; }
     matchedRecordings.add(rec.name);
     const byName = new Map(file.populations.map((p) => [p.name, p]));
-    // Chorus rows are consumed in order, so a name that recurs pairs with the tree's next
-    // population of that name: both sides are depth-first, and Chorus writes unqualified names.
-    const unused = rec.populations.filter((p) => p.name !== ROOT_ROW);
-    const take = (name: string): ChorusStatisticsPopulation | null => {
-      const i = unused.findIndex((p) => p.name === name);
-      if (i < 0) return null;
-      return unused.splice(i, 1)[0];
+    // Chorus writes unqualified names, and one name may recur under different parents ("P1"
+    // under Lymph and under Singlets), so a population pairs with the row of its name beneath
+    // the row its parent paired with: the Chorus tree is read from the rows' order and their
+    // Percent Parent (chorusRowParents). Taking the first unused row of the name anywhere set a
+    // population beside another branch's count whenever the tree lacked one of the two.
+    const parentRow = chorusRowParents(rec.populations);
+    const rootRow = rec.populations.findIndex((p) => p.name === ROOT_ROW);
+    const used = new Set<number>(rootRow >= 0 ? [rootRow] : []);
+    const pairedRow = new Map<string, number>();
+    const under = (i: number, ancestor: number): boolean => {
+      for (let up = parentRow[i]; up >= 0; up = parentRow[up]) if (up === ancestor) return true;
+      return ancestor === rootRow;
+    };
+    const take = (pop: FilePopulationCount): ChorusStatisticsPopulation | null => {
+      const names = [pop.name, pop.name.slice(pop.name.lastIndexOf("/") + 1)];
+      const parent = pop.parentName === null ? rootRow : pairedRow.get(pop.parentName);
+      // A parent Chorus has no row for: nothing is known of where the population sits, so the
+      // first unused row of its name, as before.
+      const scopes: ((i: number) => boolean)[] = parent === undefined
+        ? [() => true]
+        : [(i) => parentRow[i] === parent, (i) => under(i, parent)];
+      for (const inScope of scopes) {
+        for (const name of names) {
+          const i = rec.populations.findIndex((p, k) => !used.has(k) && p.name === name && inScope(k));
+          if (i < 0) continue;
+          used.add(i);
+          pairedRow.set(pop.name, i);
+          return rec.populations[i];
+        }
+      }
+      return null;
     };
     const rows: ComparedPopulation[] = [];
     for (const pop of file.populations) {
-      const c = take(pop.name) ?? take(pop.name.slice(pop.name.lastIndexOf("/") + 1));
+      const c = take(pop);
       const delta = c ? pop.events - c.events : null;
       rows.push({
         name: pop.name,
@@ -300,7 +353,7 @@ export function compareChorusStatistics(
         reason: c ? reasonFor(pop, byName, reports) : { kind: "gatelab-only" },
       });
     }
-    for (const c of unused) {
+    for (const c of rec.populations.filter((_, k) => !used.has(k))) {
       rows.push({
         name: c.name, depth: 0, chorusEvents: c.events, gatelabEvents: null,
         chorusPercentParent: c.percentParent, gatelabPercentParent: null, delta: null, relative: null,

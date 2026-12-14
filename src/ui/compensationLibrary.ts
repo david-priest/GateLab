@@ -567,7 +567,12 @@ export function planMatrixSwitch(
     if (layer.state !== "missing" && layer.metadata.runtimeIdentity !== "profile") leavingEmbedded.push(name);
   }
 
-  const compensated = new Set(matrix.receiverChannels);
+  // The channels whose values the matrix changes. A CyTOF matrix's NNLS solve outputs only its
+  // included channels; an excluded one is read from Original (Sample.compensatedColumnData), so a
+  // gate on it keeps its members and is not counted as recomputed.
+  const compensated = new Set(kind === "cytof-spillover"
+    ? includedChannels ?? matrix.receiverChannels
+    : matrix.receiverChannels);
   const pnnOf = (key: string): string | null => {
     const index = viewed?.index(key);
     return index === undefined || !viewed ? null : viewed.channels[index].pnn;

@@ -57,6 +57,8 @@ export function PanelTab({
   const fileRef = useRef<HTMLInputElement>(null);
   // Local draft so typing is smooth; commit on blur / Enter.
   const [draft, setDraft] = useState<Record<string, string>>({});
+  // The field Escape is leaving: its blur discards the typed name instead of committing it.
+  const discardOnBlurRef = useRef<string | null>(null);
   const [importDraft, setImportDraft] = useState<ImportDraft | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const rows: (PanelTableChannel & { idx: number; renamed: boolean })[] = sample.channels.map((c, i) => ({
@@ -243,12 +245,20 @@ export function PanelTab({
                       disabled={!r.renamable}
                       title={r.renamable ? "" : t("Locked (scatter, QC or imaging feature)")}
                       onChange={(e) => setDraft((d) => ({ ...d, [r.key]: e.target.value }))}
-                      onBlur={(e) => commit(r.key, e.currentTarget.value)}
+                      onBlur={(e) => {
+                        if (discardOnBlurRef.current === r.key) {
+                          discardOnBlurRef.current = null;
+                          return;
+                        }
+                        commit(r.key, e.currentTarget.value);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
                         else if (e.key === "Escape") {
                           clearDraft(r.key);
+                          discardOnBlurRef.current = r.key;
                           (e.target as HTMLInputElement).blur();
+                          discardOnBlurRef.current = null;
                         }
                       }}
                     />

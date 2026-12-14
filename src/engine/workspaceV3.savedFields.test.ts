@@ -3,6 +3,11 @@ import { describe, expect, it } from "vitest";
 import { WORKSPACE_FORMAT, type WorkspaceFile } from "./workspace";
 import { stampWorkspaceV3 } from "./workspaceFeatures";
 import { migrateWorkspaceV2ToV3, validateWorkspaceV3 } from "./workspaceV3";
+import { VIEW_STATE_FIELD } from "../workspaceViewState";
+import { GATING_STATES_FIELD } from "../gatingStates";
+import { TAILORING_REASONS_FIELD } from "../reports/tailoringReport";
+import { MIFLOWCYT_AUTHOR_FIELD } from "../reports/miflowcytAuthor";
+import { MIN_EVENTS_FIELD } from "../reports/populationChecks";
 
 // A version 3 workspace is refused when it holds a field its reader does not list. The saver
 // gained `strategy`, `derived` and `images` without the lists gaining them, as `groupId`,
@@ -64,6 +69,21 @@ describe("a version 3 workspace reopens with every field the saver writes", () =
     // The key check reads the object's own keys, so a declared field is present with no value.
     for (const field of fields) if (!(field in v3)) v3[field] = undefined;
     await expect(validateWorkspaceV3(v3)).resolves.toBeTruthy();
+  });
+
+  // The saver writes these keys by computed name, beside the WorkspaceFile interface (App.tsx
+  // buildWorkspaceFile), so the declared-fields test above does not see them. viewState was
+  // written on every save from 0.11.3 without being listed, and every workspace with a
+  // compensation profile then refused to reopen in the app, on Revert, in GateLabR and headless.
+  it("accepts every field the saver writes under a computed key", async () => {
+    const v3 = stampWorkspaceV3(migrateWorkspaceV2ToV3(v2())) as unknown as Record<string, unknown>;
+    v3[VIEW_STATE_FIELD] = { tab: "gating", pooled: false, selectedSampleIds: ["S1"] };
+    v3[GATING_STATES_FIELD] = [];
+    v3[TAILORING_REASONS_FIELD] = { c1: { g1: "Shifted after stimulation" } };
+    v3[MIFLOWCYT_AUTHOR_FIELD] = { purpose: "Compare D1 and D2" };
+    v3[MIN_EVENTS_FIELD] = 100;
+    const back = await validateWorkspaceV3(JSON.parse(JSON.stringify(v3))) as unknown as Record<string, unknown>;
+    expect(back[VIEW_STATE_FIELD]).toEqual({ tab: "gating", pooled: false, selectedSampleIds: ["S1"] });
   });
 
   it("accepts every field WorkspaceSample declares", async () => {
