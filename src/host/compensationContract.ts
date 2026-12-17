@@ -71,6 +71,12 @@ export interface GateLabHostCompensationApplication {
 export interface GateLabHostCompensationApplyResult {
   readonly application: GateLabHostCompensationApplication;
   readonly targets: readonly GateLabHostAppliedAssayTarget[];
+  /**
+   * Plain sentences the host says about this Apply or adoption, shown as they are beside its
+   * result: for example that the source assay's role is not stated and a matrix stored in the
+   * object suggests its values may be compensated already. Absent or empty when it says nothing.
+   */
+  readonly notes?: readonly string[];
 }
 
 export interface GateLabHostCompensationProgress {
@@ -113,6 +119,23 @@ export interface GateLabHostCompensationPort {
     profileId: string,
     signal?: AbortSignal,
   ): Promise<GateLabHostCompensationApplyResult | null>;
+
+  /**
+   * The assay a persisted application was computed from, and the assay holding its output, read
+   * without downloading its values: a restore checks them against the assay drawn before it reads
+   * the layer (H-D2). Null when the host has no current application for this profile. Optional: a
+   * host without it is read in full and checked after.
+   */
+  readStoredApplicationSource?(
+    datasetId: string,
+    profileId: string,
+  ): Promise<GateLabHostStoredApplicationSource | null>;
+}
+
+/** What a persisted application was computed from and written to, without its values. */
+export interface GateLabHostStoredApplicationSource {
+  readonly sourceAssayId?: string;
+  readonly outputAssayId: string;
 }
 
 function portableId(): string {

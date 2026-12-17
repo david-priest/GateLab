@@ -3367,6 +3367,10 @@ export function patchMiniPlot(src: string): string {
   // as before), the percentage alone, the number alone with no sign (how a quadrant plot reads in
   // a paper figure), the name alone, or nothing. Quadrant labels, added by the overlay patch
   // above, follow the same setting; "name" gives them their count, since a quadrant has no name.
+  // A share that is not the named population's (gate.percent_scope, set by the Strategy grid for
+  // a population made by gates on several panels: the share is that panel's gate's alone) says
+  // so after the number wherever the number is shown, and gate.percent_scope_hint becomes the
+  // label's tooltip, which takes the pointer for it.
   const labelFormatNeedle = "        // Label (name on line 1, percentage on line 2 — matching gating editor)\n        if (gate.name) {\n";
   const labelFormatPatch =
     "        // Label (name on line 1, percentage on line 2 — matching gating editor)\n" +
@@ -3374,11 +3378,13 @@ export function patchMiniPlot(src: string): string {
     "        var _glFormat = (gateStyle && gateStyle.label_format) || 'name-percent';\n" +
     "        var _glPct = (gate.percent_of_parent != null) ? Number(gate.percent_of_parent).toFixed(1) : null;\n" +
     "        var _glName = String(gate.name || '');\n" +
+    "        var _glScope = (_glPct !== null && gate.percent_scope) ? ' ' + gate.percent_scope : '';\n" +
     "        var _glLines = _glFormat === 'none' ? []\n" +
     "            : _glFormat === 'name' ? [_glName]\n" +
-    "            : _glFormat === 'percent' ? (_glPct !== null ? [_glPct + '%'] : [])\n" +
-    "            : _glFormat === 'number' ? (_glPct !== null ? [_glPct] : [])\n" +
-    "            : (_glPct !== null ? [_glName, _glPct + '%'] : [_glName]);\n" +
+    "            : _glFormat === 'percent' ? (_glPct !== null ? [_glPct + '%' + _glScope] : [])\n" +
+    "            : _glFormat === 'number' ? (_glPct !== null ? [_glPct + _glScope] : [])\n" +
+    "            : (_glPct !== null ? [_glName, _glPct + '%' + _glScope] : [_glName]);\n" +
+    "        var _glScoped = !!_glScope && _glFormat !== 'name' && _glFormat !== 'none';\n" +
     "        if (gate.name && _glLines.length) {\n";
   const labelLinesNeedle =
     "            text.append('tspan')\n" +
@@ -3392,6 +3398,10 @@ export function patchMiniPlot(src: string): string {
     "                    .text(pctLine);\n" +
     "            }\n";
   const labelLinesPatch =
+    "            if (_glScoped && gate.percent_scope_hint) {\n" +
+    "                label.insert('title', ':first-child').text(gate.percent_scope_hint);\n" +
+    "                label.style('pointer-events', 'all');\n" +
+    "            }\n" +
     "            _glLines.forEach(function (line, index) {\n" +
     "                var span = text.append('tspan').attr('x', 0)\n" +
     "                    .attr('dy', index === 0 ? (_glLines.length > 1 ? '-0.55em' : '0.35em') : '1.3em')\n" +

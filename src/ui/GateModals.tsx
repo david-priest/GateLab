@@ -10,6 +10,7 @@ import { ModalEscape } from "./useModalEscape";
 import type { NewGate } from "../plots/GatingPlot";
 import type { Sample } from "../engine/sample";
 import type { Action } from "../store";
+import type { PlainAction } from "../gating/gatingFor";
 import { flowJoCurlForDisplay, UNBOUNDED, type GateSpace, type PopulationMap, type QuadrantArms, type Vertex } from "../engine/models";
 import {
   quadrantPopulationNames,
@@ -30,12 +31,12 @@ interface Props {
   nGates: number;
   /**
    * Space new gates are created in; the gate records it permanently. `null` records nothing and
-   * leaves the gate on this sample's legacy default — which is what CyTOF still does, since
-   * migrating its gates to an explicit snapshot touches saved workspaces and is its own change.
+   * leaves the gate on this sample's legacy default. The app passes "display" on mass cytometry,
+   * whose gates record the file's transform (gating/cytofGateTransforms.ts).
    */
   gateSpace: GateSpace | null;
   onCancel: () => void;
-  onConfirm: (a: Action) => void;
+  onConfirm: (a: PlainAction) => void;
 }
 
 function appendSuffix(x: string, suffix: string): string {
@@ -179,7 +180,7 @@ export function GateModals({
     // current axes' transforms captured — regardless of the new-gate space selector. Converting
     // the drag to raw through a nonlinear axis would warp it into something that is not an
     // ellipse, silently. On linear axes display and raw coincide, so nothing is lost there
-    // either. (CyTOF keeps its legacy space: gateSpace is null and the fields stay absent.)
+    // either.
     const ellipseSpaceFields = gateSpace
       ? sample.newGateSpaceFields("display", pending.x_channel, pending.y_channel)
       : {};
@@ -466,7 +467,7 @@ export function BisectorModal({
   rootPopId: string;
   gateSpace: GateSpace | null;
   onCancel: () => void;
-  onConfirm: (a: Action) => void;
+  onConfirm: (a: PlainAction) => void;
 }) {
   const { t } = useI18n();
   const idx = sample.index(channel);

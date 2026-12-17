@@ -13,9 +13,10 @@ import { exportComposedPNG, exportComposedSVG, exportGridPNG, exportGridSVG, exp
 import { computeGatingStrategy, buildStrategyPayload, buildPooledStrategyPayload, type StrategyPart } from "../engine/strategy";
 import { computeMultiPopStrategy, buildMultiStrategyPayload, flowLayout, tidyLayout } from "../engine/multiStrategy";
 import { computePooledGatingStrategy, computePooledMultiPopStrategy, type StrategyLeftOut, type StrategyMember } from "../engine/pooledStrategy";
+import { markPerPanelShares } from "./strategyShareScope";
 import { figureHierarchies, resolvePopulationInTree, type FigureSample } from "../engine/figure";
 import { canonicalGateId } from "../engine/hierarchies";
-import { templateOf } from "../engine/groups";
+import { ownTreeIdOf } from "../gating/gatingFor";
 import { useFigureSources } from "./useFigureSources";
 import { useGateInk } from "../plots/gateInk";
 import { FigureStyleFollow, useFigureStyle } from "./figureStyle";
@@ -36,6 +37,7 @@ import { usePersistedTabState } from "./tabState";
 import { composeStrategyTree, strategyTreeRows } from "./strategyTree";
 import { strategyFrames } from "./strategyFrames";
 import { FigureResizeHandle } from "./FigureResizeHandle";
+import { channelKeyForLabel } from "../identity/identity";
 
 interface Props {
   sample: Sample;
@@ -251,10 +253,8 @@ export function StrategyTab({
    * gating, and the live tree's populations followed into it. Null when the file is on the live tree.
    */
   const viewedFileTree = useMemo(() => {
-    const hid = files.find((file) => file.id === activeSampleId)?.hierarchyId;
-    if (!hid || hid === state.active_hierarchy_id) return null;
-    if (templateOf(hid, state.hierarchies)?.id !== templateOf(state.active_hierarchy_id, state.hierarchies)?.id) return null;
-    const tree = trees[hid];
+    const hid = ownTreeIdOf(files.find((file) => file.id === activeSampleId)?.hierarchyId, state.active_hierarchy_id, state.hierarchies, trees);
+    const tree = hid ? trees[hid] : undefined;
     return tree?.root_population_id && tree.populations[tree.root_population_id] ? tree : null;
   }, [files, activeSampleId, state.active_hierarchy_id, state.hierarchies, trees]);
   const viewedFileGating = useMemo(
@@ -436,7 +436,10 @@ export function StrategyTab({
         // The panels are of the reference file's tree when pooled, else of the file's: their
         // populations are that tree's, which a tailored file's copy gives ids of its own.
         const drawnPopulations = pool ? pool.drawn[0]?.tree.populations ?? state.populations : fileTree.populations;
-        const nodes = layout === "flow" ? flowLayout(computed, nColumns, drawnPopulations) : tidyLayout(computed, drawnPopulations);
+        // A population made by gates on several panels is labelled on each with that panel's
+        // gate's share, and the label says so (STRAT-5).
+        const marked = markPerPanelShares(computed, drawnPopulations);
+        const nodes = layout === "flow" ? flowLayout(marked, nColumns, drawnPopulations) : tidyLayout(marked, drawnPopulations);
         // Fit ticked: the panels are sized so the grid's columns fill the width (fitPanelSize). Where
         // that is smaller than Plot size the text is drawn smaller by the same ratio, so a fitted
         // strategy is the strategy at Plot size seen smaller rather than small panels under
@@ -490,7 +493,7 @@ export function StrategyTab({
         // this tab does not have; it draws as soon as a population is ticked.
         loadMiniPlots().renderMultiStrategyGrid("strategy-grid-container", nodes.length ? payload : { ...payload, error_msg: t(NOTHING_TICKED) });
         panelsRef.current = new Map(nodes.map((node) => [node.node_id, {
-          xKey: sample.keyForLabel(node.x_channel), yKey: sample.keyForLabel(node.y_channel), xr: node.x_range, yr: node.y_range,
+          xKey: channelKeyForLabel(sample, node.x_channel), yKey: channelKeyForLabel(sample, node.y_channel), xr: node.x_range, yr: node.y_range,
         }]));
         if (containerRef.current) {
           drawStrategyArrows(containerRef.current, arrows, { color: pubStyle ? "#444444" : null, width: arrowWidth, anchor: arrowAnchor });

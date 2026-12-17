@@ -14,6 +14,7 @@ import {
 } from "./compensationProfileRecord";
 import {
   Sample,
+  storedCompensationRefusal,
   type AssayLayer,
   type CompensatedLayerOutputBinding,
   type CompensatedLayerStaging,
@@ -899,6 +900,13 @@ export class CompensationManager {
     const uniqueSamples = new Set(targets.map(({ sample }) => sample));
     if (uniqueSamples.size !== targets.length) {
       throw new CompensationManagerError("duplicate-apply-target", "Each Sample may appear only once in an Apply transaction.");
+    }
+    // Values a file states are already compensated are never compensated again: refused before
+    // anything is solved (Sample.prepareCompensatedLayer refuses them as well).
+    for (const { sample } of targets) {
+      if (sample.storedCompensation) {
+        throw new CompensationManagerError("stored-values-compensated", storedCompensationRefusal(sample.storedCompensation));
+      }
     }
     const reservation: ApplyReservation = {
       workspaceEpoch: this.workspaceEpoch,

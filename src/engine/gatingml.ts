@@ -2229,18 +2229,21 @@ function parseCompensationRecord(root: Element): GatelabCompensationRecord | nul
   };
 }
 
-/** Restore portable transform/display state after Gating-ML compensation has been resolved. */
+/**
+ * Restore portable transform/display state after Gating-ML compensation has been resolved.
+ *
+ * The file's CyTOF arcsinh cofactor is not set to the one the Gating-ML file was written at
+ * (GatingMLResult.cytof_cofactor). Every imported gate holds the transform it was drawn in, so its
+ * events do not depend on the file's cofactor, and a CyTOF compensation profile layer holds only
+ * at the cofactor it was applied at: setting the written one put a file the import had just made
+ * active on its profile layer back on Original, and counted every gate on the uncompensated values
+ * (COMP-2). It also left the imported file at another cofactor than the other files of its pool.
+ */
 export function restoreGatingMLScaleState(
   sample: Sample,
   scales: Record<string, GatingMLScaleEntry> | null,
-  cytofCofactor: number | null,
 ): { ranges: Record<string, [number, number]>; transformsChanged: boolean } {
   let transformsChanged = false;
-  if (sample.instrument === "cytof" && cytofCofactor !== null &&
-      sample.arcsinhCofactor !== cytofCofactor) {
-    sample.setCytofCofactor(cytofCofactor);
-    transformsChanged = true;
-  }
 
   // An entry names a channel by its key, or by its $PnN where a converter wrote it (a FlowJo
   // workspace names parameters, and a channel with a marker is keyed "CD3-A (BUV805-A)").

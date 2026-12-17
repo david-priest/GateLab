@@ -55,6 +55,7 @@ import type { Sample } from "./engine/sample";
 import type { GateAssayData } from "./engine/gates";
 import { newestResult, withRetainedMasks } from "./gatingMaskRetention";
 import { realignFlowJoVertices } from "./engine/flowjoGrid";
+import { withEditRecord } from "./gating/cytofGateTransforms";
 
 export interface CoreState {
   gates: Record<string, Gate>;
@@ -339,11 +340,11 @@ export type Action =
       names?: [string, string, string, string];
       provenance?: GateProvenance;
     }
-  | { type: "setQuadrantCurl"; gateId: string; curl: QuadrantCurl | null } // bend or straighten the arms
+  | { type: "setQuadrantCurl"; gateId: string; curl: QuadrantCurl | null; record?: GateTransforms } // bend or straighten the arms
   /** Lean one arm of a spider quadrant: its end moves along its own edge to `end`'s place there, in the gate's own space. */
-  | { type: "setQuadrantArm"; gateId: string; arm: keyof QuadrantArms; end: [number, number] }
+  | { type: "setQuadrantArm"; gateId: string; arm: keyof QuadrantArms; end: [number, number]; record?: GateTransforms }
   /** Grow a spider quadrant's box about its centre, no arm turning, until it holds `box` ([x0, x1, y0, y1], gate space). */
-  | { type: "growSpiderBox"; gateId: string; box: [number, number, number, number] }
+  | { type: "growSpiderBox"; gateId: string; box: [number, number, number, number]; record?: GateTransforms }
   | { type: "addPopulation"; name: string; parentId: string; gateRefs: GateRef[] }
   | { type: "setActivePopulation"; popId: string }
   /** The lists' one selection: the active row (or selected gate) and the other highlighted rows with it. */
@@ -363,12 +364,12 @@ export type Action =
    * tree the gate id belongs to; the active tree by default.
    */
   | { type: "moveGateLabel"; gateId: string; labelOffset: [number, number]; quadrant?: number; hierarchyId?: string }
-  | { type: "editGate"; gateId: string; vertices: [number, number][] } // dragged poly/rect vertices (gating space)
+  | { type: "editGate"; gateId: string; vertices: [number, number][]; record?: GateTransforms } // dragged poly/rect vertices (gating space)
   /** Several gates' vertices at once, as one undo step: the border snap after a pan or stretch. */
-  | { type: "editGates"; edits: { gateId: string; vertices: [number, number][] }[] }
-  | { type: "moveEllipse"; gateId: string; mean: [number, number] } // ellipse translation (gate space)
-  | { type: "reshapeEllipse"; gateId: string; mean: [number, number]; covariance: [[number, number], [number, number]] } // handle drag (gate space)
-  | { type: "moveQuadrantCenter"; gateId: string; center: [number, number] } // dragged crosshair (gating space)
+  | { type: "editGates"; edits: { gateId: string; vertices: [number, number][]; record?: GateTransforms }[] }
+  | { type: "moveEllipse"; gateId: string; mean: [number, number]; record?: GateTransforms } // ellipse translation (gate space)
+  | { type: "reshapeEllipse"; gateId: string; mean: [number, number]; covariance: [[number, number], [number, number]]; record?: GateTransforms } // handle drag (gate space)
+  | { type: "moveQuadrantCenter"; gateId: string; center: [number, number]; record?: GateTransforms } // dragged crosshair (gating space)
   | { type: "renamePopulation"; popId: string; name: string }
   /** Several populations renamed at once, by id, as one undo step. */
   | { type: "renamePopulations"; names: Record<string, string> }
@@ -445,7 +446,7 @@ export type Action =
    */
   | { type: "editGateIn"; hierarchyId: string; edit: GateEditAction }
   /** One drag may move linked ranges in different scopes; all owner edits share one undo entry. */
-  | { type: "editGatesIn"; groups: { hierarchyId: string; edits: { gateId: string; vertices: [number, number][] }[] }[] }
+  | { type: "editGatesIn"; groups: { hierarchyId: string; edits: { gateId: string; vertices: [number, number][]; record?: GateTransforms }[] }[] }
   /**
    * A gate's tailoring switch for one file. On: the gate is the file's own from now, in its copy
    * (made beforehand), whether or not it has moved yet. Off: it takes the coordinates it follows
@@ -874,9 +875,10 @@ function groupTreeOf(template: StoredHierarchy, groupId: string, name: string): 
  * A duplicate of a tree with everything that belongs to it: the tree under fresh ids, and each
  * group's tree and each file's copy of it under fresh ids too, following the duplicate as the
  * originals follow the original, so the duplicate gates every file as the original does. Nothing
- * is added to the state; addHierarchyFamily takes the result. Null for anything but a tree.
+ * is added to the state; addHierarchyFamily takes the result. `gateIds` maps each gate of the tree
+ * to its gate in the duplicate. Null for anything but a tree.
  */
-export function duplicateHierarchyFamily(state: CoreState, id: string, name: string): { template: StoredHierarchy; copies: StoredHierarchy[] } | null {
+export function duplicateHierarchyFamily(state: CoreState, id: string, name: string): { template: StoredHierarchy; copies: StoredHierarchy[]; gateIds: Record<string, string> } | null {
   const ref = state.hierarchies.find((h) => h.id === id);
   const source = ref && !isCopyRef(ref) ? treeOfId(state, id) : null;
   if (!ref || !source?.root_population_id) return null;
@@ -931,7 +933,7 @@ export function duplicateHierarchyFamily(state: CoreState, id: string, name: str
     }
     pending = pending.filter((h) => !made.has(h.id));
   }
-  return { template, copies };
+  return { template, copies, gateIds: top.gateIdMap };
 }
 
 /** Whether a copy's every gate still has its source's coordinates. */
@@ -1433,7 +1435,7 @@ function reduceCore(state: CoreState, action: Action): CoreState {
       // stray vertex edit reaching here must be refused, not written: accepting it would
       // silently convert the covariance form into 64 fixed points.
       if (!g || g.gate_type === "quadrant" || g.gate_type === "ellipse") return state;
-      const gates = { ...state.gates, [action.gateId]: withVertices(g, action.vertices) };
+      const gates = { ...state.gates, [action.gateId]: withVertices(withEditRecord(g, action.record), action.vertices) };
       return { ...state, ...pushUndo(state), gates, gate_version: state.gate_version + 1 };
     }
 
@@ -1443,7 +1445,7 @@ function reduceCore(state: CoreState, action: Action): CoreState {
       for (const edit of action.edits) {
         const g = gates[edit.gateId];
         if (!g || g.gate_type === "quadrant" || g.gate_type === "ellipse") continue;
-        gates[edit.gateId] = withVertices(g, edit.vertices);
+        gates[edit.gateId] = withVertices(withEditRecord(g, edit.record), edit.vertices);
         changed = true;
       }
       if (!changed) return state;
@@ -1453,7 +1455,7 @@ function reduceCore(state: CoreState, action: Action): CoreState {
     case "moveEllipse": {
       const g = state.gates[action.gateId];
       if (!g || g.gate_type !== "ellipse") return state;
-      const gates = { ...state.gates, [action.gateId]: { ...g, mean: action.mean } };
+      const gates = { ...state.gates, [action.gateId]: { ...withEditRecord(g, action.record), mean: action.mean } };
       return { ...state, ...pushUndo(state), gates, gate_version: state.gate_version + 1 };
     }
 
@@ -1462,7 +1464,7 @@ function reduceCore(state: CoreState, action: Action): CoreState {
       if (!g || g.gate_type !== "ellipse") return state;
       const gates = {
         ...state.gates,
-        [action.gateId]: { ...g, mean: action.mean, covariance: action.covariance },
+        [action.gateId]: { ...withEditRecord(g, action.record), mean: action.mean, covariance: action.covariance },
       };
       return { ...state, ...pushUndo(state), gates, gate_version: state.gate_version + 1 };
     }
@@ -1473,7 +1475,7 @@ function reduceCore(state: CoreState, action: Action): CoreState {
       // A spider quadrant's centre moves alone, its arm ends staying on their edges, as FlowJo
       // moves it; a centre outside the box they span is refused.
       if (g.arms && !validArms(action.center, g.arms)) return state;
-      const gates = { ...state.gates, [action.gateId]: { ...g, center: action.center } };
+      const gates = { ...state.gates, [action.gateId]: { ...withEditRecord(g, action.record), center: action.center } };
       return { ...state, ...pushUndo(state), gates, gate_version: state.gate_version + 1 };
     }
 
@@ -1492,7 +1494,7 @@ function reduceCore(state: CoreState, action: Action): CoreState {
               : [Math.max(x1, action.end[0]), clamp(action.end[1], y0, y1)];
       const arms = { ...cloneArms(g.arms), [action.arm]: end };
       if (!validArms(g.center, arms)) return state;
-      const gates = { ...state.gates, [action.gateId]: { ...g, arms } };
+      const gates = { ...state.gates, [action.gateId]: { ...withEditRecord(g, action.record), arms } };
       return { ...state, ...pushUndo(state), gates, gate_version: state.gate_version + 1 };
     }
 
@@ -1507,7 +1509,7 @@ function reduceCore(state: CoreState, action: Action): CoreState {
       const out = (e: [number, number]): [number, number] => [cx + (e[0] - cx) * s, cy + (e[1] - cy) * s];
       const arms = { down: out(g.arms.down), right: out(g.arms.right), up: out(g.arms.up), left: out(g.arms.left) };
       if (!validArms(g.center, arms)) return state;
-      const gates = { ...state.gates, [action.gateId]: { ...g, arms } };
+      const gates = { ...state.gates, [action.gateId]: { ...withEditRecord(g, action.record), arms } };
       return { ...state, ...pushUndo(state), gates, gate_version: state.gate_version + 1 };
     }
 
@@ -1516,7 +1518,7 @@ function reduceCore(state: CoreState, action: Action): CoreState {
       if (!g || g.gate_type !== "quadrant") return state;
       // A fresh gate object: masks are memoised on the object, so the arms move the moment
       // the curl does. Null straightens the crosshair.
-      const { curl: _old, ...rest } = g;
+      const { curl: _old, ...rest } = withEditRecord(g, action.record);
       void _old;
       const next = action.curl ? { ...rest, curl: { ...action.curl } } : rest;
       const gates = { ...state.gates, [action.gateId]: next };

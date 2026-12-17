@@ -6,7 +6,8 @@
 // drawn when the plot shows only the branch's, and are what Delete and Close gaps act on. They are
 // the store's selected_gate_ids (with selected_gate_id).
 
-import type { CoreState, Derived, Action } from "../store";
+import type { CoreState, Derived } from "../store";
+import type { PlainAction } from "../gating/gatingFor";
 import type { Gate } from "../engine/models";
 import type { GateSpaceBadge } from "../engine/gateSpaceBadge";
 import { useI18n } from "./i18n";
@@ -38,7 +39,7 @@ export interface TailorSwitch {
 interface Props {
   state: CoreState;
   derived: Derived;
-  dispatch: (a: Action) => void;
+  dispatch: (a: PlainAction) => void;
   /** Map a channel identity key → its Panel display label (identity if omitted). */
   labelForKey?: (key: string) => string;
   /** Two-letter gating-space badge for a gate; null or omitted shows nothing (CyTOF). */

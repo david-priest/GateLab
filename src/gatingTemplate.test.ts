@@ -222,6 +222,32 @@ describe("a gating template applied to other files holds the same events (David,
     for (const [name, mask] of want) expect(got.get(name), name).toEqual(mask);
   });
 
+  it("reads a version 3 workspace's compensation from the sample's assay binding (C-D1)", () => {
+    const source = new Sample(flowFcs(FLOW, [null, null, null, null]));
+    const tree = flowTree(source);
+    const v3 = (activeLayer: "original" | "compensated") => ({
+      format: "gatelab-workspace", version: 3, savedAt: "", app: "GateLab test", workspaceId: "w3", activeSample: 0,
+      samples: [{
+        fileName: "a.fcs", dataPath: "data/0_a.fcs", logicleW: {},
+        assay: { schema: "gatelab.sample-assay-binding.v1", activeLayer, compensatedLayer: { profileId: "p1" } },
+      }],
+      gating: {
+        gates: tree.gates, gate_order: tree.gate_order, populations: tree.populations, root_population_id: tree.root_population_id,
+        active_population_id: null, selected_gate_id: null, hierarchies: [{ id: "main", name: "Main" }], active_hierarchy_id: "main",
+      },
+      scales: { globalScales: {} },
+    });
+    const on = templateFromWorkspace(v3("compensated"), null, "v3.gatelab");
+    expect(on.compensation).toEqual({ enabled: true, origin: "profile", label: null, matrix: null });
+    expect(on.source.instrument).toBe("flow");
+    expect(on.notes).toContain("The workspace does not carry the matrix its gates were compensated with; each file it is applied to is compensated with its own matrix.");
+    const spilled = new Sample(flowFcs(FLOW, [null, null, null, null], { channels: ["FL1-A", "FL2-A"], matrix: [[1, 0.1], [0.02, 1]] }));
+    expect(templateCompensationFor(on, spilled)).toEqual({ target: true, offer: null, unavailable: false });
+    // Saved on Original beside an installed profile layer: gated without compensation.
+    const off = templateFromWorkspace(v3("original"), null, "v3.gatelab");
+    expect(off.compensation).toEqual({ enabled: false, origin: "none", label: null, matrix: null });
+  });
+
   it("offers the template's matrix only where the file's own differs, or the file has none", () => {
     const spill = (k: number): FcsFile["spillover"] => ({ channels: ["FL1-A", "FL2-A"], matrix: [[1, k], [0.02, 1]] });
     const source = new Sample(flowFcs(FLOW, [null, null, null, null], spill(0.1)));
@@ -243,5 +269,152 @@ describe("a gating template applied to other files holds the same events (David,
     expect(() => parseGatingTemplate(JSON.stringify({ format: "gatelab-gating-template", version: 2 }))).toThrow(/version 2/);
     expect(() => parseGatingTemplate(JSON.stringify({ format: "gatelab-gating-template", version: 1, tree: { gates: {}, gate_order: ["x"], populations: { r: { gate_refs: [] } }, root_population_id: "r" } })))
       .toThrow(/gate order names a gate/);
+  });
+});
+
+// Mass cytometry draws Time, Event_length, Cell_length and File_number untransformed (sample.ts
+// transform, transforms.ts isCytofRawChannel), so a legacy CyTOF gate on one of them was drawn and
+// counted on raw values. A template that states the gate's transforms must say identity on those
+// axes and arcsinh at the cofactor on the mass channels; arcsinh on Time or Event_length would
+// read the gate's raw bounds as arcsinh values and move it.
+describe("a legacy CyTOF gate on Time or Event_length keeps its events through a template", () => {
+  const n = 4000;
+  /** Donor files: two mass channels, Time and Event_length, no markers. */
+  function donorFcs(seed: number): FcsFile {
+    const names = ["Nd142Di", "Sm147Di", "Time", "Event_length"];
+    const mass = (i: number) => events(n, seed + 13 * i).map((v) => Math.max(0, v / 50));
+    let s = seed;
+    const unit = () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648;
+    return {
+      version: "FCS3.1", nEvents: n, instrument: "cytof", keywords: {}, spillover: null,
+      channels: names.map((name, index) => ({ index, name, marker: null, bits: 32, range: 0 })),
+      columns: [
+        Float32Array.from(mass(0)),
+        Float32Array.from(mass(1)),
+        Float32Array.from({ length: n }, (_, i) => i * 15 + Math.floor(unit() * 15)),
+        Float32Array.from({ length: n }, () => 10 + Math.floor(unit() * 66)),
+      ],
+    };
+  }
+  const D1 = donorFcs(101);
+  const D2 = donorFcs(202);
+
+  /** Legacy CyTOF gates (no space, no transforms), drawn at cofactor 5: a range and a rectangle. */
+  function legacyTree() {
+    const asinh5 = (v: number) => Math.asinh(v / 5);
+    const base = { color: "#000", label_offset: null };
+    const gates: Record<string, Gate> = {
+      len: { ...base, gate_id: "len", name: "Length", gate_type: "rectangle", x_channel: "Event_length", y_channel: "Event_length",
+        vertices: [[20, 20], [40, 40]] },
+      win: { ...base, gate_id: "win", name: "Window", gate_type: "rectangle", x_channel: "Time", y_channel: "Nd142Di",
+        vertices: [[10000, asinh5(5)], [40000, asinh5(2000)]] },
+    };
+    const root = newRootPopulation();
+    const populations: PopulationMap = { [root.population_id]: root };
+    for (const [name, id] of [["Length", "len"], ["Window", "win"]]) {
+      const pop = newPopulation(name, [newGateRef(id)], root.population_id);
+      populations[pop.population_id] = pop;
+      linkChildToParent(populations, pop.population_id, root.population_id);
+    }
+    return { name: "Main", gates, gate_order: ["len", "win"], populations, root_population_id: root.population_id };
+  }
+  const counts = (m: Map<string, number[]>) => Object.fromEntries([...m].map(([k, v]) => [k, v.filter(Boolean).length]));
+
+  function workspaceOf(instrumentMode: "cytof" | null) {
+    const tree = legacyTree();
+    return {
+      format: "gatelab-workspace", version: 2, savedAt: "", app: "GateLab test", workspaceId: "w-cytof", activeSample: 0,
+      samples: [{ fileName: "D1.fcs", dataPath: "data/0_D1.fcs", cytofCofactor: 5, compensationOn: false, ...(instrumentMode ? { instrumentMode } : {}) }],
+      gating: {
+        gates: tree.gates, gate_order: tree.gate_order, populations: tree.populations, root_population_id: tree.root_population_id,
+        active_population_id: null, selected_gate_id: null, hierarchies: [{ id: "main", name: "Main" }], active_hierarchy_id: "main",
+      },
+      scales: { globalScales: {} },
+    };
+  }
+
+  const wantTransforms = {
+    len: { Event_length: { kind: "identity" } },
+    win: { Time: { kind: "identity" }, Nd142Di: { kind: "asinh", cofactor: 5 } },
+  };
+
+  // The counts the legacy gates give where they were drawn (D1) and on D2 at the same cofactor.
+  const tree = legacyTree();
+  const before = { D1: masksByName(tree, new Sample(D1)), D2: masksByName(tree, new Sample(D2)) };
+
+  it("counts some events, and not every event, before any template", () => {
+    for (const donor of [before.D1, before.D2]) {
+      for (const name of ["Length", "Window"]) {
+        const c = donor.get(name)!.filter(Boolean).length;
+        expect(c, name).toBeGreaterThan(100);
+        expect(c, name).toBeLessThan(n);
+      }
+    }
+  });
+
+  it("read from a CyTOF workspace: identity on Time and Event_length, arcsinh on the mass channel, the same events after applying", () => {
+    const template = templateFromWorkspace(workspaceOf("cytof"), null, "D1.gatelab");
+    expect(template.source.instrument).toBe("cytof");
+    expect(template.tree.gates.len.transforms).toEqual(wantTransforms.len);
+    expect(template.tree.gates.win.transforms).toEqual(wantTransforms.win);
+    for (const [donor, fcs, cofactor] of [["D1", D1, 5], ["D2", D2, 150]] as const) {
+      // D2 is shown at another cofactor: the mass axis must stay at the template's.
+      const target = new Sample(fcs, { cytofCofactor: cofactor });
+      const plan = planTemplateChannels(template.channels, target.channels, "cytof");
+      expect(plan.ok).toBe(true);
+      const res = templateImportResult(template, plan, false, target.gatingSpace);
+      expect(res.fixed_at_apply).toEqual([]);
+      expect(counts(masksByName(res, target)), donor).toEqual(counts(before[donor]));
+      expect(masksByName(res, target), donor).toEqual(before[donor]);
+    }
+  });
+
+  it("read from a workspace that does not say its instrument, stated when applied to a CyTOF file: the same transforms and events", () => {
+    const template = templateFromWorkspace(workspaceOf(null), null, "D1.gatelab");
+    expect(template.source.instrument).toBeNull();
+    expect(template.tree.gates.len.transforms).toBeUndefined();
+    for (const [donor, fcs] of [["D1", D1], ["D2", D2]] as const) {
+      const target = new Sample(fcs);
+      const plan = planTemplateChannels(template.channels, target.channels, "cytof");
+      const res = templateImportResult(template, plan, false, target.gatingSpace);
+      expect(res.fixed_at_apply).toEqual(["Length", "Window"]);
+      expect(res.gates.len.transforms).toEqual(wantTransforms.len);
+      expect(res.gates.win.transforms).toEqual(wantTransforms.win);
+      expect(masksByName(res, target), donor).toEqual(before[donor]);
+    }
+  });
+
+  // Fixed from now on only (David, 2026-12-15): a gate that already records a transform keeps it,
+  // so a workspace saved with arcsinh on Time or Event_length (after an affected template was
+  // applied) is not migrated, and its counts do not change.
+  it("keeps a transform a gate already records on Time or Event_length, arcsinh included, and its events", () => {
+    const recorded = legacyTree();
+    const asinh5 = { kind: "asinh" as const, cofactor: 5 };
+    recorded.gates.len = { ...recorded.gates.len, space: "display", transforms: { Event_length: asinh5 } } as Gate;
+    recorded.gates.win = { ...recorded.gates.win, space: "display", transforms: { Time: asinh5, Nd142Di: asinh5 } } as Gate;
+    const ws = workspaceOf("cytof");
+    ws.gating.gates = recorded.gates;
+    const template = templateFromWorkspace(ws, null, "D1.gatelab");
+    expect(template.tree.gates.len.transforms).toEqual({ Event_length: asinh5 });
+    expect(template.tree.gates.win.transforms).toEqual({ Time: asinh5, Nd142Di: asinh5 });
+    for (const fcs of [D1, D2]) {
+      const target = new Sample(fcs);
+      const res = templateImportResult(template, planTemplateChannels(template.channels, target.channels, "cytof"), false, target.gatingSpace);
+      expect(res.fixed_at_apply).toEqual([]);
+      expect(res.gates.len.transforms).toEqual({ Event_length: asinh5 });
+      expect(res.gates.win.transforms).toEqual({ Time: asinh5, Nd142Di: asinh5 });
+      // The events are those the saved gates count where they are: unchanged by the template.
+      expect(masksByName(res, target)).toEqual(masksByName(recorded, target));
+    }
+  });
+
+  it("exported from the open CyTOF file: the same transforms as the file's own (sample.transformSpec)", () => {
+    const source = new Sample(D1);
+    const template = roundTrip(buildGatingTemplate({ tree, sample: source, globalScales: {}, app: "t", workspaceId: null, fileName: "D1.fcs", files: 2 }));
+    expect(template.tree.gates.len.transforms).toEqual(wantTransforms.len);
+    expect(template.tree.gates.win.transforms).toEqual(wantTransforms.win);
+    const target = new Sample(D2, { cytofCofactor: 150 });
+    const res = templateImportResult(template, planTemplateChannels(template.channels, target.channels, "cytof"), false, target.gatingSpace);
+    expect(masksByName(res, target)).toEqual(before.D2);
   });
 });

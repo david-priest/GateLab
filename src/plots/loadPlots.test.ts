@@ -234,7 +234,10 @@ describe("GateLab cytof interaction patches", () => {
     expect(miniSrc).not.toContain("label_format");
     // The polygon and rectangle label: lines chosen by the format, drawn as before by default.
     expect(patched).toContain("var _glFormat = (gateStyle && gateStyle.label_format) || 'name-percent';");
-    expect(patched).toContain("_glFormat === 'number' ? (_glPct !== null ? [_glPct] : [])");
+    expect(patched).toContain("_glFormat === 'number' ? (_glPct !== null ? [_glPct + _glScope] : [])");
+    // A share given in a scope (STRAT-5: one panel's gate's) says so after the number.
+    expect(miniSrc).not.toContain("percent_scope");
+    expect(patched).toContain("var _glScope = (_glPct !== null && gate.percent_scope) ? ' ' + gate.percent_scope : '';");
     expect(patched).not.toContain(".text(gate.name);");
     // The quadrant label, added by GateLab's own overlay patch, follows the same setting.
     expect(patched).toContain("var qFormat = (gateStyle && gateStyle.label_format) || 'name-percent';");

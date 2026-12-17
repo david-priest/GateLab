@@ -5,8 +5,8 @@ cff-version: 1.2.0
 message: "If you use GateLab, please cite it as below."
 type: software
 title: "GateLab"
-version: 0.11.5
-date-released: "2026-12-14"
+version: 0.11.6
+date-released: "2026-12-17"
 license: MIT
 doi: 10.5281/zenodo.25108208
 identifiers:

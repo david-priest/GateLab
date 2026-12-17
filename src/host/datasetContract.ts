@@ -55,6 +55,12 @@ export interface GateLabHostAssayDescriptor {
   displayCofactor?: number;
   /** False when the host assumed the cofactor (the object records none); the app says so. */
   displayCofactorStated?: boolean;
+  /**
+   * For an assay the host computed as compensated output: the assay its compensation applications
+   * compensated (their source). Absent when there are none, or they disagree on the source; no
+   * other assay carries it. Display text only: the app names it, and nothing is computed from it.
+   */
+  sourceAssayId?: string;
 }
 
 export interface GateLabHostCompensationMatrixDescriptor {

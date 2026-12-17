@@ -35,7 +35,7 @@ import { ChartPlotMarks } from "./chart/ChartPlotMarks";
 import { ChartLegendKey, chartLegendGridStyle } from "./chart/ChartLegend";
 import { PointMark, ShapeKey, shapeOfUnit, type UnitShapes } from "./chart/pointShapes";
 import { isCompositionChart } from "./chart/compositionChart";
-import { adjustedOverChart, bracketRowHeight, ChartBrackets, changePanelTests, changeTestTooltip, comparisonPaired, comparisonSpace, importedChartTests, panelTests, shownComparisons, withBracketRows, type ChartChange, type ComparisonOptions, type ImportedTestsPanel, type PanelTests } from "./chart/chartComparisons";
+import { adjustedOverChart, bracketRowHeight, ChartBrackets, changePanelTests, changeTestTooltip, comparisonPaired, comparisonSpace, importedChartTests, panelTests, shownComparisons, withBracketRows, type ChartChange, type ComparisonOptions, type ImportedChartTests, type ImportedTestsPanel, type PanelTests } from "./chart/chartComparisons";
 
 interface ChartProps {
   /** A stacked bar, or a panel per population of one value per replicate unit: a boxplot, bars of the mean, or points with the mean. */
@@ -288,7 +288,7 @@ export function changeValueTitle(title: string, change: ChartChange, counts: boo
  * The rank tests of a boxplot's, bars' or points' panels, by panel key (`p<facet>-<category>`):
  * each panel's groups compared on their replicate units' values, as the chart draws them. With
  * imported tests, those naming the panel's category and two groups observed in it, as given and
- * placed as importedChartTests places them (never in more than one facet); with the
+ * placed as placedImportedTests places them (never in more than one facet); with the
  * chart adjusting over its panels, every p adjusted together (Benjamini–Hochberg).
  */
 export function proportionPanelTests(
@@ -298,11 +298,32 @@ export function proportionPanelTests(
   proportionValue: ProportionsSettings["proportionValue"],
   options: ComparisonOptions,
 ): Map<string, PanelTests> {
+  if (options.imported) return placedImportedTests(model, facets, groups, proportionValue, { imported: options.imported, change: options.change ?? null, ...(options.untested ? { untested: options.untested } : {}) }).tests;
   const panels = proportionTestPanels(model, facets, groups, proportionValue, options);
-  if (options.imported) return importedChartTests(panels, options.imported.tests).tests;
   const out = new Map<string, PanelTests>();
   for (const { key, slots } of panels) out.set(key, options.change ? changePanelTests(slots, options.change.group) : panelTests(slots, options));
   return options.pAdjust === "chart" ? adjustedOverChart(out) : out;
+}
+
+/**
+ * Where a boxplot's, bars', points' or lines' imported comparisons are drawn: the one rule the
+ * chart, the note under it and its data table all follow. A facet counts for a row only where it
+ * has plotted values for both of the row's groups, the values the chart draws: with a change from
+ * a baseline group, the units' changes, so a facet with no baseline has none; otherwise their
+ * values. The row is drawn in that facet; where more than one facet has plotted values for both
+ * groups, it is drawn in none and listed in `severalFacets`. `change` is required so that no
+ * caller places the rows on values the chart does not draw.
+ */
+export function placedImportedTests(
+  model: { catLevels: readonly string[]; perSample: SampleComposition[]; hasFacet: boolean },
+  facets: readonly (string | null)[],
+  groups: readonly string[],
+  proportionValue: ProportionsSettings["proportionValue"],
+  options: { imported: NonNullable<ComparisonOptions["imported"]>; change: ChartChange | null; untested?: readonly string[] },
+): ImportedChartTests {
+  const { imported, change, untested } = options;
+  const panels = proportionTestPanels(model, facets, groups, proportionValue, { imported, ...(change ? { change } : {}), ...(untested ? { untested } : {}) });
+  return importedChartTests(panels, imported.tests);
 }
 
 /**

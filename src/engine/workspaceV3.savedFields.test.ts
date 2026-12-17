@@ -3,6 +3,13 @@ import { describe, expect, it } from "vitest";
 import { WORKSPACE_FORMAT, type WorkspaceFile } from "./workspace";
 import { stampWorkspaceV3 } from "./workspaceFeatures";
 import { migrateWorkspaceV2ToV3, validateWorkspaceV3 } from "./workspaceV3";
+import {
+  SAMPLE_V3_ALLOWED_KEYS,
+  SAMPLE_V3_REQUIRED_KEYS,
+  WORKSPACE_KEYS,
+  WORKSPACE_V3_ALLOWED_KEYS,
+  WORKSPACE_V3_REQUIRED_KEYS,
+} from "./workspaceKeys";
 import { VIEW_STATE_FIELD } from "../workspaceViewState";
 import { GATING_STATES_FIELD } from "../gatingStates";
 import { TAILORING_REASONS_FIELD } from "../reports/tailoringReport";
@@ -76,6 +83,8 @@ describe("a version 3 workspace reopens with every field the saver writes", () =
   // written on every save from 0.11.3 without being listed, and every workspace with a
   // compensation profile then refused to reopen in the app, on Revert, in GateLabR and headless.
   it("accepts every field the saver writes under a computed key", async () => {
+    const computed = [VIEW_STATE_FIELD, GATING_STATES_FIELD, TAILORING_REASONS_FIELD, MIFLOWCYT_AUTHOR_FIELD, MIN_EVENTS_FIELD];
+    expect(computed.filter((field) => !(field in WORKSPACE_KEYS))).toEqual([]);
     const v3 = stampWorkspaceV3(migrateWorkspaceV2ToV3(v2())) as unknown as Record<string, unknown>;
     v3[VIEW_STATE_FIELD] = { tab: "gating", pooled: false, selectedSampleIds: ["S1"] };
     v3[GATING_STATES_FIELD] = [];
@@ -92,5 +101,33 @@ describe("a version 3 workspace reopens with every field the saver writes", () =
     const v3 = stampWorkspaceV3(migrateWorkspaceV2ToV3(v2())) as unknown as { samples: Record<string, unknown>[] };
     for (const field of fields) if (!(field in v3.samples[0])) v3.samples[0][field] = undefined;
     await expect(validateWorkspaceV3(v3)).resolves.toBeTruthy();
+  });
+
+  it("refuses a field the registry does not hold, naming it", async () => {
+    const v3 = stampWorkspaceV3(migrateWorkspaceV2ToV3(v2())) as unknown as Record<string, unknown>;
+    v3.notRegistered = 1;
+    await expect(validateWorkspaceV3(v3)).rejects.toThrow(/Unexpected: notRegistered/);
+  });
+});
+
+// The reader's lists come from the registry (workspaceKeys.ts). They are the lists the reader
+// kept by hand before it (baccff87), so the registry changes no workspace's reading.
+describe("the version 3 reader's key lists", () => {
+  it("are the registry's, as they were before it", () => {
+    expect([...WORKSPACE_V3_REQUIRED_KEYS]).toEqual([
+      "format", "version", "savedAt", "app", "samples", "activeSample", "gating", "scales", "display", "compensation",
+    ]);
+    expect([...WORKSPACE_V3_ALLOWED_KEYS].sort()).toEqual([
+      "format", "version", "savedAt", "app", "samples", "activeSample", "gating", "scales", "display", "compensation",
+      "workspaceId", "illustration", "illustrationPresets", "strategy", "layout", "metadataColumns", "populationMetadata",
+      "populationMetaColumns", "plotting", "plottingCharts", "figureStyle", "requiredFeatures", "hostedAssayId",
+      "hostedChannelTransforms", "miflowcytAuthor", "minEvents", "tailoringReasons", "gatingStates", "viewState",
+    ].sort());
+    expect([...SAMPLE_V3_REQUIRED_KEYS]).toEqual(["fileName", "dataPath", "logicleW", "assay"]);
+    expect([...SAMPLE_V3_ALLOWED_KEYS].sort()).toEqual([
+      "fileName", "dataPath", "logicleW", "assay", "sampleId", "scatterCofactor", "scatterLinear", "fluorArcsinh",
+      "fluorBiex", "fluorBiexRecorded", "cytofCofactor", "instrumentMode", "labels", "metadata", "division",
+      "hierarchyId", "groupId", "identity", "externalSpillover", "derived", "images",
+    ].sort());
   });
 });

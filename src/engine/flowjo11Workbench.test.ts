@@ -325,7 +325,7 @@ describe("the axis a gate was drawn on", () => {
     for (const c of sample.channels) pnnMap[c.pnn] = c.key;
     const res = importGatingML(conv.gatingMl, sample.channels.map((c) => c.key), pnnMap, sample.instrument);
     expect(res.scales?.["B-A"]?.biex).toMatchObject({ maxValue: 262144, pos: 4.5, neg: 0, widthBasis: -100, channelRange: 256 });
-    restoreGatingMLScaleState(sample, res.scales, res.cytof_cofactor);
+    restoreGatingMLScaleState(sample, res.scales);
     const idx = sample.channels.findIndex((c) => c.pnn === "B-A");
     expect(sample.channels[idx].key).not.toBe("B-A");
     expect(sample.fluorBiexParams(idx)).toMatchObject({ maxValue: 262144, pos: 4.5, widthBasis: -100 });

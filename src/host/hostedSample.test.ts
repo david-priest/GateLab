@@ -3,7 +3,7 @@ import {
   type GateLabHostDatasetDescriptor,
   type GateLabHostDatasetPort,
 } from "./datasetContract";
-import { HostedAssayNotArcsinhError, chooseHostedAssay, drawableHostedAssay, loadHostedDataset } from "./hostedSample";
+import { HostedAssayNotArcsinhError, HostedAssayNotLinearError, chooseHostedAssay, drawableHostedAssay, loadHostedDataset } from "./hostedSample";
 import { pairFile } from "../engine/fileIdentity";
 import { ChannelScales } from "../engine/channelScales";
 
@@ -379,5 +379,46 @@ describe("loadHostedDataset and a biexponential channel", () => {
     expect(again.sample.transformSpec("Comp-FITC-A")).toEqual(biex);
     // A scatter channel with no transform stays as it was.
     expect(sample.transformSpec("FSC-A").kind).not.toBe("biex");
+  });
+});
+
+describe("loadHostedDataset and a linear assay holding transformed values (H-D5)", () => {
+  // Two CyTOF samples whose `logcounts` is taken as linear by its name. Values per sample,
+  // channel-major, three events of two channels.
+  const twoSamples = (instrument: GateLabHostDatasetDescriptor["instrument"]): GateLabHostDatasetDescriptor => ({
+    ...dataset,
+    instrument,
+    assays: [{ id: "logcounts", label: "logcounts", role: "counts", coordinateSpace: "linear", revision: 0, encoding: "channel-major-float32-le" }],
+    defaultAssayId: "logcounts",
+    samples: ["sample-0", "sample-1"].map((id, index) => ({
+      id, label: `D${index + 1}`, eventCount: 3, metadata: {},
+      assayByteLength: 24, eventIndexEncoding: "uint32-le" as const, eventIndexByteLength: 12,
+    })),
+  });
+  const portOf = (bySample: Record<string, number[]>): GateLabHostDatasetPort => ({
+    async listDatasets() { return []; },
+    async readAssay(_datasetId, sampleId) { return bufferOf(new Float32Array(bySample[sampleId])); },
+    async readEventIndex() { return bufferOf(new Uint32Array([0, 1, 2])); },
+  });
+
+  it("refuses a CyTOF linear assay whose values all lie within ±20, naming the assay and the range", async () => {
+    const port = portOf({ "sample-0": [0.4, 2.1, 4.66, -0.3, 1, 3], "sample-1": [5.2, 0, 6.49, 2, 2, 2] });
+    const load = loadHostedDataset(port, twoSamples("cytof"), undefined, "logcounts");
+    await expect(load).rejects.toThrow(HostedAssayNotLinearError);
+    await expect(loadHostedDataset(port, twoSamples("cytof"), undefined, "logcounts"))
+      .rejects.toThrow(/'logcounts' is taken as linear[\s\S]*between -0\.3 and 6\.49[\s\S]*not draw it through an arcsinh a second time/);
+  });
+
+  it("draws it when any sample holds a value outside ±20, so one sample of low counts is not refused", async () => {
+    const port = portOf({ "sample-0": [12, 18, 3, 4, 5, 6], "sample-1": [5, 10, 250, 2, 2, -21] });
+    const loaded = await loadHostedDataset(port, twoSamples("cytof"), undefined, "logcounts");
+    expect(Array.from(loaded[0].sample.originalColumnData(0))).toEqual([12, 18, 3]);
+    expect(loaded[0].sample.transformSpec("CD19")).toEqual({ kind: "asinh", cofactor: 5 });
+  });
+
+  it("leaves a flow linear assay to its own transforms: the check is the instrument arcsinh's", async () => {
+    const port = portOf({ "sample-0": [10, 4, 8, 3, 7, 2], "sample-1": [20, 1, 1, 12, 1, 1] });
+    const loaded = await loadHostedDataset(port, twoSamples("flow"), undefined, "logcounts");
+    expect(loaded).toHaveLength(2);
   });
 });

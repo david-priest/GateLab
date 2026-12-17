@@ -213,7 +213,9 @@ describe("FCS export of a population gated on a profile", () => {
     const { masks } = applyGatingStrategy(t.gates, pops, t.root_population_id, sample.gateAssayData());
     const posId = Object.values(pops).find((p) => p.name === "CD4_positive")!.population_id;
     for (const assay of ["original", "compensated", "display"] as const) {
-      const kw = reread(exportPopulationFcs(sample, masks[posId], assay)).fcs.keywords;
+      // Keywords read from the file: a display export is refused as a sample (T-D1).
+      const bytes = exportPopulationFcs(sample, masks[posId], assay);
+      const kw = parseFcs(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer).keywords;
       expect(kw["GATELAB_ASSAY"]).toBe(assay);
       expect(kw[FCS_GATED_ON_KEYWORD]).toBe("profile");
       expect(kw[FCS_COMP_PROFILE_KEYWORD]).toBe(PROFILE_HASH);

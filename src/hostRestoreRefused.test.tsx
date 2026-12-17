@@ -170,7 +170,7 @@ async function savedV3(): Promise<Record<string, unknown>> {
   expect(container.textContent).toContain("CD4_positive");
   const savedV2 = await saveToSce(first.writes);
   // Without a compensation profile the app writes version 2; with one in the workspace it writes
-  // version 3 (App.tsx buildWorkspaceFile, needsV3). The same save as version 3, as the engine
+  // version 3 (workflows/buildWorkspace.ts buildWorkspaceFile, needsV3). The same save as version 3, as the engine
   // migrates it (no lineage is needed to reach either refusal below).
   const saved = migrateWorkspaceV2ToV3(savedV2 as unknown as WorkspaceFile) as unknown as Record<string, unknown>;
   expect(saved.version).toBe(3);

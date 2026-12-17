@@ -235,6 +235,33 @@ export interface OverlaySpec {
  * are not interchangeable as provenance: only the embedded one can be re-derived from the file,
  * so an external matrix has to be recorded wherever the compensation state is written down.
  */
+/**
+ * What `Sample.displayTransformSnapshot()` records and `restoreDisplayTransforms()` puts back: the
+ * display transforms of the file's channels, as the file holds them and as the shared scales hold
+ * them for its context. Opaque to callers.
+ */
+export interface DisplayTransformSnapshot {
+  readonly cytofCofactor: number;
+  readonly activeLayer: AssayLayer;
+  readonly wOverride: ReadonlyMap<number, number>;
+  readonly scatterCofactorOverride: ReadonlyMap<number, number>;
+  readonly scatterArcsinh: ReadonlySet<number>;
+  readonly fluorArcsinh: ReadonlySet<number>;
+  readonly fluorBiexOverride: ReadonlyMap<number, BiexParams>;
+  readonly recordedBiexByKey: ReadonlyMap<string, BiexParams>;
+  /** The shared scales' settings of this file's channels, under the context it was in. */
+  readonly shared: {
+    readonly contextKey: string;
+    readonly channels: ReadonlyMap<string, {
+      readonly w: number | undefined;
+      readonly cofactor: number | undefined;
+      readonly scatterArcsinh: boolean;
+      readonly fluorArcsinh: boolean;
+      readonly biex: BiexParams | undefined;
+    }>;
+  } | null;
+}
+
 /** What `Sample.spilloverSnapshot()` records and `restoreSpillover()` puts back. */
 export interface SpilloverSnapshot {
   spillover: DisplaySpillover | null;
@@ -323,6 +350,51 @@ function spilloverIdentity(spillover: DisplaySpillover): string {
   return identity;
 }
 
+/**
+ * What states that a file's stored values are already compensated. GateLab's Compensated FCS
+ * export writes GATELAB_ASSAY "compensated" (fcsExport.ts); GateLabR's gatelabWriteWorkspace()
+ * writes GATELABR_COMPENSATED_VALUES on the files of a compensated assay; a host states the role
+ * of each SCE assay, and draws one whose role is "compensated" (compcounts, gatelab_compensated).
+ * Such values are never compensated again (David, 2026-12-15: compensation never gives
+ * double-compensated values): the matrix a file of them carries, or one the host sends, installed
+ * or applied over them, would compensate twice.
+ */
+export type StoredCompensationEvidence =
+  | FcsStoredCompensationEvidence
+  | Readonly<{ kind: "hosted-assay"; assayId: string; role: "compensated" }>;
+
+/** An FCS keyword stating the stored values compensated. */
+export type FcsStoredCompensationEvidence = Readonly<{
+  kind: "fcs-keyword";
+  keyword: "GATELAB_ASSAY" | "GATELABR_COMPENSATED_VALUES";
+  value: string;
+}>;
+
+/** The keyword of `keywords` stating the values compensated, or null when none does. */
+export function storedCompensationEvidence(
+  keywords: Readonly<Record<string, string>>,
+): FcsStoredCompensationEvidence | null {
+  const assay = keywords["GATELAB_ASSAY"];
+  if (assay !== undefined && assay.trim().toLowerCase() === "compensated") {
+    return Object.freeze({ kind: "fcs-keyword" as const, keyword: "GATELAB_ASSAY" as const, value: assay.trim() });
+  }
+  const r = keywords["GATELABR_COMPENSATED_VALUES"];
+  if (r !== undefined) {
+    return Object.freeze({ kind: "fcs-keyword" as const, keyword: "GATELABR_COMPENSATED_VALUES" as const, value: r.trim() });
+  }
+  return null;
+}
+
+/** The sentence refusing to compensate values the evidence states compensated, naming it. */
+export function storedCompensationRefusal(evidence: StoredCompensationEvidence): string {
+  if (evidence.kind === "hosted-assay") {
+    return `The drawn assay ${evidence.assayId} is compensated (its role is "${evidence.role}"); ` +
+      "the stored matrix is not applied to it, and compensating it again is refused.";
+  }
+  return `The file's values are already compensated (its FCS keyword ${evidence.keyword} is "${evidence.value}"); ` +
+    "compensating them again is refused.";
+}
+
 /** The axes a flow fluorescence channel can be shown on. */
 export type FluorScale = "logicle" | "arcsinh" | "biex";
 
@@ -337,7 +409,12 @@ export interface SampleOpts {
    * cofactor is the assay's, not a setting. The id keeps one assay's axis ranges and display
    * caches apart from another's, whose values are not interchangeable.
    */
-  hostedAssay?: { id: string; space: "linear" | "display" };
+  hostedAssay?: {
+    id: string;
+    space: "linear" | "display";
+    /** The role the host states for the assay; "compensated" values are never compensated again. */
+    role?: string;
+  };
   /**
    * The host object's own transform per channel key (a GatingSet's), so the sample can show a
    * channel on the object's biexponential when asked (fluorScale "biex"); a logicle travels in
@@ -566,6 +643,24 @@ function freezeTransformBinding(
 }
 
 /**
+ * An FCS file GateLab wrote with "Transformed display values" (fcsExport.ts, GATELAB_ASSAY=display),
+ * opened again. Its values are already arcsinh, logicle or biex of the measurements, and the file
+ * records neither the cofactor nor the transform of each channel, so GateLab can neither show them
+ * as they are (every gate, statistic and export reads linear values) nor take them back to linear
+ * without guessing. Opened as a measurement file they were transformed a second time (T-D1).
+ */
+export class DisplayValuesFcsError extends Error {
+  constructor() {
+    super(
+      "This file holds GateLab's transformed display values (GATELAB_ASSAY=display), not measurements, " +
+        "and does not record the transform to undo; GateLab would transform them a second time, so it is not opened. " +
+        "Export the population again with Original or Compensated values to gate it in GateLab.",
+    );
+    this.name = "DisplayValuesFcsError";
+  }
+}
+
+/**
  * A sample whose memory was released (Sample.release) after it left the workspace, used again.
  * Its values are gone, so any answer it gave would be wrong; it refuses instead.
  */
@@ -744,6 +839,17 @@ export class Sample {
   private readonly ownSpillover: DisplaySpillover | null;
   private _spilloverOrigin: SpilloverOrigin = { kind: "fcs" };
   private _externalSource: ExternalSpillover | null = null;
+  /**
+   * What states that the stored values are already compensated, read from the file on open; null
+   * when nothing does. The values are then shown and gated on as stored, and turning compensation
+   * on, installing a matrix or applying a profile is refused (storedCompensationRefusal).
+   */
+  readonly storedCompensation: StoredCompensationEvidence | null;
+
+  /** Refuse to compensate values the file states are already compensated. */
+  private refuseStoredCompensated(): void {
+    if (this.storedCompensation) throw new Error(storedCompensationRefusal(this.storedCompensation));
+  }
 
   /** Spillover mapped to display-named fluorochrome channels (null when none is available). */
   get spillover(): DisplaySpillover | null {
@@ -782,13 +888,114 @@ export class Sample {
   }
 
   /** Put the spillover state back exactly as a snapshot recorded it. */
+  /**
+   * The display transforms of this file's channels as they are now: the CyTOF cofactor, the
+   * per-channel logicle W, cofactors, arcsinh and biexponential choices, the recorded biexponential
+   * axes, and, while the file draws through shared scales, those scales' settings for its channels
+   * in its context. `restoreDisplayTransforms` puts them back, so a change that fails part way (an
+   * import that sets several channels and then throws) leaves the file's display as it found it.
+   */
+  displayTransformSnapshot(): DisplayTransformSnapshot {
+    const copyBiex = (source: ReadonlyMap<number, BiexParams>) => new Map([...source].map(([k, v]) => [k, { ...v }] as const));
+    const scales = this.channelScales;
+    const contextKey = this.workspaceScaleContextKey;
+    return {
+      cytofCofactor: this.cytofCofactor,
+      activeLayer: this._activeLayer,
+      wOverride: new Map(this.wOverride),
+      scatterCofactorOverride: new Map(this.scatterCofactorOverride),
+      scatterArcsinh: new Set(this.scatterArcsinh),
+      fluorArcsinh: new Set(this.fluorArcsinh),
+      fluorBiexOverride: copyBiex(this.fluorBiexOverride),
+      recordedBiexByKey: new Map([...this.recordedBiexByKey].map(([k, v]) => [k, { ...v }] as const)),
+      shared: scales
+        ? {
+          contextKey,
+          channels: new Map(this.channels.map(({ key }) => {
+            const biex = scales.fluorBiexParams(contextKey, key);
+            return [key, {
+              w: scales.logicleW(contextKey, key),
+              cofactor: scales.scatterCofactor(contextKey, key),
+              scatterArcsinh: !scales.isScatterLinear(contextKey, key),
+              fluorArcsinh: scales.isFluorArcsinh(contextKey, key),
+              biex: biex ? { ...biex } : undefined,
+            }] as const;
+          })),
+        }
+        : null,
+    };
+  }
+
+  /** Put back the display transforms `displayTransformSnapshot` recorded (see there). */
+  restoreDisplayTransforms(snapshot: DisplayTransformSnapshot): void {
+    const replace = <K, V>(target: Map<K, V>, source: ReadonlyMap<K, V>) => {
+      target.clear();
+      for (const [k, v] of source) target.set(k, v);
+    };
+    const replaceSet = <K>(target: Set<K>, source: ReadonlySet<K>) => {
+      target.clear();
+      for (const k of source) target.add(k);
+    };
+    const previousLayerStatus = this.compensatedLayerStatusKey();
+    const previousActiveLayer = this._activeLayer;
+    const cofactorChanged = this.cytofCofactor !== snapshot.cytofCofactor;
+    // The channels whose own settings are put back, invalidated one by one as the setters do;
+    // everything only when the cofactor changes, as setCytofCofactor does.
+    const touched = new Set<number>([
+      ...this.wOverride.keys(), ...snapshot.wOverride.keys(),
+      ...this.scatterCofactorOverride.keys(), ...snapshot.scatterCofactorOverride.keys(),
+      ...this.scatterArcsinh, ...snapshot.scatterArcsinh,
+      ...this.fluorArcsinh, ...snapshot.fluorArcsinh,
+      ...this.fluorBiexOverride.keys(), ...snapshot.fluorBiexOverride.keys(),
+    ]);
+    this.cytofCofactor = snapshot.cytofCofactor;
+    replace(this.wOverride, snapshot.wOverride);
+    replace(this.scatterCofactorOverride, snapshot.scatterCofactorOverride);
+    replaceSet(this.scatterArcsinh, snapshot.scatterArcsinh);
+    replaceSet(this.fluorArcsinh, snapshot.fluorArcsinh);
+    replace(this.fluorBiexOverride, new Map([...snapshot.fluorBiexOverride].map(([k, v]) => [k, { ...v }] as const)));
+    replace(this.recordedBiexByKey, new Map([...snapshot.recordedBiexByKey].map(([k, v]) => [k, { ...v }] as const)));
+    // The cofactor's change may have taken the file off a compensated layer that was not ready at
+    // the other cofactor; at its own cofactor the layer is back.
+    if (
+      snapshot.activeLayer === "compensated" &&
+      this._activeLayer !== "compensated" &&
+      this.compensatedLayerStatus().state === "ready"
+    ) {
+      this._activeLayer = "compensated";
+    }
+    const scales = this.channelScales;
+    if (scales && snapshot.shared) {
+      const { contextKey } = snapshot.shared;
+      for (const [key, was] of snapshot.shared.channels) {
+        if (was.w === undefined) scales.resetLogicleW(contextKey, key);
+        else scales.setLogicleW(contextKey, key, was.w);
+        if (was.cofactor === undefined) scales.resetScatterCofactor(contextKey, key);
+        else scales.setScatterCofactor(contextKey, key, was.cofactor);
+        scales.setScatterLinear(contextKey, key, !was.scatterArcsinh);
+        scales.setFluorArcsinh(contextKey, key, was.fluorArcsinh);
+        scales.setFluorBiex(contextKey, key, was.biex ?? null);
+      }
+    }
+    if (cofactorChanged || previousActiveLayer !== this._activeLayer) this.invalidateAll();
+    else for (const idx of touched) this.invalidateChannel(idx);
+    const activeDataChanged = (cofactorChanged && this.instrument === "cytof") || previousActiveLayer !== this._activeLayer;
+    const layerStateChanged = previousActiveLayer !== this._activeLayer ||
+      this.compensatedLayerStatusKey() !== previousLayerStatus;
+    this.publishRevisions(activeDataChanged, layerStateChanged);
+  }
+
   restoreSpillover(snapshot: SpilloverSnapshot): void {
     // Compensation off before the matrix beneath it changes, as installExternalSpillover does,
     // so no compensated layer computed from the matrix being discarded survives.
     this.discardMatrixLayer();
+    const matrixChanged = this._spillover !== snapshot.spillover ||
+      this._spilloverOrigin !== snapshot.origin ||
+      this._externalSource !== (snapshot.externalSource ?? null);
     this._spillover = snapshot.spillover;
     this._spilloverOrigin = snapshot.origin;
     this._externalSource = snapshot.externalSource ?? null;
+    if (matrixChanged) this._compensationRevision++;
     if (!snapshot.compensationEnabled) return;
     // A file on a Compensation-tab profile goes back on that layer, which turning compensation
     // off left installed. setCompensation(true) refuses beside a profile layer, so a rollback
@@ -811,6 +1018,7 @@ export class Sample {
   }
 
   constructor(fcs: FcsFile, opts: SampleOpts = {}) {
+    if ((fcs.keywords["GATELAB_ASSAY"] ?? "").trim().toLowerCase() === "display") throw new DisplayValuesFcsError();
     this._fcs = fcs;
     this.detectedInstrument = fcs.instrument;
     this.cytofCofactor = opts.cytofCofactor ?? 5;
@@ -832,6 +1040,9 @@ export class Sample {
       isQcChannel,
     );
     this.ownSpillover = this._spillover;
+    this.storedCompensation = opts.hostedAssay?.role === "compensated"
+      ? Object.freeze({ kind: "hosted-assay" as const, assayId: opts.hostedAssay.id, role: "compensated" as const })
+      : storedCompensationEvidence(fcs.keywords);
     // A matrix naming a parameter the file lacks (or one the channel filter left out) is cut
     // down to the rest by extractDisplaySpillover. Dropping a channel that spills into the
     // others changes the result, so it is recorded as the external path records it, instead of
@@ -853,7 +1064,14 @@ export class Sample {
   private _activeLayer: AssayLayer = "original";
   private _dataRevision = 0;
   private _layerRevision = 0;
+  private _compensationRevision = 0;
   private compensatedLayer: RuntimeCompensatedLayer | null = null;
+  /**
+   * The layer that was active when an instrument-mode change made it stale (a flow matrix on a
+   * file now read as CyTOF). A later mode change under which that same layer is ready makes it
+   * active again; any other change of the layer or of the active layer forgets it (CI-1).
+   */
+  private layerSuspendedByInstrument: RuntimeCompensatedLayer | null = null;
   private readonly dataRevisionListeners = new Set<() => void>();
   private readonly layerRevisionListeners = new Set<() => void>();
 
@@ -1010,6 +1228,17 @@ export class Sample {
     return () => this.layerRevisionListeners.delete(listener);
   }
 
+  /**
+   * A number that increases whenever the compensation in use changes: the matrix (the file's own,
+   * an external one, one put back by a rollback) or the layer (installed, activated, dropped, or
+   * its readiness). It does not change with a display transform, a scale or a derived channel.
+   * For in-memory caches and effects only: it is never saved, and what is saved keys on content
+   * (activeAssayBindingKey, displayCoordinateBindingKey).
+   */
+  get compensationRevision(): number {
+    return this._compensationRevision;
+  }
+
   /** True when a (non-identity) spillover is available to apply, from the file or otherwise. */
   get hasCompensation(): boolean {
     return this.spillover !== null;
@@ -1096,6 +1325,7 @@ export class Sample {
     if (!input || typeof input !== "object") {
       throw new Error("Invalid compensated layer: input is required.");
     }
+    this.refuseStoredCompensated();
     const metadata = this.freezeProfileMetadata(input.metadata);
     const nextActive = options.activeLayer ?? this._activeLayer;
     if (nextActive !== "original" && nextActive !== "compensated") {
@@ -1493,6 +1723,7 @@ export class Sample {
       leftOut?: readonly string[];
     } = {},
   ): void {
+    this.refuseStoredCompensated();
     if (this.instrument !== "flow") {
       throw new Error("An external spillover matrix applies to flow data only.");
     }
@@ -1541,6 +1772,7 @@ export class Sample {
       replacedEmbedded: this.ownSpillover !== null,
       maxDeviationFromEmbedded: this.ownSpillover === null ? null : maxCoefficientDelta(this.ownSpillover, display),
     });
+    this._compensationRevision++;
   }
 
   /**
@@ -1556,6 +1788,8 @@ export class Sample {
 
   /** Toggle spillover compensation (applied to raw fluor values before transforms). */
   setCompensation(on: boolean): void {
+    if (!on) this.layerSuspendedByInstrument = null;
+    if (on) this.refuseStoredCompensated();
     if (
       on &&
       this.compensatedLayer?.metadata.runtimeIdentity === "profile"
@@ -1582,10 +1816,22 @@ export class Sample {
       this.setActiveLayer("compensated");
       return;
     }
-    if (!this.spillover || this.instrument !== "flow") return;
+    // No matrix: nothing to compensate with, and the caller sees compensationEnabled stay false.
+    if (!this.spillover) return;
+    // A matrix that cannot be applied is said, never passed over: a caller that did not check
+    // compensationEnabled afterwards (a version 2 workspace opened compensated) went on with every
+    // fluorescence gate on the stored values (C-D3).
+    if (this.instrument !== "flow") {
+      throw new Error(
+        `The spillover matrix applies to flow data, and this file is read as CyTOF (${this._instrumentMode === "auto" ? "detected" : "chosen by hand"}), so it was not compensated.`,
+      );
+    }
 
     const resolvedIndices = this.spillover.channels.map((key) => this.byName.get(key));
-    if (resolvedIndices.some((index) => index === undefined)) return;
+    if (resolvedIndices.some((index) => index === undefined)) {
+      const missing = this.spillover.channels.filter((_, i) => resolvedIndices[i] === undefined);
+      throw new Error(`The spillover matrix names channels this file does not have (${missing.join(", ")}), so it was not compensated.`);
+    }
     const fluor = resolvedIndices.map((index) => this.originalColumnData(index!));
     let compensated: readonly Float32Array[];
     try {
@@ -1655,6 +1901,16 @@ export class Sample {
       this.compensatedLayerStatus().state !== "ready"
     ) {
       this._activeLayer = "original";
+      this.layerSuspendedByInstrument = this.compensatedLayer;
+    } else if (
+      this._activeLayer === "original" &&
+      this.layerSuspendedByInstrument !== null &&
+      this.layerSuspendedByInstrument === this.compensatedLayer &&
+      this.compensatedLayerStatus().state === "ready"
+    ) {
+      // Back under an instrument the layer fits: the file is compensated again, as it was (CI-1).
+      this._activeLayer = "compensated";
+      this.layerSuspendedByInstrument = null;
     }
     const activeDataChanged = previousInstrument !== this.instrument ||
       previousActiveLayer !== this._activeLayer;
@@ -1675,6 +1931,8 @@ export class Sample {
     this.releasedName = this._fcs.keywords?.["$FIL"]?.trim() || "a sample";
     this._fcs = null;
     this.compensatedLayer = null;
+    this._compensationRevision++;
+    this.layerSuspendedByInstrument = null;
     this.transformCache.clear();
     this.forgetDisplayColumns();
     this.gatingCache.clear();
@@ -2078,11 +2336,13 @@ export class Sample {
 
   private applyAssayLayerChange(change: AssayLayerChange): void {
     if (!change.layerChanged) return;
+    this.layerSuspendedByInstrument = null;
     this.compensatedLayer = change.compensatedLayer;
     this._activeLayer = change.activeLayer;
     if (change.activeDataChanged) this.invalidateAll();
     if (change.activeDataChanged) this._dataRevision++;
     this._layerRevision++;
+    this._compensationRevision++;
   }
 
   private publishRevisions(dataChanged: boolean, layerChanged: boolean): void {
@@ -2090,7 +2350,10 @@ export class Sample {
     // Increment both identities before notifying either observer set so every callback sees
     // one fully committed, internally consistent Sample state.
     if (dataChanged) this._dataRevision++;
-    if (layerChanged) this._layerRevision++;
+    if (layerChanged) {
+      this._layerRevision++;
+      this._compensationRevision++;
+    }
 
     this.notifyRevisions(dataChanged, layerChanged);
   }
@@ -2384,7 +2647,9 @@ export class Sample {
     const { key: name, pnn } = this.channels[idx];
     let t: ChannelTransform;
     if (this.instrument === "cytof") {
-      t = isCytofRawChannel(name) ? IDENTITY : asinhTransform(this.cytofCofactor);
+      // Decided by $PnN: the key is $PnS where it differs (channels.ts), so a Time channel
+      // labelled "acq_time" was given arcsinh (T-D2).
+      t = isCytofRawChannel(pnn || name) ? IDENTITY : asinhTransform(this.cytofCofactor);
     } else if (isQcChannel(name) || isQcChannel(pnn)) {
       t = IDENTITY;
       // Classify on $PnN as well as the display key, as the spillover resolution above
@@ -2474,6 +2739,7 @@ export class Sample {
     const previousActiveLayer = this._activeLayer;
     const previousLayerStatus = this.compensatedLayerStatusKey();
     this.cytofCofactor = cofactor;
+    this.layerSuspendedByInstrument = null;
     if (
       this._activeLayer === "compensated" &&
       this.compensatedLayerStatus().state !== "ready"

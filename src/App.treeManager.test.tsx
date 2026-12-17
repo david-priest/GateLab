@@ -152,8 +152,15 @@ describe("the tree manager in the app", () => {
     expect(await countOf("D2.fcs")).toBe(3);
     expect(badge("D1.fcs")).toBe("1");
 
-    // The header names the tree; a click opens the manager with that tree current.
+    // The header names the tree after "Tree:"; a click opens the manager with that tree current.
+    expect(host.querySelector(".gl-pane-tree-name")!.previousElementSibling!.textContent).toBe("Tree:");
     expect(host.querySelector(".gl-pane-tree-name")!.textContent).toBe("Main");
+    // Population review is a ⋯ menu item, not a header button.
+    expect([...host.querySelectorAll("button")].some((b) => b.getAttribute("aria-label") === "Open population review" || b.textContent === "Review")).toBe(false);
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Populations actions"]')!.click());
+    const review = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent?.trim() === "Population review…");
+    expect(review).toBeDefined();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Populations actions"]')!.click());
     await openManager();
     expect(treeNames()).toEqual(["Main"]);
     expect(treeRow("Main").className).toContain("is-current");

@@ -66,6 +66,7 @@ import { CompensationFloorPlot } from "./CompensationFloorPlot";
 import { CompensationScreenPanel } from "./CompensationScreenPanel";
 import { screenPercent, screenReading } from "./compensationScreenText";
 import { useCompensationScreen } from "./useCompensationScreen";
+import { useStagedCoefficients } from "./useStagedCoefficients";
 import {
   buildCompensationGlobalInspectorDataset,
   buildCompensationGlobalPairPreview,
@@ -134,6 +135,11 @@ interface Props {
     profile: CompensationProfileRecord,
     onProgress?: (progress: CompensationApplyProgress) => void,
   ) => Promise<void>;
+  /**
+   * What the R host said about its last Apply or adoption, each note a plain sentence shown as it
+   * is beside the result (GateLabHostCompensationApplyResult.notes).
+   */
+  hostApplyNotes?: readonly string[];
   /**
    * Uninstall the installed matrix: every file carrying it returns to Original and the profile
    * leaves the workspace. Absent under the R host, whose assays this tab cannot drop.
@@ -629,6 +635,7 @@ function CompensationTabImpl({
   hostedCompensationMatrix = null,
   compensationOn,
   onApplyProfile,
+  hostApplyNotes = [],
   otherEmbeddedLayerFiles = [],
   onRemoveProfile,
   existingHostAssays = [],
@@ -753,7 +760,7 @@ function CompensationTabImpl({
   const [manualReceiverKey, setManualReceiverKey] = useState("");
   const [attentionScanRevision, setAttentionScanRevision] = useState(0);
   const [screenRevision, setScreenRevision] = useState(0);
-  const [stagedCoefficients, setStagedCoefficients] = useState<Record<string, number>>({});
+  const { stagedCoefficients, stagedRevision, setStagedCoefficients } = useStagedCoefficients();
   const [matrixCellDraftPercents, setMatrixCellDraftPercents] = useState<Record<string, string>>({});
   const [flowCandidatePreview, setFlowCandidatePreview] = useState<FlowCandidatePreviewState>({ state: "idle" });
   const [sweepResults, setSweepResults] = useState<Record<string, CompensationPairSweep>>({});
@@ -1478,7 +1485,10 @@ function CompensationTabImpl({
       if (sourceIndex >= 0 && receiverIndex >= 0) matrix[sourceIndex][receiverIndex] = value;
     }
     return Object.freeze(matrix.map((row) => Object.freeze(row)));
-  }, [profileRecord, stagedCoefficients]);
+    // Keyed on the staged revision: staging a value already staged makes no new matrix, so the
+    // Check view does not read again and the candidate preview is not asked again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileRecord, stagedRevision]);
   // The Check view: the working matrix (staged values included) against the stored counts.
   const screenEventIndices = useMemo(
     () => deterministicCompensationEventIndices(sample.fcs.nEvents, SCREEN_EVENT_LIMIT, reviewMask),
@@ -1596,7 +1606,7 @@ function CompensationTabImpl({
     sample.displayTransformContextKey,
     sample.layerRevision,
     selectedPair,
-    stagedCoefficients,
+    stagedRevision,
     t,
     visible,
     workingProfileMatrix,
@@ -3580,6 +3590,12 @@ function CompensationTabImpl({
           {t(actionMessage)}
         </div>
       )}
+      {/* The host's own words on its last Apply, as it sent them: not translated. */}
+      {hostApplyNotes.map((note, index) => (
+        <div key={index} className="gl-comp-status gl-comp-host-note" role="note">
+          {note}
+        </div>
+      ))}
 
       {sample.instrument === "cytof" && (!profileMetadata || cytofDraft) && (
         <section className="gl-comp-cytof-import" aria-labelledby="comp-cytof-import-heading">

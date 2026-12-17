@@ -26,6 +26,7 @@ import { fcsTimestep, gatingMLFasinh, isTimeParameter } from "./gatingml";
 import { axesFromCovariance, ellipseBoundary, ellipseQuadraticForm } from "./ellipse";
 import { gateMaskEllipse, gateMaskPolygon, getGateMask, polygonTestScale } from "./gates";
 import { UNBOUNDED, isUnbounded, type EllipseGate, type Gate, type PolyRectGate, type PopulationMap, type TransformSpec } from "./models";
+import { gateRefused, gateWritten, unhandledGate, type GateRefusal, type GateResult } from "./gateExportResult";
 import { isScatterChannel } from "./transforms";
 import { robustAxisRange } from "./axisRange";
 import { WSP_FLOWJO_AXES_TAG, WSP_FLOWJO_POLYGON_TAG } from "./flowjoWorkspace";
@@ -146,6 +147,13 @@ export interface GatingMLExportOpts {
   populationElementIds?: Map<string, string>;
   /** Filled, when given, with a sentence for each population the format left out, by name. */
   warnings?: string[];
+  /**
+   * Filled, when given, with each gate of the order written as no element: a curved or spider
+   * quadrant left out once its omission was accepted (message null: the export dialog names it), a
+   * straight quadrant's region whose divider the file cannot state (message: the warning naming
+   * it), or an id the tree holds no gate for (message null; nothing is said, as before).
+   */
+  gateRefusals?: GateRefusal[];
   /**
    * Explicit acknowledgement that the file is gated on a compensation profile's values, which
    * Gating-ML cannot state (GATELAB_COMPENSATION_TAG): the gates are written for those values as
@@ -3924,9 +3932,30 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
   // Each rectangle's bounds as its geometry was written before exactBound and tieBreak placed them
   // among the file's own events, by gating:id, for GateLab's record (rectangleRecord.ts, placedFrom).
   const placedFrom = new Map<string, string[]>();
-  gate_order.forEach((gid, i) => {
+  /**
+   * One gate's element, or why it has none. A quadrant still here is curved or a spider (straight
+   * ones were projected into rectangles above), left out with its populations once the omission was
+   * accepted: the export stops before this otherwise.
+   */
+  const gateElement = (gid: string, i: number): GateResult<string[]> => {
     const gOrig = forEveryReader(gates[gid]);
-    if (!gOrig || gOrig.gate_type === "quadrant") return;
+    if (!gOrig) return gateRefused({ gate_id: gid, name: gid }, "no-gate", null);
+    switch (gOrig.gate_type) {
+      case "quadrant":
+        return gateRefused(gOrig, "form", null);
+      case "ellipse":
+      case "polygon":
+      case "rectangle":
+        return shapeElement(gid, i, gOrig);
+      default:
+        // A kind no case handles (read from a file) goes out as a polygon or rectangle does, as it
+        // did before this switch.
+        unhandledGate(gOrig);
+        return shapeElement(gid, i, gOrig as PolyRectGate);
+    }
+  };
+  /** An ellipse, polygon or rectangle as its element, or a straight quadrant's region left out. */
+  const shapeElement = (gid: string, i: number, gOrig: EllipseGate | PolyRectGate): GateResult<string[]> => {
     // An ellipse on axes that convert nonlinearly into the export space (biex/wsplog) has no
     // EllipsoidGate representation — a covariance through a nonlinear map is not a covariance —
     // so it exports as its sampled boundary, and displayGate then densifies that polygon like
@@ -3997,12 +4026,11 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
         };
         d2 = ellipseDistanceFor(g.distance_square, getGateMask(g, sample.gatingDataFor(g)), [{ q, slack }, { q: qOf(backX, backY) }]);
       }
-      gateLines.push(...ellipseXml(
+      return gateWritten(ellipseXml(
         { ...g, distance_square: d2 }, gmlId, numId, i + 1, xTr, yTr, isFlow, gAxes.x.cofactor, gAxes.y.cofactor,
         dimNameFor(g.x_channel), dimNameFor(g.y_channel), xCompRef, yCompRef, xRange, yRange, compId,
         mean, cov,
       ));
-      return;
     }
     // A polygon on FlowJo's grid goes out as the set of events it selects, with GateLab's mark;
     // its cell edges go where no value of the gate's own columns can lie (flowjoGrid.ts).
@@ -4172,7 +4200,7 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
       };
       if (!decides(xAxis, g.x_channel, rect.x, edgeSpan(0), emptyQuadrantAxis.x) || !decides(yAxis, g.y_channel, rect.y, edgeSpan(1), emptyQuadrantAxis.y)) {
         leaveRegionOut(gid, g.name);
-        return;
+        return gateRefused(g, "form", null);
       }
     }
     // Cytobank's returned far-negative rectangles lose their upper edge, consistent with
@@ -4242,7 +4270,7 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
       const yCut = quadrantCut(yAxis, g.y_channel, edgeSpan(1), baseY.clamp);
       if (!xCut || !yCut) {
         leaveRegionOut(gid, g.name);
-        return;
+        return gateRefused(g, "form", null);
       }
       xAxis = xCut.axis;
       yAxis = yCut.axis;
@@ -4289,10 +4317,10 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
       // written as one dimension. Both formats: the two-axis form names one parameter twice, which
       // FlowKit cannot gate at all. Whether Cytobank accepts a one-dimensional RectangleGate has
       // not been tried; its custom_info definition still describes the same interval on both axes.
-      gateLines.push(...rectangleXml(
+      const lines = rectangleXml(
         dg, gmlId, numId, i + 1, xTr, yTr, isFlow, xCofactor, yCofactor,
         xName, yName, xCompRef, yCompRef, xRange, yRange, compId, rect, isRange, flowJoInfoLines(g as PolyRectGate),
-      ));
+      );
       // The same rectangle before its bounds were placed among the file's events, in the same text.
       const unplacedLines = rectangleXml(
         dg, gmlId, numId, i + 1, xTr, yTr, isFlow, xCofactor, yCofactor,
@@ -4300,15 +4328,23 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
       );
       const from = writtenRectangleBounds(unplacedLines).get(gmlId);
       if (from) placedFrom.set(gmlId, from);
-    } else {
-      // One line at a time: push(...lines) takes a line an argument, and a polygon of more than
-      // about 30,000 vertices is more lines than V8 takes ("Maximum call stack size exceeded").
-      const lines = polygonXml(
-        dg, gmlId, numId, i + 1, xTr, yTr, isFlow, xCofactor, yCofactor,
-        xName, yName, xCompRef, yCompRef, xRange, yRange, compId, [...(grid?.mark ?? []), ...flowJoInfoLines(g as PolyRectGate)],
-      );
-      for (const line of lines) gateLines.push(line);
+      return gateWritten(lines);
     }
+    return gateWritten(polygonXml(
+      dg, gmlId, numId, i + 1, xTr, yTr, isFlow, xCofactor, yCofactor,
+      xName, yName, xCompRef, yCompRef, xRange, yRange, compId, [...(grid?.mark ?? []), ...flowJoInfoLines(g as PolyRectGate)],
+    ));
+  };
+  const elementRefusals: GateRefusal[] = [];
+  gate_order.forEach((gid, i) => {
+    const element = gateElement(gid, i);
+    if ("refused" in element) {
+      elementRefusals.push(element.refused);
+      return;
+    }
+    // One line at a time: push(...lines) takes a line an argument, and a polygon of more than
+    // about 30,000 vertices is more lines than V8 takes ("Maximum call stack size exceeded").
+    for (const line of element.written) gateLines.push(line);
   });
 
   // Populations pass 1: assign GateSet ids to every non-root population with a valid gate ref.
@@ -4323,13 +4359,15 @@ export function exportGatingML(opts: GatingMLExportOpts): string {
     for (const pid of left) omittedPopulationIds.add(pid);
     const names = [...unwritableRegions.values()];
     const one = names.length === 1;
-    opts.warnings?.push(
+    const said =
       `The quadrant region${one ? "" : "s"} ${names.map((name) => `"${name}"`).join(", ")} ${one ? "was" : "were"} left out, ` +
       `with the ${left.length} population${left.length === 1 ? " that uses" : "s that use"} ${one ? "it" : "them"} and everything beneath: ` +
       "no boundary the file can state lies between the events either side of the divider (they lie closer together " +
-      `than its numbers can separate, or at an infinite or undefined value). The .gatelab workspace keeps ${one ? "it" : "them"}.`,
-    );
+      `than its numbers can separate, or at an infinite or undefined value). The .gatelab workspace keeps ${one ? "it" : "them"}.`;
+    opts.warnings?.push(said);
+    for (const r of elementRefusals) if (unwritableRegions.has(r.gate_id)) r.message = said;
   }
+  opts.gateRefusals?.push(...elementRefusals);
   if (cytobankMode) {
     // Beneath an OR population the Cytobank format's AND of the whole ancestry is not the
     // population, so it is left out with everything beneath it, by name (see

@@ -2,7 +2,8 @@
 // Create Population mirrors app.R: name, parent select, per-gate Include (AND) checkboxes.
 
 import { useMemo, useRef, useState } from "react";
-import type { CoreState, Action } from "../store";
+import type { CoreState } from "../store";
+import type { PlainAction } from "../gating/gatingFor";
 import { wouldCreateCycle, type GateRef } from "../engine/models";
 import { populationTreeOrder } from "../engine/populations";
 import { pickFilesOrInput } from "../engine/fsAccess";
@@ -1420,7 +1421,7 @@ export function EditPopModal({
 }: {
   state: CoreState;
   popId: string;
-  onConfirm: (a: Action) => void;
+  onConfirm: (a: PlainAction) => void;
   onCancel: () => void;
 }) {
   const { t } = useI18n();
@@ -1604,7 +1605,7 @@ export function CreatePopModal({
   initialParentId?: string;
   /** Gates ticked to start with, as a gate row's "New population from this gate…" asks. */
   initialGateIds?: readonly string[];
-  onConfirm: (a: Action) => void;
+  onConfirm: (a: PlainAction) => void;
   onCancel: () => void;
 }) {
   const { t } = useI18n();

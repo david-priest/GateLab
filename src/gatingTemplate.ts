@@ -18,7 +18,7 @@ import { onChannels } from "./engine/tailoredImport";
 import { gateChannelKeys } from "./engine/workspaceChannelKeys";
 import { templateOf } from "./engine/groups";
 import type { HierarchyRef } from "./engine/hierarchies";
-import { isScatterChannel } from "./engine/transforms";
+import { isCytofRawChannel, isScatterChannel } from "./engine/transforms";
 
 export const GATING_TEMPLATE_FORMAT = "gatelab-gating-template";
 export const GATING_TEMPLATE_VERSION = 1;
@@ -123,10 +123,12 @@ export function gatingSpaceTransform(sample: Pick<Sample, "gatingSpace" | "trans
 /**
  * How a file of the given gating space read an axis a display gate records no transform for, at
  * the arcsinh cofactor it was shown with (sample.ts gatingDataFor, gatingColumn): raw values on
- * flow, arcsinh at the cofactor on mass cytometry. Needs nothing from the FCS file.
+ * flow; on mass cytometry, raw values on the channels it draws untransformed (Time, Event_length,
+ * Cell_length, File_number: sample.ts transform, transforms.ts isCytofRawChannel) and arcsinh at the
+ * cofactor on every other. Needs nothing from the FCS file.
  */
-export function legacyAxisTransform(gatingSpace: "raw" | "display", cofactor: number): () => TransformSpec {
-  return () => (gatingSpace === "raw" ? { kind: "identity" } : { kind: "asinh", cofactor });
+export function legacyAxisTransform(gatingSpace: "raw" | "display", cofactor: number): (channel: string) => TransformSpec {
+  return (channel) => (gatingSpace === "raw" || isCytofRawChannel(channel) ? { kind: "identity" } : { kind: "asinh", cofactor });
 }
 
 /** The channels the tree's gates read, as `channels` names them; key alone where it lacks one. */
@@ -355,10 +357,15 @@ export function templateFromWorkspace(raw: unknown, activeFcs: ArrayBuffer | nul
   const active = samples[typeof raw.activeSample === "number" ? raw.activeSample : 0] ?? samples[0] ?? {};
   const fcs = activeFcs ? parseFcs(activeFcs) : null;
   const instrumentMode = active.instrumentMode === "flow" || active.instrumentMode === "cytof" ? active.instrumentMode : null;
+  // A version 2 sample says compensationOn; a version 3 sample has no such field, and says
+  // assay.activeLayer, with its profile under assay.compensatedLayer (C-D1).
+  const assay = isRecord(active.assay) ? active.assay : null;
+  const layer = assay && isRecord(assay.compensatedLayer) ? assay.compensatedLayer : null;
+  const compensated = "compensationOn" in active ? active.compensationOn === true : assay?.activeLayer === "compensated";
   // Known from the FCS file of a bundled workspace or from an instrument chosen by hand; a
   // workspace saved by reference, with compensation on, is flow. Otherwise not known here, and
   // the gates' spaces are stated when the template is applied (templateImportResult).
-  const instrument: "flow" | "cytof" | null = instrumentMode ?? fcs?.instrument ?? (active.compensationOn === true ? "flow" : null);
+  const instrument: "flow" | "cytof" | null = instrumentMode ?? fcs?.instrument ?? (compensated ? "flow" : null);
   const cofactor = typeof active.cytofCofactor === "number" ? active.cytofCofactor : 5;
   const fixedSpaces = instrument
     ? fixGateSpaces(gates, instrument === "cytof" ? "display" : "raw", legacyAxisTransform(instrument === "cytof" ? "display" : "raw", cofactor))
@@ -368,8 +375,8 @@ export function templateFromWorkspace(raw: unknown, activeFcs: ArrayBuffer | nul
   let compensation: TemplateCompensation | null = null;
   if (instrument !== "cytof") {
     const ext = isRecord(active.externalSpillover) ? active.externalSpillover : null;
-    const profile = isRecord(active.assay) && typeof active.assay.profileId === "string";
-    if (active.compensationOn !== true) compensation = { enabled: false, origin: "none", label: null, matrix: null };
+    const profile = typeof assay?.profileId === "string" || typeof layer?.profileId === "string";
+    if (!compensated) compensation = { enabled: false, origin: "none", label: null, matrix: null };
     else if (profile) compensation = { enabled: true, origin: "profile", label: null, matrix: null };
     else if (ext && Array.isArray(ext.channels) && Array.isArray(ext.matrix)) {
       compensation = { enabled: true, origin: "external", label: typeof ext.label === "string" ? ext.label : null, matrix: { channels: (ext.channels as unknown[]).map(String), matrix: (ext.matrix as number[][]).map((r) => [...r]) } };

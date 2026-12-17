@@ -68,6 +68,7 @@ import { applyGatingStrategy } from "./populations";
 import { collapseDensifiedRing, fmtNum } from "./gatingmlExport";
 import { polygonOutline } from "../plots/gatePayload";
 import { flowJoFolderUri } from "./flowjoExportFolder";
+import { gateRefused, gateWritten, unhandledGate, type GateRefusal, type GateRefusalReason, type GateResult } from "./gateExportResult";
 
 /** One loaded file and the tree it is gated under. */
 export interface FlowJoExportSample {
@@ -115,6 +116,8 @@ export interface FlowJoExportResult {
   xml: string;
   /** Everything that was approximated, added or left out, in the order met. */
   warnings: string[];
+  /** Each gate left out, once per gate and reason, in the order met; its message is among the warnings. */
+  gateRefusals: GateRefusal[];
   sampleCount: number;
   /** Gate elements written across every sample. */
   gateCount: number;
@@ -707,13 +710,28 @@ function quadrantReach(g: QuadrantGate): Vertex[] {
   return a ? [g.center, a.down, a.right, a.up, a.left] : [g.center];
 }
 
+/** The points a gate is written through, in its own space: what the axes declared for it must reach. */
+function gateReach(g: Gate): readonly Vertex[] {
+  switch (g.gate_type) {
+    case "quadrant":
+      return quadrantReach(g);
+    case "ellipse":
+      return ellipseReach(g);
+    case "polygon":
+    case "rectangle":
+      return g.vertices;
+    default: {
+      // A kind no case handles (read from a file) is read for its vertices, as it was before this
+      // switch; gateFor refuses it.
+      unhandledGate(g);
+      return (g as { vertices: readonly Vertex[] }).vertices;
+    }
+  }
+}
+
 /** A gate's coordinates on one channel, in raw values, the edges with no bound left out. */
 function rawCoordinates(sample: Sample, g: Gate, channel: string): number[] {
-  const points: readonly Vertex[] = g.gate_type === "quadrant"
-    ? quadrantReach(g)
-    : g.gate_type === "ellipse"
-      ? ellipseReach(g)
-      : g.vertices;
+  const points = gateReach(g);
   const out: number[] = [];
   for (const [k, ch] of [[0, g.x_channel], [1, g.y_channel]] as const) {
     if (ch !== channel) continue;
@@ -757,6 +775,21 @@ function axisMisreadsOtherGates(
   return below && gates.some((g) => !onAxis(g) && rawCoordinates(sample, g, key).some((v) => v <= floor));
 }
 
+/** Whether a gate is a quadrant whose crosshair lies below `floor`, a raw value, on the parameter. */
+function crosshairBelow(sample: Sample, g: Gate, key: string, floor: number): boolean {
+  switch (g.gate_type) {
+    case "quadrant":
+      return (g.x_channel === key && g.center[0] < sample.rawToGate(g, key, floor)) || (g.y_channel === key && g.center[1] < sample.rawToGate(g, key, floor));
+    case "rectangle":
+    case "polygon":
+    case "ellipse":
+      return false;
+    default:
+      unhandledGate(g);
+      return false;
+  }
+}
+
 /** axisMisreadsOtherGates for a FlowJo log at `log`. */
 function logMisreadsOtherGates(sample: Sample, idx: number, log: Extract<AxisDecl, { kind: "log" }>, gates: readonly Gate[]): boolean {
   const key = sample.channels[idx].key;
@@ -767,8 +800,7 @@ function logMisreadsOtherGates(sample: Sample, idx: number, log: Extract<AxisDec
   };
   // A quadrant's crosshair below the floor: every event is on or above the floor, on the upper or
   // right side, and its lower or left quadrants, cut at the floor, would be no ring at all.
-  const needs = (g: Gate): boolean => g.gate_type === "quadrant"
-    && ((g.x_channel === key && g.center[0] < sample.rawToGate(g, key, log.offset)) || (g.y_channel === key && g.center[1] < sample.rawToGate(g, key, log.offset)));
+  const needs = (g: Gate): boolean => crosshairBelow(sample, g, key, log.offset);
   return axisMisreadsOtherGates(sample, idx, log.offset, onLog, gates, needs);
 }
 
@@ -780,8 +812,7 @@ function biexMisreadsOtherGates(sample: Sample, idx: number, decl: Extract<AxisD
     const own = floorOf(gateSpec(sample, g, key));
     return own !== null && near(own, floor);
   };
-  const needs = (g: Gate): boolean => g.gate_type === "quadrant"
-    && ((g.x_channel === key && g.center[0] < sample.rawToGate(g, key, floor)) || (g.y_channel === key && g.center[1] < sample.rawToGate(g, key, floor)));
+  const needs = (g: Gate): boolean => crosshairBelow(sample, g, key, floor);
   return axisMisreadsOtherGates(sample, idx, floor, onBiex, gates, needs);
 }
 
@@ -2615,6 +2646,8 @@ interface SampleContext {
   gateMask(ref: GateRef): Uint8Array | null;
   nextId(): string;
   warnings: string[];
+  /** The gates left out (gateFor), shared by every sample. */
+  gateRefusals: GateRefusal[];
   counters: { gates: number; densified: number; ellipses: number; quadrants: number; helpers: number };
   /** Each population's path in the file, its names as written ("A/B"), from exportedPaths. */
   paths: Map<string, string>;
@@ -2685,15 +2718,23 @@ function populationHolding(ctx: SampleContext, ref: GateRef, self: string): stri
   return null;
 }
 
-/** The gate element for one reference, in the file's terms, or null when it cannot be placed. */
-function gateFor(ctx: SampleContext, ref: GateRef, id: string, scope: GridScope | null = null): GateSpec | null {
+/** A gate left out: its message, if any, goes into the warnings where it is met. */
+function refuse(ctx: SampleContext, gate: { gate_id: string; name: string }, reason: GateRefusalReason, message: string | null): { refused: GateRefusal } {
+  const out = gateRefused(gate, reason, message);
+  if (message !== null) ctx.warnings.push(message);
+  if (!ctx.gateRefusals.some((r) => r.gate_id === gate.gate_id && r.reason === reason && r.message === message)) ctx.gateRefusals.push(out.refused);
+  return out;
+}
+
+/** The gate element for one reference, in the file's terms, or the reason it cannot be placed. */
+function gateFor(ctx: SampleContext, ref: GateRef, id: string, scope: GridScope | null = null): GateResult<GateSpec> {
   const gate = ctx.gates[ref.gate_id];
-  if (!gate) return null;
+  // Not met: emitPopulation passes only references to a gate the tree holds.
+  if (!gate) return refuse(ctx, { gate_id: ref.gate_id, name: ref.gate_id }, "no-gate", null);
   const ax = ctx.axes.get(gate.x_channel);
   const ay = ctx.axes.get(gate.y_channel);
   if (!ax || !ay) {
-    ctx.warnings.push(`"${gate.name}" is drawn on a channel this file does not have (${!ax ? gate.x_channel : gate.y_channel}); the populations it defines were left out.`);
-    return null;
+    return refuse(ctx, gate, "missing-channel", `"${gate.name}" is drawn on a channel this file does not have (${!ax ? gate.x_channel : gate.y_channel}); the populations it defines were left out.`);
   }
   // A Gating-ML boundMin or boundMax holds a value at the bound before the gate is tested; a
   // FlowJo axis has no such thing, so the gate would select other events there.
@@ -2702,32 +2743,37 @@ function gateFor(ctx: SampleContext, ref: GateRef, id: string, scope: GridScope 
     return "bounds" in spec && spec.bounds !== undefined && (spec.bounds.min !== undefined || spec.bounds.max !== undefined);
   });
   if (bounded) {
-    ctx.warnings.push(`"${gate.name}" holds ${bounded} to a Gating-ML bound, which a FlowJo workspace cannot carry; the populations it defines were left out.`);
-    return null;
+    return refuse(ctx, gate, "bound", `"${gate.name}" holds ${bounded} to a Gating-ML bound, which a FlowJo workspace cannot carry; the populations it defines were left out.`);
   }
-  if (gate.gate_type === "rectangle") {
-    return { lines: rectangleForFlowJo(ctx.sample, gate, ax, ay, id, ctx.warnings), densified: false, recast: null };
+  switch (gate.gate_type) {
+    case "rectangle":
+      return gateWritten({ lines: rectangleForFlowJo(ctx.sample, gate, ax, ay, id, ctx.warnings), densified: false, recast: null });
+    case "polygon": {
+      const { lines, densified } = polygonXml(ctx.sample, gate, gate.vertices, ax, ay, id, -1, undefined, ctx.warnings, undefined, ctx.gridMemo, scope);
+      return gateWritten({ lines, densified, recast: null });
+    }
+    case "ellipse": {
+      const exact = ellipsoidXml(ctx.sample, gate, ax, ay, id);
+      if (exact) return gateWritten({ lines: exact, densified: false, recast: null });
+      const { lines, densified, rectangle } = polygonXml(ctx.sample, gate, ellipseBoundary(gate, 128), ax, ay, id, -1, [0], ctx.warnings, undefined, ctx.gridMemo, scope);
+      return gateWritten({ lines, densified, recast: rectangle ? null : "ellipse" });
+    }
+    case "quadrant": {
+      const q = ref.quadrant ?? 1;
+      const { ring, corners } = quadrantRing(ctx.sample, gate, q, ax, ay);
+      // A spider quadrant is written as its own four polygons, whose shared edges are its arms.
+      const pullIn = gate.arms ? undefined : {
+        x: quadrantPullIn(ctx.sample, gate, gate.x_channel, gate.center[0], ax.fileScale, 0),
+        y: quadrantPullIn(ctx.sample, gate, gate.y_channel, gate.center[1], ay.fileScale, 1),
+      };
+      const { lines, densified } = polygonXml(ctx.sample, gate, ring, ax, ay, id, FLOWJO_QUAD_ID[q] ?? -1, corners, ctx.warnings, pullIn);
+      return gateWritten({ lines, densified, recast: "quadrant" });
+    }
+    default: {
+      const unknown: { gate_id: string; name: string } = gate;
+      return refuse(ctx, unknown, "kind", `"${unknown.name}" is a gate of a kind (${unhandledGate(gate)}) a FlowJo workspace export does not write; the populations it defines were left out.`);
+    }
   }
-  if (gate.gate_type === "polygon") {
-    const { lines, densified } = polygonXml(ctx.sample, gate, gate.vertices, ax, ay, id, -1, undefined, ctx.warnings, undefined, ctx.gridMemo, scope);
-    return { lines, densified, recast: null };
-  }
-  if (gate.gate_type === "ellipse") {
-    const exact = ellipsoidXml(ctx.sample, gate, ax, ay, id);
-    if (exact) return { lines: exact, densified: false, recast: null };
-    const { lines, densified, rectangle } = polygonXml(ctx.sample, gate, ellipseBoundary(gate, 128), ax, ay, id, -1, [0], ctx.warnings, undefined, ctx.gridMemo, scope);
-    return { lines, densified, recast: rectangle ? null : "ellipse" };
-  }
-  if (gate.gate_type !== "quadrant") return null;
-  const q = ref.quadrant ?? 1;
-  const { ring, corners } = quadrantRing(ctx.sample, gate, q, ax, ay);
-  // A spider quadrant is written as its own four polygons, whose shared edges are its arms.
-  const pullIn = gate.arms ? undefined : {
-    x: quadrantPullIn(ctx.sample, gate, gate.x_channel, gate.center[0], ax.fileScale, 0),
-    y: quadrantPullIn(ctx.sample, gate, gate.y_channel, gate.center[1], ay.fileScale, 1),
-  };
-  const { lines, densified } = polygonXml(ctx.sample, gate, ring, ax, ay, id, FLOWJO_QUAD_ID[q] ?? -1, corners, ctx.warnings, pullIn);
-  return { lines, densified, recast: "quadrant" };
 }
 
 function noteGate(ctx: SampleContext, spec: GateSpec): void {
@@ -2778,8 +2824,9 @@ function populationNode(
   scope: GridScope | null = null,
 ): Node | null {
   const id = ctx.nextId();
-  const spec = gateFor(ctx, ref, id, scope);
-  if (!spec) return null;
+  const result = gateFor(ctx, ref, id, scope);
+  if ("refused" in result) return null;
+  const spec = result.written;
   noteGate(ctx, spec);
   const gate = ctx.gates[ref.gate_id];
   const firstChildGate = children.map((c) => ctx.gates[ctx.populations[c]?.gate_refs[0]?.gate_id ?? ""]).find(Boolean);
@@ -2876,8 +2923,9 @@ function emitPopulation(
     notName: string, ref: GateRef, dependent: string, notMask: Uint8Array | null, children: readonly string[],
   ): string[] | null => {
     const notId = ctx.nextId();
-    const copy = gateFor(ctx, { ...ref, include: true }, notId, scope);
-    if (!copy) return null;
+    const result = gateFor(ctx, { ...ref, include: true }, notId, scope);
+    if ("refused" in result) return null;
+    const copy = result.written;
     const n = popcount(notMask);
     return [
       `<NotNode name="${escAttr(notName)}" annotation="" owningGroup="" expanded="1" sortPriority="10"${n === null ? "" : ` count="${n}"`}>`,
@@ -3034,7 +3082,7 @@ function flowJoParameterNames(sample: Sample, warnings: string[]): Map<string, s
   return out;
 }
 
-function sampleBlock(entry: FlowJoExportSample, sampleId: number, opts: FlowJoExportOpts, warnings: string[], counters: SampleContext["counters"]): SampleBlock {
+function sampleBlock(entry: FlowJoExportSample, sampleId: number, opts: FlowJoExportOpts, warnings: string[], gateRefusals: GateRefusal[], counters: SampleContext["counters"]): SampleBlock {
   const { sample, fileName } = entry;
   const writtenNames = flowJoParameterNames(sample, warnings);
   const pnnOf = (key: string): string => writtenNames.get(key) ?? key;
@@ -3106,12 +3154,7 @@ function sampleBlock(entry: FlowJoExportSample, sampleId: number, opts: FlowJoEx
   };
   for (const g of Object.values(entry.gates)) {
     if (!g) continue;
-    const points: readonly Vertex[] = g.gate_type === "quadrant"
-      ? quadrantReach(g)
-      : g.gate_type === "ellipse"
-        ? ellipseReach(g)
-        : g.vertices;
-    for (const pt of points) {
+    for (const pt of gateReach(g)) {
       // An unbounded rectangle edge is written as no bound, so the axis need not reach it.
       if (!isUnbounded(pt[0])) noteMin(g.x_channel, sample.gateToRaw(g, g.x_channel, pt[0]));
       if (!isUnbounded(pt[1])) noteMin(g.y_channel, sample.gateToRaw(g, g.y_channel, pt[1]));
@@ -3144,7 +3187,7 @@ function sampleBlock(entry: FlowJoExportSample, sampleId: number, opts: FlowJoEx
       return g ? getGateMask(g, columnsForGate(data, g), ref.quadrant) : null;
     },
     nextId: () => `ID${sampleId * 1000000 + ++serial}`,
-    warnings, counters,
+    warnings, gateRefusals, counters,
     paths: exportedPaths(entry.populations, entry.root_population_id),
     gridMemo: { outcomes: new Map(), cells: new Map() },
   };
@@ -3219,9 +3262,10 @@ export function exportFlowJoWorkspace(opts: FlowJoExportOpts): FlowJoExportResul
   refuseCompensationProfile(samples, "FlowJo workspace");
   const now = opts.now ?? new Date();
   const warnings: string[] = [];
+  const gateRefusals: GateRefusal[] = [];
   const counters: SampleContext["counters"] = { gates: 0, densified: 0, ellipses: 0, quadrants: 0, helpers: 0 };
 
-  const blocks = samples.map((entry, i) => sampleBlock(entry, i + 1, opts, warnings, counters));
+  const blocks = samples.map((entry, i) => sampleBlock(entry, i + 1, opts, warnings, gateRefusals, counters));
 
   if (counters.densified) {
     warnings.push(
@@ -3291,13 +3335,13 @@ export function exportFlowJoWorkspace(opts: FlowJoExportOpts): FlowJoExportResul
   ];
   // A gate a file refers to more than once (a population and the helpers beside it, a NOT's copy of
   // it, every sample of one tree) is written, and named, as often; each warning is said once.
-  return { xml: lines.join("\n") + "\n", warnings: [...new Set(warnings)], sampleCount: samples.length, gateCount: counters.gates };
+  return { xml: lines.join("\n") + "\n", warnings: [...new Set(warnings)], gateRefusals, sampleCount: samples.length, gateCount: counters.gates };
 }
 
 /** The warnings an export would carry, without evaluating a single population. */
 export function planFlowJoExport(samples: FlowJoExportSample[]): Omit<FlowJoExportResult, "xml"> {
-  const { warnings, sampleCount, gateCount } = exportFlowJoWorkspace({ samples, withoutCounts: true, now: new Date(0) });
-  return { warnings, sampleCount, gateCount };
+  const { warnings, gateRefusals, sampleCount, gateCount } = exportFlowJoWorkspace({ samples, withoutCounts: true, now: new Date(0) });
+  return { warnings, gateRefusals, sampleCount, gateCount };
 }
 
 /**

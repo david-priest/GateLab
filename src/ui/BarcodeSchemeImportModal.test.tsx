@@ -57,6 +57,7 @@ function draftFor(text: string, planes: BarcodePlane[] | null = null): BarcodeIm
     sampleId: "s1",
     qc: true,
     reuse: true,
+    qcFitCoverage: 0.95,
   };
 }
 
@@ -74,6 +75,7 @@ function mount(draft: BarcodeImportDraft, handlers: Partial<Parameters<typeof Ba
     onParentChange: vi.fn(),
     onQcChange: vi.fn(),
     onReuseChange: vi.fn(),
+    onQcFitCoverageChange: vi.fn(),
     onTemplateDefault: vi.fn(),
     onTemplateLearn: vi.fn(),
     onTemplateFile: vi.fn(),
@@ -103,27 +105,76 @@ describe("BarcodeSchemeImportModal", () => {
     expect(select.value).toBe("cells");
   });
 
+  it("offers a new tree beside Import, named after the scheme file, and an empty or taken name disables Import with the reason", () => {
+    const text = "name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n";
+    const onApplyToChange = vi.fn(), onNewTreeNameChange = vi.fn();
+    const handlers = { treeNames: ["Main"], onApplyToChange, onNewTreeNameChange };
+    mount({ ...draftFor(text), applyTo: "tree", newTreeName: "scheme" }, handlers);
+    // The choice sits in its own row just above the dialog's buttons.
+    const target = host.querySelector(".gl-barcode-import-target")!;
+    expect(target.nextElementSibling?.classList.contains("gl-barcode-import-actions")).toBe(true);
+    expect(target.textContent).toBe("Apply to:this treea new tree named");
+    const [thisTree, newTree] = [...target.querySelectorAll<HTMLInputElement>("input[type=radio]")];
+    expect([thisTree.checked, newTree.checked]).toEqual([true, false]);
+    expect(target.querySelector<HTMLInputElement>("input.gl-apply-to-tree-name")!.value).toBe("scheme");
+    expect(importButton().disabled).toBe(false);
+    act(() => newTree.click());
+    expect(onApplyToChange).toHaveBeenLastCalledWith("new");
+
+    mount({ ...draftFor(text), applyTo: "new", newTreeName: "scheme" }, handlers);
+    expect(importButton().disabled).toBe(false);
+    // The attach point and reuse do not apply to a tree of its own.
+    expect((host.querySelector("select") as HTMLSelectElement).disabled).toBe(true);
+    expect(host.textContent).toContain("A new tree takes the scheme under its own All events.");
+    expect(host.querySelector<HTMLInputElement>(".gl-modal-field input[type=checkbox]")!.disabled).toBe(true);
+
+    mount({ ...draftFor(text), applyTo: "new", newTreeName: " " }, handlers);
+    expect(importButton().disabled).toBe(true);
+    expect(host.querySelector(".gl-barcode-import-why")!.textContent).toBe("Name the new tree to apply.");
+
+    mount({ ...draftFor(text), applyTo: "new", newTreeName: "Main" }, handlers);
+    expect(importButton().disabled).toBe(true);
+    expect(host.querySelector(".gl-barcode-import-why")!.textContent).toBe("A tree is already named Main: choose another name for the new one.");
+  });
+
+  it("offers no choice of tree without its callbacks", () => {
+    mount(draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"));
+    expect(host.querySelector(".gl-barcode-import-target")).toBeNull();
+  });
+
   it("shows the table's problems and keeps Import disabled", () => {
     mount(draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,1,0,0\n"));
     expect(host.textContent).toContain("share the same barcode combination");
     expect(importButton().disabled).toBe(true);
   });
 
-  it("offers the template's QC chain, names what it cannot place, and reports the toggle", () => {
-    const props = mount(draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"));
+  it("shows the template's QC chain read-only and names what it cannot place", () => {
+    mount(draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"));
     // The test channel list has event length and DNA, so only the singlets gate can be placed.
-    expect(host.textContent).toContain("Create the QC populations above the samples: Cells (1)");
+    expect(host.textContent).toContain("QC chain: Cells = SingletsGate");
     expect(host.textContent).toContain("Cells / CenterGate: no channel matches Time.");
     expect(host.textContent).toContain("Live / Live: no channel matches Live.");
-    const box = Array.from(host.querySelectorAll("input[type=checkbox]")).find((b) => (b as HTMLInputElement).checked) as HTMLInputElement;
-    expect(box).toBeTruthy();
-    act(() => box.click());
-    expect(props.onQcChange).toHaveBeenCalledWith(false);
-    // With populations declared in the file, the label says so.
-    mount(draftFor("# population: Cells = SingletsGate\nname,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"), {
-      qcPreview: { populations: [{ name: "Cells", gates: [{ name: "SingletsGate", x: "Event_length", y: "103Rh_DNA" }] }], skipped: [], source: "file" },
-    });
-    expect(host.textContent).toContain("Create the QC populations the file declares: Cells (1)");
+    // Nothing to tick: the chain is created when the scheme goes under All events.
+    expect([...host.querySelectorAll("label")].some((l) => l.textContent?.startsWith("Create the QC populations"))).toBe(false);
+    mount({ ...draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"), qc: false });
+    expect(host.textContent).toContain("QC chain: not created: the scheme goes under");
+  });
+
+  it("marks the default's Gaussian gates as fitted to the central 95%, with no share to set", () => {
+    const qcChannels: BarcodeChannelLike[] = ["Time", "Amplitude", "Center", "Offset", "Residual", "Width"].map((k) => ({ key: k, pnn: k, marker: null }));
+    const draft = draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n");
+    mount(draft, { qcPreview: previewQcChain(draft.template.qc, [...CHANNELS, ...qcChannels]) });
+    expect(host.textContent).toContain("AmplitudeGate [fitted], CenterGate [fitted], OffsetGate [fitted], ResidualGate [fitted], WidthGate [fitted]");
+    expect(host.textContent).toContain("each holding the central 95% of them");
+    expect(host.textContent).toContain("Tweak any of them in the Gating tab after Import.");
+    expect(host.querySelector("input[type=number]")).toBeNull();
+    expect(importButton().disabled).toBe(false);
+  });
+
+  it("shows no fit setting when the QC chain has no fitted gate", () => {
+    mount(draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"));
+    expect(host.querySelector("input[type=number]")).toBeNull();
+    expect(host.textContent).not.toContain("Each fitted gate holds the central");
   });
 
   it("offers to reuse existing gates and shows the count", () => {
@@ -137,13 +188,13 @@ describe("BarcodeSchemeImportModal", () => {
     expect(props.onReuseChange).toHaveBeenCalledWith(false);
   });
 
-  it("imports a hierarchy-only file without planes, and needs the populations to be on", () => {
+  it("imports a hierarchy-only file without planes, and not when its populations are off", () => {
     const text = "# gate: Cells | rectangle | 89Y x 194Pt | asinh | x 0..1 | y 0..1\n# population: Cells = Cells\n";
     const props = mount(draftFor(text), {
       qcPreview: { populations: [{ name: "Cells", gates: [{ name: "Cells", x: "89Y_CD45", y: "194Pt_CD45" }] }], skipped: [], source: "file" },
     });
     expect(host.textContent).toContain("scheme.csv: a hierarchy of 1 population(s) and no sample table.");
-    expect(host.textContent).toContain("Create the populations the file declares: Cells (1)");
+    expect(host.textContent).toContain("Populations: Cells = Cells");
     expect(host.querySelector(".gl-barcode-planes")).toBeNull();
     expect(importButton().disabled).toBe(false);
     act(() => importButton().click());
@@ -154,15 +205,13 @@ describe("BarcodeSchemeImportModal", () => {
     expect(importButton().disabled).toBe(true);
   });
 
-  it("edits the plane layout through the callbacks", () => {
-    const props = mount(draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"));
-    const remove = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Remove")!;
-    act(() => remove.click());
-    expect(props.onPlanesChange).toHaveBeenCalledWith([
-      { x: "103Rh_DNA", y: "195Pt_CD45", xIsBarcode: false, yIsBarcode: true },
-    ]);
-    const reset = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Reset to proposed")!;
-    expect(reset.disabled).toBe(true);
+  it("lists the planes read-only, proposed from the column order, with nothing to edit", () => {
+    mount(draftFor("name,89Y,194Pt,195Pt\n01,1,0,0\n02,0,1,0\n"));
+    expect(host.textContent).toContain("Planes (proposed from the column order)");
+    expect(host.querySelectorAll(".gl-barcode-import-planes li")).toHaveLength(2);
+    expect(host.querySelector(".gl-barcode-planes")).toBeNull();
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Remove");
+    expect([...host.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Reset to proposed");
   });
 
   it("imports the QC populations alone when the barcode columns do not match the sample", () => {

@@ -385,6 +385,12 @@ describe("createShinySceHost", () => {
       profile.profileId,
     );
     expect(restored?.application.outputAssay.id).toBe("gatelab_compensated");
+    // What a stored application was computed from, read without its values (H-D2).
+    const fetchesBeforeSource = fetchImpl.mock.calls.length;
+    expect(await host.compensation!.readStoredApplicationSource!("sce", profile.profileId))
+      .toEqual({ sourceAssayId: "counts", outputAssayId: "gatelab_compensated" });
+    expect(await host.compensation!.readStoredApplicationSource!("sce", "no-such-profile")).toBeNull();
+    expect(fetchImpl.mock.calls.length).toBe(fetchesBeforeSource);
     expect(setInputValue.mock.calls.filter(
       ([name, value]) =>
         name === "gatelabr_host_request" &&
@@ -530,5 +536,54 @@ describe("createShinySceHost", () => {
       fraction: 1,
     });
     expect(onProgress).toHaveBeenCalledTimes(1);
+  });
+
+  // H-D4: GateLabR's notes on an Apply reach the result as strings, whether R sends several or,
+  // auto-unboxed by Shiny, one; a blank or non-string entry is not a note.
+  it("carries the R host's notes on an Apply, one or several", async () => {
+    const handlers = new Map<string, (message: unknown) => void>();
+    const setInputValue = vi.fn();
+    const fetchImpl = vi.fn(async () => new Response(new Float32Array([7.5, 8.5]), { status: 200 }));
+    window.Shiny = {
+      addCustomMessageHandler(type, handler) { handlers.set(type, handler); },
+      setInputValue,
+      shinyapp: { isConnected: () => true },
+    };
+    const host = createShinySceHost({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    host.lifecycle?.mounted?.();
+    handlers.get("gatelabr-host-manifest")!({
+      contractVersion: 1,
+      datasets: [descriptor],
+      resources: [{ datasetId: "sce", sampleId: "sample-0", eventIndexUrl: "session/events", assayUrls: { counts: "session/counts" } }],
+    } satisfies GateLabShinyManifest);
+    const profile = await hostCompensationProfile();
+    const apply = async (notes: unknown) => {
+      const pending = host.compensation!.applyProfile({
+        contractVersion: GATELAB_HOST_COMPENSATION_CONTRACT_VERSION,
+        datasetId: "sce",
+        profile,
+        targets: [{ sampleId: "sample-0", sourceAssayId: "counts", expectedAssayRevision: 0, activeLayer: "compensated" }],
+      });
+      const request = [...setInputValue.mock.calls].reverse().find(([name]) => name === "gatelabr_host_request")?.[1] as { requestId: string };
+      handlers.get("gatelabr-host-response")!({
+        requestId: request.requestId,
+        ok: true,
+        result: {
+          application: {
+            contractVersion: 1, datasetId: "sce", profileJson: JSON.stringify(profile), sourceAssayId: "counts",
+            outputAssay: { id: "gatelab_compensated", label: "gatelab_compensated", role: "compensated", coordinateSpace: "linear", revision: 1, encoding: "channel-major-float32-le" },
+            targetSampleIds: "sample-0", activeSampleIds: "sample-0", appliedAt: "2026-12-15T00:00:00.000Z",
+          },
+          targets: { sampleId: "sample-0", eventCount: 2, assayUrl: "session/compensated" },
+          ...(notes === undefined ? {} : { notes }),
+        },
+      });
+      return pending;
+    };
+    const note = "counts has no stated role, and metadata(sce)$spillover holds a matrix: its values may already be compensated.";
+    expect((await apply(note)).notes).toEqual([note]);
+    expect((await apply([note, "", 3, "Second note."])).notes).toEqual([note, "Second note."]);
+    expect((await apply(undefined)).notes).toBeUndefined();
+    expect((await apply([])).notes).toBeUndefined();
   });
 });

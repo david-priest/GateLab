@@ -6,6 +6,8 @@ import { transformChannel } from "./transforms";
 import { decodeFloat32Base64 } from "./encode";
 import { includePlotGatesInAxisRange } from "./axisRange";
 import { ARIA_SMALL } from "../testFixtures";
+import { getGateMask } from "./gates";
+import type { Gate } from "./models";
 
 
 function loadArrayBuffer(path: string): ArrayBuffer {
@@ -196,6 +198,35 @@ describe("Sample — CyTOF, display gating space", () => {
     expect(cd3[3]).toBeCloseTo(Math.asinh(500 / 5), 6);
     const time = s.displayColumn(0);
     expect(Array.from(time)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("decides the raw CyTOF channels by $PnN, whatever their $PnS key (T-D2)", () => {
+    const labelled: FcsFile = {
+      ...cytof,
+      channels: [
+        { index: 0, name: "Time", marker: "acq_time", bits: 32, range: 1 },
+        { index: 1, name: "Ce140Di", marker: "Time", bits: 32, range: 1 },
+        { index: 2, name: "Nd144Di", marker: "CD19", bits: 32, range: 1 },
+        { index: 3, name: "Event_length", marker: "length", bits: 32, range: 1 },
+      ],
+    };
+    const local = new Sample(labelled);
+    expect(local.channels.map((c) => c.key)).toEqual(["acq_time", "Time", "CD19", "length"]);
+    for (const [key, idx] of [["acq_time", 0], ["length", 3]] as const) {
+      expect(local.transformSpec(key)).toEqual({ kind: "identity" });
+      expect(Array.from(local.displayColumn(idx))).toEqual(Array.from(labelled.columns[idx]));
+      expect(Array.from(local.gatingColumn(idx))).toEqual(Array.from(labelled.columns[idx]));
+    }
+    // A metal whose $PnS reads "Time" is still a metal.
+    expect(local.transformSpec("Time")).toEqual({ kind: "asinh", cofactor: 5 });
+    expect(local.displayColumn(1)[3]).toBeCloseTo(Math.asinh(500 / 5), 6);
+    // A legacy gate on the labelled Time axis is counted on the stored values, as drawn.
+    const gate = {
+      gate_id: "early", name: "early", gate_type: "rectangle", x_channel: "acq_time", y_channel: "length",
+      vertices: [[2, 0], [4, 0], [4, 20], [2, 20]], bounds: "closed", color: "#377eb8", label_offset: null, space: "display",
+    } as Gate;
+    const mask = getGateMask(gate, local.gateAssayData().forGate(gate));
+    expect(Array.from(mask)).toEqual([0, 1, 1, 1, 0]);
   });
 
   it("restores a non-default CyTOF cofactor and rebuilds display/gating columns", () => {

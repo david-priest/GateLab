@@ -20,8 +20,9 @@ describe("matrix replaced after an instrument-mode round trip", () => {
     const s = new Sample(flowFile());
     s.setCompensation(true); // APC-A = 190, 760 under the file's matrix
     s.setInstrumentMode("cytof"); // layer goes stale and inactive, but stays installed
-    s.setInstrumentMode("auto"); // flow again: compensation shows as off
-    expect(s.compensationEnabled).toBe(false);
+    s.setInstrumentMode("auto"); // flow again: compensated again with the same layer (CI-1)
+    expect(s.compensationEnabled).toBe(true);
+    expect(Array.from(s.rawColumnData(s.index("APC-A")!))).toEqual([190, 760]);
     s.installExternalSpillover(M2, "M2", { replaceEmbedded: true });
     s.setCompensation(true);
 

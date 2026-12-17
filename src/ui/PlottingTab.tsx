@@ -38,7 +38,7 @@ import { BASE_PROPORTIONS_SETTINGS, consistentPlotType, DEFAULT_RIDGELINE_STYLE,
 import { buildCellValuesModel } from "../engine/cellValuesModel";
 import { CellValuesChart, cellChartAxis, cellPlotType, splitsViolins, type CellChannelPart } from "./CellValuesChart";
 import { sharesValueAxis, valueAxisOptions } from "./chart/valueAxis";
-import { comparisonDescription, comparisonPaired, importedChartTests, importedRowsDrawn, pairsAdjustedOver, type ChartChange } from "./chart/chartComparisons";
+import { comparisonDescription, comparisonPaired, importedRowsDrawn, pairsAdjustedOver, type ChartChange } from "./chart/chartComparisons";
 import { isCompositionChart } from "./chart/compositionChart";
 import { columnValueOrder } from "../engine/levelOrder";
 import { perUnitProps } from "../engine/proportions";
@@ -59,7 +59,7 @@ import { useEveryPageMenu } from "./layoutHandoff/useEveryPageMenu";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import type { MenuEntry } from "./MenuButton";
 import { chartShelfAllowed, chartShelves, placeChartDimension, type ChartDimension, type ChartShelf } from "./plottingShelves";
-import { changeFromBaseline, composeProportionsChartSvg, divisionWithinName, log2RatioLeftOut, proportionPanelTests, ProportionsChart, proportionTestPanels, proportionsFactorTitle, proportionsValueTitle } from "./ProportionsChart";
+import { changeFromBaseline, composeProportionsChartSvg, divisionWithinName, log2RatioLeftOut, placedImportedTests, proportionPanelTests, ProportionsChart, proportionsFactorTitle, proportionsValueTitle } from "./ProportionsChart";
 
 // The chart moved to ProportionsChart.tsx and its label format to chart/chartFormat.ts; their
 // names stay exported from here, where other files and tests import them.
@@ -901,11 +901,11 @@ export function PlottingTab({
       ? new Set(changeFromBaseline(perUnitProps(model.perSample, model.catLevels.length), { group: changeBaseline, kind: changeKind ?? "difference" }).map((unit) => unit.group))
       : null;
     const groups = changed ? chartGroups.filter((group) => changed.has(group)) : chartGroups;
-    // A line chart's reference groups take no part in its tests, as in the chart. The panels hold
-    // the units' shares, not their changes, so which facet holds a row where a facet has no
-    // baseline is left as it was.
+    // A line chart's reference groups take no part in its tests, as in the chart. The rows are placed
+    // on the values the chart draws (with a change, the units' changes), as the chart and the table place them.
     const untested = plotType === "lines" && referenceGroups.length ? { untested: referenceGroups } : {};
-    const placed = importedChartTests(proportionTestPanels(model, facets, groups, proportionValue, { imported: { tests: importedTests }, ...untested }), importedTests);
+    const change: ChartChange | null = changeBaseline ? { group: changeBaseline, kind: changeKind ?? "difference" } : null;
+    const placed = placedImportedTests(model, facets, groups, proportionValue, { imported: { tests: importedTests }, change, ...untested });
     return { drawn: importedRowsDrawn(placed.tests.values(), comparisonsShow), severalFacets: placed.severalFacets };
   }, [importedTests, proportionChart, model, facetLevels, chartGroups, proportionValue, comparisonsShow, changeBaseline, changeKind, plotType, referenceGroups]);
   const takeTestsTable = (read: ReadTestsTable, groups?: [string, string]) => {

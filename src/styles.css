@@ -203,6 +203,11 @@ input[type="number"]::-webkit-outer-spin-button {
   border-left: 1px solid var(--line); color: var(--muted); font-size: var(--gl-font-size-caption);
   font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
 }
+/* Beside Assay: the drawn assay is not compensated while the object holds one that is. */
+.gl-header-assay-note {
+  flex: 0 1 auto; min-width: 8em; color: var(--muted); font-size: var(--gl-font-size-caption);
+  white-space: normal;
+}
 /* A choice of two or three, all shown: Original | Compensated in the header. */
 .gl-segmented {
   display: inline-flex; flex: none; align-items: stretch; height: var(--gl-control-height-compact);
@@ -2978,9 +2983,113 @@ details[open] > .gl-fold-summary .gl-icon-chevron { transform: rotate(90deg); }
 .gl-modal-note { color: var(--muted); font-size: var(--gl-font-size-caption); margin: 4px 0 12px; }
 .gl-modal-warning { color: #7a3e00; background: #fff4df; border: 1px solid #e9bd72; border-radius: 4px; font-size: var(--gl-font-size-secondary); line-height: 1.4; margin: 4px 0 12px; padding: 8px 10px; }
 .gl-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+/* Refine gates: the gates by plane with what each would hold, beside the planes drawn before and after. */
+.gl-modal.gl-refine-modal { width: min(1120px, calc(100vw - 32px)); max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.gl-refine-body { display: flex; gap: 14px; align-items: stretch; flex: 1 1 auto; min-height: 160px; margin-bottom: 10px; }
+.gl-refine-gates { flex: 1 1 auto; min-width: 0; overflow: auto; }
+.gl-refine-table { width: 100%; border-collapse: collapse; font-size: var(--gl-font-size-secondary); }
+.gl-refine-table th, .gl-refine-table td { text-align: left; padding: 3px 10px 3px 0; white-space: nowrap; }
+.gl-refine-table thead th { color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+.gl-refine-table label { display: inline-flex; align-items: center; gap: 6px; }
+.gl-refine-group-row th { padding-top: 10px; font-weight: 600; }
+.gl-refine-plane-row th { padding-top: 4px; padding-left: 12px; font-weight: 500; }
+.gl-refine-group-row .gl-refine-muted, .gl-refine-plane-row .gl-refine-muted { font-weight: 400; }
+.gl-refine-gate-row td:first-child { padding-left: 30px; }
+.gl-refine-swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.gl-refine-off, .gl-refine-muted { color: var(--muted); }
+.gl-refine-overlap { color: #b35c00; }
+.gl-refine-planes { flex: none; display: flex; flex-direction: column; gap: 8px; overflow: auto; padding-right: 4px; }
+.gl-refine-replay { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 46px; max-width: 268px; font-size: 12px; }
+/* Refine gates' Start, status bar and Cancel: the run goes to a worker. */
+.gl-refine-run { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; }
+.gl-refine-run-text { color: var(--muted); }
+.gl-refine-run-text.is-failed { color: #d4002a; }
+.gl-refine-run-bar { width: 140px; height: 6px; }
+.gl-refine-plane { margin: 0; color: var(--muted); }
+.gl-refine-plane canvas { display: block; background: var(--bg); }
+.gl-refine-plane figcaption { font-size: var(--gl-font-size-caption); margin-top: 0; max-width: 268px; text-align: center; }
+.gl-refine-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 6px; }
+.gl-refine-setting { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--gl-font-size-secondary); }
+.gl-refine-setting input { width: 64px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; font-size: var(--gl-font-size-secondary); }
+.gl-apply-to-tree { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 6px; color: var(--muted); font-size: var(--gl-font-size-secondary); }
+.gl-apply-to-tree label { display: inline-flex; align-items: center; gap: 4px; }
+.gl-apply-to-tree-name { width: 200px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; font-size: var(--gl-font-size-secondary); }
+.gl-refine-modal .gl-modal-actions { flex-wrap: wrap; }
+.gl-barcode-import-target { display: flex; justify-content: flex-end; margin-top: 8px; }
+.gl-barcode-import-target .gl-apply-to-tree { margin-bottom: 0; }
+/* The barcode import's offer, under its result line: the button wraps its text in a narrow pane. */
+.gl-refine-offer .gl-mini-btn { max-width: 100%; white-space: normal; text-align: left; }
+@media (max-width: 900px) {
+  .gl-refine-body { flex-direction: column; overflow: auto; }
+  .gl-refine-planes { flex-direction: row; flex-wrap: wrap; overflow: visible; }
+}
 .gl-modal-preview { border: 1px solid var(--line); border-radius: 4px; background: var(--bg); font-size: var(--gl-font-size-secondary); margin: 0 0 12px; max-height: 220px; overflow-y: auto; padding: 6px 10px; }
 .gl-modal-preview-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .gl-modal-preview-list small { color: var(--muted); }
+/* Import hierarchy (BarcodeSchemeImportModal): four tabs, Scheme, QC builder, Planes and Review,
+   the body scrolling between the tabs and the buttons, which stay at the bottom on every tab. */
+.gl-modal.gl-barcode-import {
+  display: flex; flex-direction: column; width: min(1000px, calc(100vw - 32px)); max-height: 90vh;
+}
+.gl-barcode-import > * { flex: none; }
+.gl-barcode-import-summary { margin-bottom: 8px; overflow-wrap: anywhere; }
+.gl-barcode-import-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); }
+.gl-barcode-import-tabs > button {
+  display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; margin-bottom: -1px;
+  border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: none;
+  color: var(--muted); font-size: var(--gl-font-size-body); cursor: default;
+}
+.gl-barcode-import-tabs > button.is-selected { border-color: var(--line); background: var(--bg); color: var(--text); font-weight: 600; }
+.gl-barcode-import-tabs > button:hover:not(.is-selected) { color: var(--text); }
+.gl-barcode-import-step { color: var(--gl-color-text-tertiary); font-weight: 400; }
+.gl-barcode-import-badge {
+  padding: 0 6px; border-radius: 8px; background: var(--gl-color-hover); color: var(--muted);
+  font-size: var(--gl-font-size-caption); font-weight: 400; font-variant-numeric: tabular-nums;
+}
+.gl-barcode-import-badge.is-warning { background: #fff4df; color: #7a3e00; }
+.gl-modal > .gl-barcode-import-body { flex: 1 1 auto; min-height: min(420px, 50vh); overflow: auto; padding: 12px 2px 4px; }
+.gl-barcode-template-choice { flex-wrap: wrap; height: auto; min-height: var(--gl-control-height-compact); align-self: flex-start; max-width: 100%; }
+.gl-barcode-import-actions { flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; }
+.gl-barcode-import-why { flex: 1 1 200px; min-width: 0; color: var(--muted); font-size: var(--gl-font-size-caption); text-align: right; }
+.gl-qc-builder-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 10px;
+  background: var(--gl-color-hover); border-radius: 6px; font-size: var(--gl-font-size-secondary); margin-bottom: 6px;
+}
+.gl-qc-builder-create { display: flex; gap: 6px; align-items: baseline; flex: 1 1 260px; }
+.gl-qc-builder-inline { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.gl-qc-builder-inline input, .gl-qc-builder-inline select, .gl-qc-builder-table input[type=number] {
+  background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px;
+  padding: 3px 6px; font-size: var(--gl-font-size-body);
+}
+.gl-qc-builder-table input[type=number] { width: 54px; }
+.gl-qc-builder-table input.is-invalid { border-color: var(--gl-color-danger); }
+.gl-qc-builder-total { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin: 6px 0; font-size: var(--gl-font-size-secondary); font-variant-numeric: tabular-nums; text-align: right; }
+.gl-qc-builder-meter { width: min(240px, 100%); height: 8px; border-radius: 4px; background: var(--gl-color-divider); overflow: hidden; }
+.gl-qc-builder-meter > i { display: block; height: 100%; background: #2e7d4f; }
+.gl-qc-builder-scroll { overflow-x: auto; }
+.gl-qc-builder-table { border-collapse: collapse; width: 100%; font-size: var(--gl-font-size-secondary); }
+.gl-qc-builder-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: var(--gl-font-size-caption); padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: bottom; white-space: normal; min-width: 0; }
+.gl-qc-builder-table th.is-num { text-align: right; }
+.gl-qc-builder-table td { padding: 3px 5px; border-bottom: 1px solid var(--gl-color-divider); vertical-align: middle; white-space: nowrap; }
+.gl-qc-builder-table .is-num { text-align: right; font-variant-numeric: tabular-nums; }
+.gl-qc-builder-pop td { background: var(--panel); font-weight: 600; padding-top: 6px; }
+.gl-qc-builder-shape { color: var(--muted); }
+.gl-qc-tails { height: 22px; }
+.gl-qc-tag { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: var(--gl-font-size-caption); white-space: nowrap; }
+.gl-qc-tag.is-fit { background: #e5f4ea; color: #2e7d4f; }
+.gl-qc-tag.is-template { background: var(--gl-color-hover); color: var(--muted); }
+.gl-qc-tag.is-reuse { background: #fff4df; color: #7a3e00; }
+.gl-qc-tag.is-line { background: var(--gl-color-selected); color: var(--gl-color-accent); }
+.gl-qc-band { display: block; }
+.gl-qc-band-fill { fill: #e5f4ea; }
+.gl-qc-band-edge { stroke: #2e7d4f; stroke-width: 1; }
+.gl-qc-band.is-reused .gl-qc-band-fill, .gl-qc-band.is-line .gl-qc-band-fill { fill: #fff4df; }
+.gl-qc-band.is-reused .gl-qc-band-edge, .gl-qc-band.is-line .gl-qc-band-edge { stroke: #b26a00; }
+.gl-qc-band.is-template .gl-qc-band-fill { fill: var(--gl-color-hover); }
+.gl-qc-band.is-template .gl-qc-band-edge { stroke: var(--gl-color-text-tertiary); }
+.gl-qc-band-dots { stroke: #6b7280; stroke-width: 1.3; stroke-linecap: round; opacity: 0.6; }
+.gl-qc-builder-callout { margin: 8px 0 0; padding: 7px 10px; border-left: 3px solid #b26a00; background: #fff4df; border-radius: 4px; color: #4a2a00; font-size: var(--gl-font-size-secondary); }
+.gl-qc-fit-instead { margin-left: 4px; }
 .gl-modal-history { width: min(540px, calc(100vw - 32px)); }
 .gl-modal-history-list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); padding: 4px; margin-bottom: 12px; }
 .gl-modal-history-list label { display: grid; grid-template-columns: auto 96px 1fr; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 3px; font-size: var(--gl-font-size-secondary); cursor: default; }
@@ -5227,3 +5336,13 @@ body.gl-row-resizing, body.gl-row-resizing * { cursor: row-resize !important; us
 .gl-comp-floor-plot figcaption i.is-point {
   width: 7px; height: 7px; border: 1.4px solid #1b2027; border-radius: 50%; background: #fff;
 }
+
+/* Import hierarchy: what the file declares, read-only, above the settings (2026-12-16). */
+.gl-barcode-import-file { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; }
+.gl-barcode-import-file .gl-modal-note { margin: 2px 0; }
+.gl-barcode-import-planes { margin: 2px 0 0 18px; padding: 0; columns: 2; column-gap: 24px; }
+.gl-barcode-import-review { margin-top: 8px; }
+.gl-import-below-zero input { width: 6em; }
+
+/* The Populations header's "Tree:" before the current tree's name. */
+.gl-pane-tree-label { font-size: var(--gl-font-size-secondary, 11px); color: var(--muted); white-space: nowrap; margin-right: -2px; }

@@ -6,7 +6,8 @@
 // it, and which tree is current; the actions act on the selected row.
 
 import { useState } from "react";
-import { currentHierarchyId, duplicateHierarchyFamily, type Action, type CoreState } from "../store";
+import { currentHierarchyId, duplicateHierarchyFamily, type CoreState } from "../store";
+import type { PlainAction } from "../gating/gatingFor";
 import {
   emptyHierarchyTree, isCopyRef, newHierarchyId, storeHierarchy, uniqueHierarchyName, type StoredHierarchy,
 } from "../engine/hierarchies";
@@ -58,7 +59,7 @@ export function treeRows(state: CoreState, fileIds: readonly string[]): TreeRow[
 
 export function TreeManager({ state, dispatch, fileIds, transferBlocked, onExport, onImport, onClose }: {
   state: CoreState;
-  dispatch: (action: Action) => void;
+  dispatch: (action: PlainAction) => void;
   /** The loaded files, for the tailored count. */
   fileIds: readonly string[];
   /** Why Export and Import cannot run now (they read the viewed file's channels); null when they can. */

@@ -116,6 +116,8 @@ interface GateLabShinyCompensationApplyResult {
   targets:
     | readonly GateLabShinyAppliedAssayTarget[]
     | GateLabShinyAppliedAssayTarget;
+  /** GateLabHostCompensationApplyResult.notes; Shiny sends one note as a string. */
+  notes?: readonly string[] | string;
 }
 
 interface GateLabShinyHostResponse {
@@ -204,6 +206,12 @@ function resourceKey(datasetId: string, sampleId: string): string {
 
 function hostStringArray(value: readonly string[] | string): string[] {
   return typeof value === "string" ? [value] : Array.from(value);
+}
+
+/** The host's notes: the strings sent, one or several, without blank ones; anything else is not a note. */
+function hostNotes(value: unknown): string[] {
+  const values: unknown[] = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+  return values.filter((note): note is string => typeof note === "string" && note.trim() !== "");
 }
 
 function hostObjectArray<T>(value: readonly T[] | T): T[] {
@@ -518,7 +526,8 @@ export function createShinySceHost(
       eventCount: target.eventCount,
       assayPayload: await fetchBinary(fetchImpl, target.assayUrl, signal),
     })));
-    return { application, targets };
+    const notes = hostNotes(raw.notes);
+    return { application, targets, ...(notes.length > 0 ? { notes } : {}) };
   };
 
   const storedRawApplication = async (
@@ -628,6 +637,12 @@ export function createShinySceHost(
     async readStoredApplication(datasetId, profileId, signal) {
       const raw = await storedRawApplication(datasetId, profileId);
       return raw ? materializeApplication(raw, signal) : null;
+    },
+    async readStoredApplicationSource(datasetId, profileId) {
+      const raw = await storedRawApplication(datasetId, profileId);
+      return raw
+        ? { sourceAssayId: raw.application.sourceAssayId, outputAssayId: raw.application.outputAssay.id }
+        : null;
     },
   };
 
