@@ -33,6 +33,14 @@ export interface BarcodePlaneShapes {
   states: Record<BarcodeStateKey, Vertex[]>;
 }
 
+/**
+ * Which tails of the sample's events a fitted QC gate cuts (David, 2026-12-15). "both": the
+ * central share, half the rest below the gate and half above (qcCentralRange). "low": every
+ * event left out lies below the gate, and the upper edge spans the sample's values as a full axis
+ * does. "high" mirrors it.
+ */
+export type QcFitTails = "both" | "low" | "high";
+
 /** How a QC gate's axis is transformed: identity (raw values) or arcsinh with the sample's cofactor. */
 export type QcAxisTransform = "identity" | "asinh";
 
@@ -60,6 +68,27 @@ export interface QcGateTemplate {
   xFull?: boolean;
   /** The same on the y axis: a hand-written "y full" (see GateDeclaration). */
   yFull?: boolean;
+  /**
+   * Fit the y thresholds to the loaded sample on import (BarcodeBuildOptions.qcFit): the lower
+   * edge at the event with as many of the sample's events below it as the upper edge has above
+   * it, together (1 - coverage) of the events. Set only on the built-in default's
+   * Gaussian-parameter gates (David, 2026-12-15); a gate learned from a workspace, written on a
+   * "# gate:" line or reused from the workspace keeps its own thresholds. The vertices are the
+   * fallback, for a file with too few finite events on the channel.
+   *
+   * `false`, as the import dialog's "Save QC settings in template…" writes it for a gate whose
+   * fit was turned off, keeps the template's thresholds and still offers the fit in the dialog;
+   * absent, the gate is not offered for fitting.
+   */
+  yFit?: boolean;
+  /**
+   * The share of the sample's events this gate holds when fitted, overriding the import's
+   * coverage (BarcodeBuildOptions.qcFit.coverage) for this gate alone. Written by the import
+   * dialog's "Save QC settings in template…"; absent in every template before 2026-12-15.
+   */
+  yFitCoverage?: number;
+  /** Which tails a fitted gate cuts (QcFitTails); absent, both. */
+  yFitTails?: QcFitTails;
   /** A rectangle's edge rule; absent = closed, as every template rectangle was (models.ts). */
   bounds?: RectangleBounds;
 }
@@ -101,16 +130,27 @@ export interface BarcodeTemplate {
 
 const RAW_RECT = (yLo: number, yHi: number): Vertex[] => [[0, yLo], [1, yLo], [1, yHi], [0, yHi]];
 
-/** The source run's QC chain. Time-axis rectangles are stretched to the sample's Time range on import. */
+/**
+ * The share of a file's events each fitted QC gate holds on its y parameter, unless the import
+ * dialog sets another: the central 95%, 2.5% of the events below the gate and 2.5% above
+ * (David, 2026-12-15: "fit the upper and lower thresh to the data eg 95% of the data").
+ */
+export const DEFAULT_QC_FIT_COVERAGE = 0.95;
+
+/**
+ * The source run's QC chain. Time-axis rectangles are stretched to the sample's Time range on
+ * import, and the y thresholds of the five Gaussian-parameter gates are fitted to the sample's
+ * own events (yFit); the thresholds written here, the source run's, are the fallback.
+ */
 export const DEFAULT_QC_CHAIN: QcPopulationTemplate[] = [
   {
     name: "Cells",
     gates: [
-      { name: "AmplitudeGate", x: "Time", y: "Amplitude", gate_type: "rectangle", space: "raw", xFull: true, vertices: RAW_RECT(13.595, 1254.272) },
-      { name: "CenterGate", x: "Time", y: "Center", gate_type: "rectangle", space: "raw", xFull: true, vertices: RAW_RECT(321.283, 615.828) },
-      { name: "OffsetGate", x: "Time", y: "Offset", gate_type: "rectangle", space: "raw", xFull: true, vertices: RAW_RECT(-0.647, 13.344) },
-      { name: "ResidualGate", x: "Time", y: "Residual", gate_type: "rectangle", space: "raw", xFull: true, vertices: RAW_RECT(23.116, 178.316) },
-      { name: "WidthGate", x: "Time", y: "Width", gate_type: "rectangle", space: "raw", xFull: true, vertices: RAW_RECT(110.794, 797.945) },
+      { name: "AmplitudeGate", x: "Time", y: "Amplitude", gate_type: "rectangle", space: "raw", xFull: true, yFit: true, vertices: RAW_RECT(13.595, 1254.272) },
+      { name: "CenterGate", x: "Time", y: "Center", gate_type: "rectangle", space: "raw", xFull: true, yFit: true, vertices: RAW_RECT(321.283, 615.828) },
+      { name: "OffsetGate", x: "Time", y: "Offset", gate_type: "rectangle", space: "raw", xFull: true, yFit: true, vertices: RAW_RECT(-0.647, 13.344) },
+      { name: "ResidualGate", x: "Time", y: "Residual", gate_type: "rectangle", space: "raw", xFull: true, yFit: true, vertices: RAW_RECT(23.116, 178.316) },
+      { name: "WidthGate", x: "Time", y: "Width", gate_type: "rectangle", space: "raw", xFull: true, yFit: true, vertices: RAW_RECT(110.794, 797.945) },
       {
         name: "SingletsGate", x: "Event_length", y: "DNA", gate_type: "rectangle", space: "display",
         transforms: { x: "identity", y: "asinh" },
@@ -137,6 +177,52 @@ export const DEFAULT_QC_CHAIN: QcPopulationTemplate[] = [
   },
 ];
 
+/**
+ * How far below zero (arcsinh units) the default template sets the edges of its gates that lie
+ * along an axis: the double negative's bottom and left side, the bottom of "+-" and the left side
+ * of "-+". Zero counts sit at exactly 0, so the edge needs to lie only plainly below it (David,
+ * 2026-12-16: 0.2, about -1 count at cofactor 5; it was 0.4, and 0.5 for the double negative's
+ * left side). The import's "Below zero" field sets it for the gates an import creates.
+ */
+export const BARCODE_BELOW_ZERO = 0.2;
+
+/** The default template's states, their edges along the axes `belowZero` below zero. */
+function defaultBarcodeStates(belowZero: number): Record<BarcodeStateKey, Vertex[]> {
+  const z = -belowZero;
+  return {
+    "--": [[z, z], [1.5, z], [1.5, 1.0], [1.0, 1.5], [z, 1.5]],
+    "+-": [[1.8, z], [6.2, z], [6.2, 2.2], [3.4, 1.7], [1.8, 0.2]],
+    "-+": [[z, 1.8], [0.2, 1.8], [1.7, 3.4], [2.2, 6.2], [z, 6.2]],
+    "++": [[1.5, 2.3], [2.3, 1.5], [6.0, 4.0], [6.0, 6.0], [4.0, 6.0]],
+  };
+}
+
+/**
+ * The states with every edge that lies along an axis set `belowZero` below zero: each vertex
+ * coordinate below zero on a channel the state is negative for ("--" on both, "+-" on y, "-+" on
+ * x). Coordinates at or above zero are left as they are.
+ */
+export function statesWithBelowZero(states: Record<BarcodeStateKey, Vertex[]>, belowZero: number): Record<BarcodeStateKey, Vertex[]> {
+  const set = (key: BarcodeStateKey): Vertex[] => states[key].map(([x, y]) => [
+    key[0] === "-" && x < 0 ? -belowZero : x,
+    key[1] === "-" && y < 0 ? -belowZero : y,
+  ]);
+  return { "--": set("--"), "+-": set("+-"), "-+": set("-+"), "++": set("++") };
+}
+
+/** The template with the edges along the axes of its states, and of each plane's own states, `belowZero` below zero. */
+export function templateWithBelowZero(template: BarcodeTemplate, belowZero: number): BarcodeTemplate {
+  const planes: BarcodeTemplate["planes"] = {};
+  for (const [key, plane] of Object.entries(template.planes ?? {})) planes[key] = { ...plane, states: statesWithBelowZero(plane.states, belowZero) };
+  return { ...template, states: statesWithBelowZero(template.states, belowZero), planes };
+}
+
+/** How far below zero the template's double negative reaches: what its "Below zero" is, as it is. */
+export function templateBelowZero(template: BarcodeTemplate): number {
+  const deepest = Math.min(0, ...template.states["--"].flat());
+  return Number((-deepest).toFixed(3));
+}
+
 /** Mean of the source run's planes, rounded to 0.1 arcsinh units; every polygon has 7 vertices. */
 export const DEFAULT_BARCODE_TEMPLATE: BarcodeTemplate = {
   format: "gatelab-barcode-template",
@@ -147,12 +233,7 @@ export const DEFAULT_BARCODE_TEMPLATE: BarcodeTemplate = {
   displayRange: [-0.6, 8.5],
   // Five vertices each: the same extents as the seven-vertex shapes they replace, with each
   // curved side drawn as one chord, which is as many handles as a user wants to move.
-  states: {
-    "--": [[-0.5, -0.4], [1.5, -0.4], [1.5, 1.0], [1.0, 1.5], [-0.5, 1.5]],
-    "+-": [[1.8, -0.4], [6.2, -0.4], [6.2, 2.2], [3.4, 1.7], [1.8, 0.2]],
-    "-+": [[-0.4, 1.8], [0.2, 1.8], [1.7, 3.4], [2.2, 6.2], [-0.4, 6.2]],
-    "++": [[1.5, 2.3], [2.3, 1.5], [6.0, 4.0], [6.0, 6.0], [4.0, 6.0]],
-  },
+  states: defaultBarcodeStates(BARCODE_BELOW_ZERO),
   planes: {},
   qc: DEFAULT_QC_CHAIN,
   source: "GateLab default (a lab CyTOF barcoding run, 2026-08: its QC chain, three planes averaged)",

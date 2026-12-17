@@ -32,6 +32,7 @@ import { isUnbounded, type Gate, type Population, type PopulationMap, type Trans
 import { ellipseBoundary } from "./ellipse";
 import { transformFromSpec } from "./sample";
 import { chorusDisplayFromKeywords, chorusAxisSpec } from "./chorusExperiment";
+import { gateRefused, gateWritten, unhandledGate, type GateRefusal, type GateResult } from "./gateExportResult";
 
 export interface ChorusExportChannel {
   /** GateLab's channel key, what a gate's x_channel / y_channel names. */
@@ -49,6 +50,14 @@ export interface ChorusExportInput {
   gates: Record<string, Gate>;
   populations: PopulationMap;
   root_population_id: string;
+  /**
+   * How the file the tree is viewed on reads an axis that a gate not in raw space records no
+   * transform for (sample.ts gatingDataFor: its gating column): identity on flow, the file's
+   * arcsinh on mass cytometry, where such a gate's vertices are arcsinh values (a legacy CyTOF
+   * gate). Without it, a gate in display space with an axis of no recorded transform is left out,
+   * named, rather than written as if its vertices were raw (T-D4).
+   */
+  unrecordedTransform?: (channel: string) => TransformSpec;
 }
 
 export interface ChorusExportResult {
@@ -57,6 +66,8 @@ export interface ChorusExportResult {
   written: number;
   /** Populations left out, each with why. */
   skipped: { name: string; why: string }[];
+  /** The gates among them left out for their gate, not their references, with the warning that says so. */
+  gateRefusals: GateRefusal[];
   warnings: string[];
 }
 
@@ -137,14 +148,36 @@ function parameterFor(
   return p;
 }
 
-/** The raw vertices Chorus holds for a GateLab gate, in the gate's own order. */
+/**
+ * The gate with a transform recorded on each axis it is read in a display transform on and records
+ * none for, so its vertices go back to raw values through it; or why it cannot be written. Axes
+ * the file reads raw stay as they are, so a flow gate is written as before.
+ */
+function withRecordedTransforms(gate: Gate, axes: [string, string], unrecorded: ((channel: string) => TransformSpec) | undefined): Gate | string {
+  if (gate.space === "raw") return gate;
+  const missing = [...new Set(axes)].filter((channel) => !gate.transforms?.[channel]);
+  if (missing.length === 0) return gate;
+  if (!unrecorded) {
+    return gate.space === "display"
+      ? `its gate "${gate.name}" is in display space and records no transform for ${missing.join(" or ")}, so its raw vertices are not known`
+      : gate;
+  }
+  const specs = missing.map((channel) => [channel, unrecorded(channel)] as const);
+  if (specs.every(([, spec]) => spec.kind === "identity")) return gate;
+  return { ...gate, space: "display", transforms: { ...gate.transforms, ...Object.fromEntries(specs) } } as Gate;
+}
+
+/**
+ * The raw vertices Chorus holds for a GateLab gate, in the gate's own order (a quadrant's four
+ * regions Q1 to Q4), or the reason it has none; the export names the population it leaves out.
+ */
 function rawVertices(
   gate: Gate,
   axes: [string, string],
   chorusSpecs: [TransformSpec | null, TransformSpec | null],
   windows: [[number, number], [number, number]],
   warn: (msg: string) => void,
-): { x: number; y: number }[][] | null {
+): GateResult<{ x: number; y: number }[][]> {
   const toRaw = (point: [number, number]): [number, number] => {
     if (gate.space !== "display" || !gate.transforms) return point;
     const tx = gate.transforms[axes[0]], ty = gate.transforms[axes[1]];
@@ -227,14 +260,14 @@ function rawVertices(
       const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
       // Axis-aligned under monotone axes: the corners alone describe it exactly.
-      return [[{ x: num(x0), y: num(y0) }, { x: num(x1), y: num(y0) }, { x: num(x1), y: num(y1) }, { x: num(x0), y: num(y1) }]];
+      return gateWritten([[{ x: num(x0), y: num(y0) }, { x: num(x1), y: num(y0) }, { x: num(x1), y: num(y1) }, { x: num(x0), y: num(y1) }]]);
     }
     case "polygon":
-      return [gate.space === "display" ? displayOutline(gate.vertices) : outline(gate.vertices)];
+      return gateWritten([gate.space === "display" ? displayOutline(gate.vertices) : outline(gate.vertices)]);
     case "ellipse": {
       const boundary = ellipseBoundary(gate, 64).map(toRaw);
       warn(`"${gate.name}" is an ellipse, which Chorus does not draw; it is written as a 64-sided polygon on its outline.`);
-      return [boundary.map(([x, y]) => ({ x: num(x), y: num(y) }))];
+      return gateWritten([boundary.map(([x, y]) => ({ x: num(x), y: num(y) }))]);
     }
     case "quadrant": {
       const [cx, cy] = toRaw(gate.center);
@@ -243,7 +276,13 @@ function rawVertices(
       if (gate.arms) warn(`"${gate.name}" is a spider quadrant; it is written as a crosshair at its centre over the whole axis window, as Chorus draws.`);
       const rect = (x0: number, x1: number, y0: number, y1: number) => [{ x: num(x0), y: num(y0) }, { x: num(x1), y: num(y0) }, { x: num(x1), y: num(y1) }, { x: num(x0), y: num(y1) }];
       // Q1 = x- y+, Q2 = x+ y+, Q3 = x+ y-, Q4 = x- y-, GateLab's order; bounded by the axis window.
-      return [rect(xlo, cx, cy, yhi), rect(cx, xhi, cy, yhi), rect(cx, xhi, ylo, cy), rect(xlo, cx, ylo, cy)];
+      return gateWritten([rect(xlo, cx, cy, yhi), rect(cx, xhi, cy, yhi), rect(cx, xhi, ylo, cy), rect(xlo, cx, ylo, cy)]);
+    }
+    default: {
+      // A kind no case handles (read from a file); the export says so as it leaves its population out.
+      unhandledGate(gate);
+      const unknown: { gate_id: string; name: string } = gate;
+      return gateRefused(unknown, "kind", null);
     }
   }
 }
@@ -252,6 +291,7 @@ export function exportChorusExperiment(input: ChorusExportInput): ChorusExportRe
   const warnings: string[] = [];
   const warn = (msg: string) => { if (!warnings.includes(msg)) warnings.push(msg); };
   const skipped: { name: string; why: string }[] = [];
+  const gateRefusals: GateRefusal[] = [];
   let files: Record<string, Uint8Array>;
   try { files = unzipSync(input.source); } catch { throw new Error("The source is not a FACSChorus experiment file (.cef): it is not a zip archive."); }
   const expBytes = files["experiment.json"];
@@ -321,22 +361,34 @@ export function exportChorusExperiment(input: ChorusExportInput): ChorusExportRe
       : pop.gate_logic === "or" ? "it is an OR of gates, which Chorus has no form for"
       : included.length !== 1 ? `it is the AND of ${included.length} gates, where Chorus draws one gate per population`
       : null;
-    const gate = why ? null : input.gates[included[0].gate_id];
-    if (why || !gate) {
-      skipped.push({ name: pop.name, why: why ?? "its gate is missing" });
+    const drawn = why ? null : input.gates[included[0].gate_id];
+    /** A population left out for its gate: the gate's refusal carries the warning the export gives. */
+    const refuse = (refusal: GateRefusal, why: string): void => {
+      skipped.push({ name: pop.name, why });
+      gateRefusals.push({ ...refusal, message: `"${pop.name}" was left out with everything beneath it: ${why}.` });
+    };
+    if (why) {
+      skipped.push({ name: pop.name, why });
       return;
     }
-    const axes: [string, string] = [gate.x_channel, gate.y_channel];
+    if (!drawn) {
+      refuse(gateRefused({ gate_id: included[0].gate_id, name: included[0].gate_id }, "no-gate", null).refused, "its gate is missing");
+      return;
+    }
+    const axes: [string, string] = [drawn.x_channel, drawn.y_channel];
+    const gate = withRecordedTransforms(drawn, axes, input.unrecordedTransform);
+    if (typeof gate === "string") { refuse(gateRefused(drawn, "form", null).refused, gate); return; }
     const pnns = axes.map((k) => pnnOf.get(k) ?? k) as [string, string];
     const specs = pnns.map((p) => (display?.get(p) ? chorusAxisSpec(display.get(p)!) : null)) as [TransformSpec | null, TransformSpec | null];
     const windows = pnns.map(windowFor) as [[number, number], [number, number]];
-    const polygons = rawVertices(gate, axes, specs, windows, warn);
-    if (!polygons) { skipped.push({ name: pop.name, why: "its gate has no Chorus form" }); return; }
+    const result = rawVertices(gate, axes, specs, windows, warn);
+    if ("refused" in result) { refuse(result.refused, "its gate has no Chorus form"); return; }
+    const polygons = result.written;
     const quadrant = included[0].quadrant;
     // A reference names its quadrant 1 to 4 (models.ts GateRef); rawVertices returns Q1 to Q4 in
     // that order from index 0.
     let polygon = gate.gate_type === "quadrant" ? polygons[(quadrant ?? 1) - 1] : polygons[0];
-    if (!polygon || polygon.length < 3) { skipped.push({ name: pop.name, why: "its gate has fewer than three vertices" }); return; }
+    if (!polygon || polygon.length < 3) { refuse(gateRefused(gate, "form", null).refused, "its gate has fewer than three vertices"); return; }
     // The importer qualifies a name that recurs under different parents ("Scatter/P1"); Chorus
     // allows the repeat, so the match and the name written are the unqualified one.
     const short = pop.name.includes("/") ? pop.name.slice(pop.name.lastIndexOf("/") + 1) : pop.name;
@@ -453,7 +505,7 @@ export function exportChorusExperiment(input: ChorusExportInput): ChorusExportRe
   const entries: Record<string, Uint8Array> = {};
   for (const name of Object.keys(files)) entries[name] = name === "experiment.json" ? strToU8(json) : files[name];
   const bytes = zipSync(entries, { level: 6 });
-  return { bytes, written, skipped, warnings };
+  return { bytes, written, skipped, gateRefusals, warnings };
 }
 
 /** Fields Chorus writes as doubles, with a decimal point even when integral. */

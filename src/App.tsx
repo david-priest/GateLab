@@ -35,11 +35,25 @@ import { startPanSession, zoomAnchored } from "./plots/panGesture";
 import { buildPlotGates, ellipseMeanFromPlot, gateVerticesFromPlot, plotGatesInPlotOrientation, type PlotGate } from "./plots/gatePayload";
 import { HistogramPlot, type RangeEdit } from "./plots/HistogramPlot";
 import type { AxisTicks } from "./engine/ticks";
-import { liveGateIdsInFileTree, noFileFollowsTree, pooledVersions, tailoredInCopy, viewedFileGates, withOwnGateMasks, workspaceTrees, type DrawnGate, type PooledVersion, type TailoredVersion } from "./plots/tailoredGates";
+import {
+  isGateEditAction,
+  ownGatingKeyedByLiveTree,
+  ownTreeIdOf,
+  pendingScopeOf as gatePendingScopeOf,
+  pendingTargetOf as gatePendingTargetOf,
+  populationInFileTree,
+  routeGateEdit,
+  scopeKey as gateScopeKey,
+  type GateEditContext,
+  type PlainAction,
+  type PlainDispatch,
+  type RoutedAction,
+} from "./gating/gatingFor";
+import { liveGateIdsInFileTree, noFileFollowsTree, pooledVersions, tailoredInCopy, viewedFileGates, withOwnGateMasks, type DrawnGate, type PooledVersion, type TailoredVersion } from "./plots/tailoredGates";
 import { FIT_GATE_DEFAULTS, clampFitSettings, fitGateToEvents, type FitGateResult, type FitGateSettings } from "./engine/fitGate";
 import { FitGatePanel } from "./ui/FitGatePanel";
 import { branchScopedGateOrder } from "./engine/branchGates";
-import { DEFAULT_GATE_LABEL_BACKGROUND, DEFAULT_GATE_LINE_WIDTH, GATE_INK, GATE_REFERENCE_INK, GateInkContext, MAX_GATE_LINE_WIDTH, MIN_GATE_LINE_WIDTH, inkedForDisplay, restoredColouredGates, restoredGateLabelBackground, restoredGateLineWidth, type GateInk } from "./plots/gateInk";
+import { DEFAULT_GATE_LABEL_BACKGROUND, DEFAULT_GATE_LINE_WIDTH, GATE_INK, GATE_REFERENCE_INK, GateInkContext, MAX_GATE_LINE_WIDTH, MIN_GATE_LINE_WIDTH, inkedForDisplay, restoredGateLabelBackground, restoredGateLineWidth, type GateInk } from "./plots/gateInk";
 import {
   isFlowJoWorkspace,
   listFlowJoWorkspaceSamples,
@@ -67,7 +81,7 @@ import { FlowJoCountCheckModal } from "./ui/FlowJoCountCheckModal";
 import { MiflowcytReportModal, type ReportScope } from "./ui/MiflowcytReportModal";
 import { MembershipExportModal, type MembershipExportResult } from "./ui/MembershipModals";
 import { buildMiflowcytReport, renderMiflowcytHtml, renderMiflowcytMarkdown, type MiflowcytAuthorInput, type MiflowcytFileInput } from "./reports/miflowcytReport";
-import { isEmptyMiflowcytAuthor, MIFLOWCYT_AUTHOR_FIELD, readMiflowcytAuthor } from "./reports/miflowcytAuthor";
+import { readMiflowcytAuthor } from "./reports/miflowcytAuthor";
 import { titrationRecordFromWorkspace } from "./compensationControls/titration";
 import { exportMemberships, populationKeys } from "./reports/membershipExport";
 import { EmptyState } from "./ui/EmptyState";
@@ -82,18 +96,16 @@ import { restoreChannelScales } from "./engine/restoreChannelScales";
 import { fitChannelAxisRange, includePlotGatesInAxisRange } from "./engine/axisRange";
 import {
   extractFcsDataSet,
-  extractNamedFcsDataSet,
   fcsDataSetFileName,
   FcsMultipleDataSetsError,
   parseFcs,
   parseFcsDataSetFileName,
   readFcsFileKeywords,
-  readFcsKeywords,
   type SpilloverMatrix,
 } from "./engine/fcs";
 import { gatingMlGains } from "./engine/gatingmlGain";
 import { gatingMLWriterOf } from "./engine/gatingmlWriter";
-import { Sample, maxCoefficientDelta, type DisplayMode, type OverlaySpec } from "./engine/sample";
+import { Sample, maxCoefficientDelta, storedCompensationRefusal, type DisplayMode, type OverlaySpec } from "./engine/sample";
 import type { DisplaySpillover } from "./engine/compensation";
 import { parseCompensationMatrixTable } from "./engine/compensationMatrixImport";
 import { populationTreeOrder } from "./engine/populations";
@@ -128,7 +140,6 @@ import {
   importGatingML,
   resolveGatingMLCompensation,
   resolveGatingMLProfile,
-  restoreGatingMLScaleState,
   type GatingMLCompensationResolution,
   type GatingMLProfileResolution,
   type GatingMLResult,
@@ -159,9 +170,7 @@ import {
   packWorkspaceForStorage,
   packWorkspaceReference,
   readWorkspaceEnvelopeFromFile,
-  migrateWorkspaceToV2,
   withLegacyPopulationColors,
-  validateWorkspace,
   WORKSPACE_EXT,
   workspacePlottingCharts,
   type WorkspaceFile,
@@ -169,18 +178,16 @@ import {
   type WorkspaceStorage,
   type GatingFontSizes,
   type IllustrationConfig,
-  type IllustrationPreset,
-  type WorkspaceStoredHierarchy, type CvwImageRecord, type TiffFolderImageRecord } from "./engine/workspace";
+  type IllustrationPreset } from "./engine/workspace";
 import {
   WORKSPACE_VERSION_3,
   createPortableWorkspaceV3ArchivePlan,
   newEmptyWorkspaceCompensationState,
   packWorkspaceV3Reference,
-  validateWorkspaceV3,
   writePortableWorkspaceV3Archive,
   type WorkspaceFileV3,
-  type WorkspaceV3SampleRestoreContexts,
 } from "./engine/workspaceV3";
+import { buildWorkspaceFile as buildWorkspaceFileFrom } from "./workflows/buildWorkspace";
 import {
   barcodeSchemeTemplateCsv,
   buildBarcodeGating,
@@ -194,21 +201,36 @@ import {
 } from "./engine/barcodeScheme";
 import {
   DEFAULT_BARCODE_TEMPLATE,
+  DEFAULT_QC_FIT_COVERAGE,
   isBarcodeTemplate,
   learnBarcodeTemplate,
   normalizeBarcodeTemplate,
   type LearnedBarcodeTemplate,
+  templateWithBelowZero,
+  type BarcodeTemplate,
 } from "./engine/barcodeTemplate";
-import { BarcodeSchemeImportModal, qcOnlyTableOf, type BarcodeImportDraft } from "./ui/BarcodeSchemeImportModal";
+import { BarcodeSchemeImportModal, qcOnlyTableOf, type BarcodeImportDraft, type QcBuilderData } from "./ui/BarcodeSchemeImportModal";
+import { withoutGateLines, withQcSettings } from "./ui/qcBuilder";
 import { BarcodeSaveModal, type BarcodeSaveChoice, type BarcodeSaveSummary } from "./ui/BarcodeSaveModal";
+import { RefineGatesModal, gateKey, type RefineApplyTo, type RefineGatesGroup, type RefineRunView } from "./ui/RefineGatesModal";
+import { refinedIntoNewTree } from "./refine/refineIntoNewTree";
+import { importedIntoNewTree } from "./barcodeImportNewTree";
+import { REFINE_DEFAULTS, type RefineSettings, type RefineTree } from "./refine/refineGates";
+import { refineGroups, type RefineTreeResult } from "./refine/refineTree";
+import { separationCsv, summaryCsv } from "./refine/refineDiagnostics";
+import { prepareRefineJob } from "./refine/refineJob";
+import { createRefineRunner, RefineCancelled, type RefineRunner } from "./refine/refineRunner";
 import { HierarchyModal, type HierarchyModalMode } from "./ui/HierarchyModal";
 import type { GroupAction } from "./ui/SampleManager";
-import { canonicalGateId, cloneHierarchyTree, correspondingHierarchyId, fileHierarchyId, isCopyRef, newHierarchyId, referencedGateIds, storeHierarchy, uniqueHierarchyName } from "./engine/hierarchies";
-import { gateChannelKeys, gatesMissingChannels, planChannelKeyRemap, remapGateChannels, savedFileTreeGates } from "./engine/workspaceChannelKeys";
+import { cloneHierarchyTree, fileHierarchyId, isCopyRef, newHierarchyId, uniqueHierarchyName } from "./engine/hierarchies";
+import { gatesMissingChannels, savedFileTreeGates } from "./engine/workspaceChannelKeys";
 import { briefReason, describeUnpaired, distinctFileNames, filesToHold, isPaired, namesInBrief, openTreeIndex, plannedFlowJoOpen, reasonWasCut, tiedDataSetsNote, workspaceFilesInFolder, type ChosenTree, type SkippedFile } from "./engine/flowjoOpen";
 import { compareIdentity, describeAgreement, describeContradiction, identityKeywords, sameFileName } from "./engine/fileIdentity";
-import { templateNameFromOrigin, type TailoredFile } from "./engine/tailoredImport";
-import { describeDiffering, planOneTreeImport, sameStructure, tailorFilesToTree } from "./engine/oneTreeImport";
+import { channelKeyForLabel, fileFitsDeclaration, fileNameKey, filesNamed, sameNameIgnoringCase } from "./identity/identity";
+import type { TailoredFile } from "./engine/tailoredImport";
+import { describeDiffering, planOneTreeImport, sameStructure } from "./engine/oneTreeImport";
+import { commitGatingImport, planGatingImport } from "./workflows/gatingImport";
+import { applyChorusRecordingCompensation, chorusRecordingCompensationNote, type RecordingCompensationStep } from "./chorusRecordingCompensation";
 import { groupsOf, templateOf } from "./engine/groups";
 import { copyOnOwnChannels, gateGeometryEquals, withGeometryOf } from "./engine/templateSync";
 import type { HierarchyRef, StoredHierarchy } from "./engine/hierarchies";
@@ -246,7 +268,6 @@ import {
   storedLayersForSamples,
   type BundleSampleLayers,
 } from "./compensationStore/storedAssayStore";
-import { restorePortableAssayLayers } from "./engine/workspacePortableAssays";
 import {
   supportsFileSystemAccess,
   supportsDirectoryAccess,
@@ -264,6 +285,7 @@ import {
   recallHandle,
   type PickedFileSource, rememberDirectoryHandle, recallDirectoryHandle, readPickedFile, READ_REFUSED_MESSAGE, pickFilesWithChooser } from "./engine/fsAccess";
 import { handleWritesRefused, saveToNewFile, saveToOpenFile } from "./saveFallback";
+import { buildNow, createSaveQueue, SaveBlockedError } from "./workflows/saveQueue";
 import { readFileBytes } from "./readFileBytes";
 import { fcsSourceSize, readFcsSource, readFcsSources, sizedStandIn, type FcsSource } from "./fcsSource";
 import {
@@ -276,9 +298,6 @@ import {
   type EventLoad,
 } from "./memoryBudget";
 import {
-  describeRequirement,
-  indistinguishableDuplicateNames,
-  planWorkspaceFcsRelink,
   type WorkspaceFcsRequirement,
 } from "./engine/workspaceRelink";
 import {
@@ -293,8 +312,8 @@ import {
 } from "./engine/workspaceHistory";
 import { WorkspaceHistoryModal } from "./ui/WorkspaceHistoryModal";
 import {
-  captureGatingState, GATING_STATES_FIELD, gatingStateIsCurrent, gatingStatesChannelKeys, gatingStatesOnChannels,
-  nextGatingStateName, readGatingStates, restoredGatingState, uniqueGatingStateName, type SavedGatingState,
+  captureGatingState, gatingStateIsCurrent, gatingStatesOnChannels,
+  nextGatingStateName, readGatingStates, restoredGatingStateOn, uniqueGatingStateName, type SavedGatingState,
 } from "./gatingStates";
 import { GatingStatesModal } from "./ui/GatingStatesModal";
 import { movesGatesOnly, PLOT_MOVE_HOLD_MAX_MS, PLOT_MOVE_RECHECK_MS, PLOT_MOVE_SETTLE_MS } from "./plotMoveSettle";
@@ -315,7 +334,6 @@ import {
   groupColour,
   currentHierarchyId,
   groupTreeRef,
-  type Action,
   type Derived,
   type GateEditAction,
   type GatingDerived,
@@ -340,19 +358,27 @@ import { FlowJoGridOption } from "./ui/FlowJoGridOption";
 import { stampHostedWorkspace } from "./engine/workspaceFeatures";
 import { RenameModal, CreatePopModal, EditPopModal, ConfirmModal, BulkRenameModal, FcsExportModal, GatingMlImportModal, GatingMlExportModal, FlowJoExportModal, FlowJo11ExportModal, flowJo11WritesNoPopulation, GroupsFromMetadataModal, type FlowJoExportScope, type MetadataGroupsPreview } from "./ui/CrudModals";
 import { StatsTab } from "./ui/StatsTab";
-import { MIN_EVENTS_FIELD, readMinEvents, siblingOverlaps } from "./reports/populationChecks";
+import { readMinEvents, siblingOverlaps } from "./reports/populationChecks";
 import { TailoredGatesModal } from "./ui/TailoredGatesModal";
-import { readTailoringReasons, savedTailoringReasons, tailoredFileIds, tailoringCsv, tailoringReport, TAILORING_REASONS_FIELD, type NamedTailoredGate, type TailoringReasons } from "./reports/tailoringReport";
+import { readTailoringReasons, tailoredFileIds, tailoringCsv, tailoringReport, type NamedTailoredGate, type TailoringReasons } from "./reports/tailoringReport";
 import { PanelTab } from "./ui/PanelTab";
 import { MetadataTab } from "./ui/MetadataTab";
 import type { MetaRow } from "./ui/EditableMetaTable";
 import { resolveCellChannel } from "./ui/PlottingTab";
 import { PlottingChartsTab } from "./ui/PlottingCharts";
 import { DivisionTab, type DivisionProfile } from "./ui/DivisionTab";
-import { parseMetadataTable, lookupMetadataRow, sampleDisplayId, SAMPLE_ID_FIELD, type MetadataColumn } from "./engine/metadata";
-import { DEFAULT_CONTOUR_THRESHOLD, DEFAULT_DISPLAY_MODE, DEFAULT_MAX_EVENTS, workspaceGatingRecord, workspaceSampleRecord } from "./workspaceRecords";
-import { hostedLabelOverrides, hostedMetadataWithSaved, remapSampleIds, savedSampleIdMap, withSavedSampleIds } from "./hostedRestore";
-import { gatingPlotsFromSaved, readWorkspaceViewState, sizeByFromSaved, VIEW_STATE_FIELD, type WorkspaceViewState } from "./workspaceViewState";
+import { parseMetadataTable, lookupMetadataRow, sampleDisplayId, type MetadataColumn } from "./engine/metadata";
+import { DEFAULT_CONTOUR_THRESHOLD, DEFAULT_DISPLAY_MODE, DEFAULT_MAX_EVENTS } from "./workspaceRecords";
+import { editRecordFor, fileGateTransforms, withCopiedPopulationMetadata, withEditRecords, withTransformCopyReasons } from "./gating/cytofGateTransforms";
+import { DEFAULT_POINT_ALPHA, DEFAULT_POINT_SIZE, applySessionWith, emptySession, savedSettingsDeps, sessionFromWorkspace, type SavedSettings, type WorkspaceSession, type WorkspaceSessionSetters } from "./workflows/workspaceSession";
+import { remapSampleIds, savedSampleIdMap } from "./hostedRestore";
+import { hostedCompensatedAssayNote } from "./hostedCompensatedAssayNote";
+import { hostedSourceAssayMatches, hostedSourceAssayNotice, hostedSourceAssayRefusal, type HostedSourceAssayMismatch } from "./hostedSourceAssay";
+import { applySavedChannelLabels, applySavedFluorBiex, hostedEntriesOf, hostedLoadedStatus, hostedMetadataOf, hostedRestoredStatus, openHostedDataset, parsedJsonOrNull, prepareHostedRestore, restoreSavedDerivedChannels } from "./workflows/hostedOpen";
+import * as relink from "./workflows/relink";
+import { FCS_WITH_IMAGES_ACCEPT, type PendingWorkspaceRelink, type ResolvedReferenceFcs } from "./workflows/relink";
+import { FCS_MEMORY_REMEDY, prepareOpenedWorkspace, type OpenWorkspaceIo } from "./workflows/openWorkspace";
+import { gatingPlotsFromSaved, readWorkspaceViewState, sizeByFromSaved, type WorkspaceViewState } from "./workspaceViewState";
 import { buildHostedPortableCopy, type HostedPortableCopy } from "./hostedPortableCopy";
 import { ScalesTab } from "./ui/ScalesTab";
 import { ChannelTransformSelect, channelTransformKind } from "./ui/ChannelTransformSelect";
@@ -371,7 +397,6 @@ import {
   importedFlowMatrix,
   numberMatrices,
   planMatrixSwitch,
-  restoredMatrixNumbers,
   withDerivedActiveProfile,
   type EmbeddedFlowMatrix,
   type FileCompensationUse,
@@ -410,8 +435,8 @@ import {
   normalizeDensityColorPower,
 } from "./engine/pseudocolor";
 import { FigureStyleProvider, figureLayoutFields, newFigureLayoutWorkspace } from "./ui/figureStyle";
-import { DEFAULT_FIGURE_STYLE, isDefaultFigureStyle, normalizeFigureStyle, type FigureStyle } from "./engine/figureStyle";
-import { effectiveLayoutStyle, normalizeLayoutWorkspace, type LayoutGridCell, type LayoutPlotRecipe, type LayoutPlotStyle, type LayoutStrategyRecipe, type LayoutWorkspace, cloneLayoutWorkspace, type LayoutGridHeadings, type LayoutProportionsRecipe, type LayoutProportionsPanel } from "./engine/layout";
+import { DEFAULT_FIGURE_STYLE, type FigureStyle } from "./engine/figureStyle";
+import { effectiveLayoutStyle, type LayoutGridCell, type LayoutPlotRecipe, type LayoutPlotStyle, type LayoutStrategyRecipe, type LayoutWorkspace, cloneLayoutWorkspace, type LayoutGridHeadings, type LayoutProportionsRecipe, type LayoutProportionsPanel } from "./engine/layout";
 import { AddPlotIcon, ArrowLeftIcon, ArrowRightIcon, RedoIcon, RefreshIcon, ResetIcon, UndoIcon } from "./ui/icons";
 import { workspaceShortcutAction, type WorkspaceShortcutAction } from "./ui/historyShortcuts";
 import { DensityColourControl } from "./ui/DensityColourControl";
@@ -434,13 +459,10 @@ import type { TourContext, TourNeeds } from "./tour/tourTypes";
 import { useOptionalGateLabHost } from "./host/HostContext";
 import { createBrowserHost } from "./host/browserHost";
 import {
-  HostedAssayNotArcsinhError,
-  chooseHostedAssay,
   drawableHostedAssay,
   hasLinearHostedAssay,
   linearHostedAssay,
   loadHostedDataset,
-  type GateLabHostedSample,
 } from "./host/hostedSample";
 import {
   adoptedRProfile,
@@ -452,11 +474,6 @@ import {
   type GateLabHostAssayDescriptor,
   type GateLabHostDatasetDescriptor,
 } from "./host/datasetContract";
-import {
-  convertHostedGateSpace,
-  readHostedWorkspace,
-  hostedAssayIdOf,
-} from "./host/hostedWorkspace";
 import {
   buildHostedMemberships,
   gatingStateForTree,
@@ -513,7 +530,7 @@ import { rankSeparatingPairs, type PairScore, type SeparationColumn } from "./en
 import { imagingPlotPresets } from "./engine/imagingPresets";
 import {
   DERIVED_CELL_CLASS, DERIVED_LIGHT_LOSS_MICRONS, DERIVED_MASK_FEATURES, DERIVED_OBJECT_AREA, DERIVED_OBJECT_COUNT,
-  countFromDerivedChannels, decodeDerivedChannel,
+  countFromDerivedChannels,
 } from "./engine/derivedChannels";
 
 /** One place the user has been in the app: the view, not the data (the Back button). */
@@ -532,7 +549,7 @@ import { similarityScores, type SimilarityColumn } from "./engine/similarity";
 import { imageFolderStem, imageHandleKey, isSidecarName, pairImageFolders, pairSidecars } from "./engine/sidecarNames";
 import { usePersistedTabState } from "./ui/tabState";
 import { releasePreparedFigureSources } from "./ui/useFigureSources";
-import { clampSidePaneWidth, MIN_SIDE_PANE_WIDTH, restoredSidePaneWidth, sidePaneMaxWidthCss } from "./ui/sidePaneWidth";
+import { clampSidePaneWidth, MIN_SIDE_PANE_WIDTH, sidePaneMaxWidthCss } from "./ui/sidePaneWidth";
 /** The gate list's height in the side pane, dragged by the divider under it (David, 2026-10-23). */
 const DEFAULT_GATE_LIST_HEIGHT = 200;
 const MIN_GATE_LIST_HEIGHT = 80;
@@ -625,7 +642,6 @@ function micronsPerPixelOf(sample: Sample): number | null {
 
 const FCS_FILE_ACCEPT = { "application/octet-stream": [".fcs"] };
 /** FCS files and the waveform files a FACSDiscover S8 writes beside them, for pickers that pair the two. */
-const FCS_WITH_IMAGES_ACCEPT = { "application/octet-stream": [".fcs", ".cvw"] };
 /** A waveform file on its own, attached to the viewed sample. */
 const CVW_FILE_ACCEPT = { "application/octet-stream": [".cvw"] };
 /** Picker types for the tables and workspaces the sidebar imports through pickFilesOrInput. */
@@ -634,15 +650,6 @@ const TABLE_FILE_ACCEPT = { "text/csv": [".csv", ".tsv", ".txt"] };
 /** A gating template, or a saved workspace read as one. */
 const TEMPLATE_PICKER_ACCEPT = { "application/json": [GATING_TEMPLATE_EXTENSION, ".json"], "application/zip": [".gatelab"] };
 
-
-/** A JSON text parsed, or null when it is not JSON: a hosted workspace's top-level fields its validated form does not carry. */
-function parsedJsonOrNull(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Arcsinh-cofactor slider bounds, as log10 of the cofactor.
@@ -689,6 +696,8 @@ type CrudModal =
 
 type DrawMode = "navigate" | "draw-rect" | "draw-poly" | "draw-ellipse" | "draw-quadrant" | "draw-range" | "draw-bisector";
 type LiveWorkspaceFile = WorkspaceFile | WorkspaceFileV3;
+/** Why the Drive autosave stopped, until a save, a reconnect or another workspace lets it go on. */
+type DriveAutosaveStop = { reason: "auth" | "conflict" | "error"; message: string };
 
 /**
  * Does this import need the user to decide anything?
@@ -702,36 +711,6 @@ type LiveWorkspaceFile = WorkspaceFile | WorkspaceFileV3;
  * workspace -- the dialog offered a choice between two identical outcomes, so it is skipped and
  * the strategy simply loads.
  */
-/**
- * A parked hierarchy as the store wants it, from a workspace file.
- *
- * Hierarchies own their gates. A workspace written before they did has none of its own and its
- * populations reference the shared table, so the gates it actually uses are lifted out of that
- * table -- giving the old file the same meaning it had, under the new arrangement.
- */
-export function restoreStoredHierarchy(
-  stored: WorkspaceStoredHierarchy,
-  sharedGates: Record<string, Gate>,
-): StoredHierarchy {
-  if (stored.gates) {
-    return {
-      ...stored,
-      gates: stored.gates,
-      gate_order: stored.gate_order ?? Object.keys(stored.gates),
-      selected_pop_ids: [],
-    } as StoredHierarchy;
-  }
-  const used = referencedGateIds(stored.populations);
-  const gates: Record<string, Gate> = {};
-  for (const id of used) if (sharedGates[id]) gates[id] = sharedGates[id];
-  return {
-    ...stored,
-    gates,
-    gate_order: Object.keys(gates),
-    selected_pop_ids: [],
-  } as StoredHierarchy;
-}
-
 export function gatingImportNeedsDecision(
   pending: PendingGatingMLImport,
   state: Pick<CoreState, "gates" | "populations" | "root_population_id">,
@@ -1037,6 +1016,13 @@ function downloadBlob(filename: string, blob: Blob) {
 const downloadText = (filename: string, text: string, mime: string) =>
   downloadBlob(filename, new Blob([text], { type: mime }));
 
+/** Refine gates' diagnostics as two CSV tables: each gate and sample before and after, and the separation histograms. */
+function saveRefineDiagnostics(result: RefineTreeResult, tree: { gates: Record<string, { name: string }>; populations: Record<string, { name: string }> }) {
+  const names = { gate: (id: string) => tree.gates[id]?.name ?? id, population: (id: string) => tree.populations[id]?.name ?? id };
+  downloadText("refine-separation.csv", separationCsv(result, names), "text/csv;charset=utf-8");
+  downloadText("refine-summary.csv", summaryCsv(result, names), "text/csv;charset=utf-8");
+}
+
 /** Where the FlowJo 11 export last said the FCS files are, kept for the next export in this browser. */
 const FLOWJO11_FOLDER_STORAGE_KEY = "gatelab.flowjo11Export.fcsFolder";
 function rememberedFlowJo11Folder(): string {
@@ -1165,9 +1151,6 @@ const TABS: { id: TabId; label: string }[] = [
 /** The tabs' names for the tutorial's "This step is on the … tab". */
 const TOUR_TAB_LABELS: Readonly<Record<string, string>> = Object.fromEntries(TABS.map((tab) => [tab.id, tab.label]));
 
-/** What to do when FCS files need more memory than one tab should hold (memoryBudget.ts). */
-const FCS_MEMORY_REMEDY =
-  "Load fewer files at once, remove the files you are not gating, or export the populations you need as smaller FCS files (Export ▸ FCS) and gate those.";
 /** What to do when an R object's assay needs more memory than one tab should hold. */
 const SCE_MEMORY_REMEDY =
   "Subset the SingleCellExperiment in R before opening it in GateLab (fewer samples, or a downsample of each), or close other GateLab tabs.";
@@ -1327,20 +1310,6 @@ function restoredAxisScaleMaps(
   return restored;
 }
 
-interface ResolvedReferenceFcs {
-  bytes: Uint8Array;
-  /** The file on disk `bytes` were read from, which the sample keeps in their place; none for a data set cut out of a file. */
-  file?: File;
-  handle: FileSystemFileHandle | null;
-  sourcePath?: string;
-  /** For a data set of a multi-data-set file, in the lab build: the whole file it was taken from. */
-  dataSetFile?: Uint8Array;
-  /** The open sample it was taken from, when it was. */
-  openId?: string;
-  /** The waveform file found beside it, when the folder or files chosen held one. */
-  images?: PickedFileSource;
-}
-
 interface IncludedDisplaySelection {
   entry: SampleEntry;
   gating: GatingDerived | null;
@@ -1362,24 +1331,6 @@ interface FcsImportCandidate {
 interface PendingFolderImport {
   folderName: string;
   candidates: FcsImportCandidate[];
-}
-
-interface PendingWorkspaceRelink {
-  requirements: readonly WorkspaceFcsRequirement[];
-  workspaceHandle: FileSystemFileHandle | null;
-  /**
-   * Files matched by the folders or files chosen so far, by the requirement's data path: the
-   * files of a workspace can sit in several folders, chosen one after another.
-   */
-  found: ReadonlyMap<string, RelinkedSource>;
-}
-
-/** A file chosen for a workspace entry, with where it was chosen from, for the path it is reported at. */
-interface RelinkedSource {
-  source: PickedFileSource;
-  sourceName: string;
-  /** The waveform file beside it in the same choice, when there was one. */
-  images?: PickedFileSource;
 }
 
 /**
@@ -1413,20 +1364,6 @@ function plotInteractionTokenFor(
   ]);
 }
 
-/** The main plot's point opacity and mark radius (px) for a new workspace (David, 2026-10-23). */
-const DEFAULT_POINT_ALPHA = 0.75;
-const DEFAULT_POINT_SIZE = 1;
-
-/** Point-mark settings restored from a workspace, clamped to the ranges the UI offers. */
-function restoredPointAlpha(value: unknown): number {
-  const v = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(v) ? Math.max(0.05, Math.min(1, v)) : DEFAULT_POINT_ALPHA;
-}
-function restoredPointSize(value: unknown): number {
-  const v = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(v) ? Math.max(0.5, Math.min(2, v)) : DEFAULT_POINT_SIZE;
-}
-
 /** A categorical colData column as fetched from the host: level names and per-sample codes. */
 interface HostCategoricalValues {
   levels: string[];
@@ -1447,23 +1384,6 @@ function describeDriveWriter(writer: DriveWriter): string {
 
 function categoricalPalette(column: HostCategoricalValues, palette: PaletteName): string[] {
   return column.colors ?? paletteColors(palette, column.levels.length);
-}
-
-/**
- * A saved coordinate binding (Sample.displayCoordinateBindingKey) made on a Compensated layer from
- * a matrix, before a matrix other than the file's own had a key of its own, given the key of the
- * matrix restored with it (Sample.legacyCompensatedBindingKey). Any other binding is returned as is.
- */
-function withLegacyMatrixBinding(key: string, matrixKey: string): string {
-  try {
-    const parts: unknown = JSON.parse(key);
-    if (Array.isArray(parts) && parts[0] === "compensated:legacy-embedded-fcs") {
-      return JSON.stringify([matrixKey, ...parts.slice(1)]);
-    }
-  } catch {
-    // Not a binding GateLab wrote; it is compared as it stands.
-  }
-  return key;
 }
 
 export default function App({ hostProposals = null }: {
@@ -1554,13 +1474,23 @@ export default function App({ hostProposals = null }: {
   // moves with the state, for the checks made from effects and timers.
   const [driveTarget, setDriveTargetState] = useState<DriveTarget | null>(null);
   const driveTargetRef = useRef<DriveTarget | null>(null);
-  /** The edit revision last written to the lab Drive, so an autosave queued behind a Save writes nothing new. */
-  const driveSavedEditRevisionRef = useRef(-1);
+  /**
+   * Saves to the lab Drive, one behind another, and the edit revision last written there, so an
+   * autosave queued behind a Save writes nothing new.
+   */
+  const [driveSaveQueue] = useState(() => createSaveQueue<DriveAutosaveStop>({ currentRevision: () => workspaceEditRevisionRef.current }));
   /**
    * Why the Drive autosave stopped (a conflict, a sign-in that ran out, a refusal), until a save,
-   * a reconnect, or another workspace lets it go on. It never asks anything itself.
+   * a reconnect, or another workspace lets it go on. It never asks anything itself. The Drive save
+   * queue holds it as its blocked state, which refuses an autosave; this state shows it.
    */
-  const [driveAutosaveStop, setDriveAutosaveStop] = useState<{ reason: "auth" | "conflict" | "error"; message: string } | null>(null);
+  const [driveAutosaveStop, setDriveAutosaveStopState] = useState<DriveAutosaveStop | null>(null);
+  const setDriveAutosaveStop = useCallback((next: DriveAutosaveStop | null | ((stop: DriveAutosaveStop | null) => DriveAutosaveStop | null)) => {
+    const value = typeof next === "function" ? next(driveSaveQueue.blocked) : next;
+    if (value) driveSaveQueue.block(value);
+    else driveSaveQueue.unblock();
+    setDriveAutosaveStopState(value);
+  }, [driveSaveQueue]);
   /** Bumped to wait a whole autosave interval again: after no answer from Drive, or while an open is under way. */
   const [driveAutosaveRetry, setDriveAutosaveRetry] = useState(0);
   const setDriveTarget = useCallback((next: DriveTarget | null) => {
@@ -1569,7 +1499,7 @@ export default function App({ hostProposals = null }: {
     setDriveTargetState(next);
     if (next?.fileId !== previous?.fileId || next?.folderId !== previous?.folderId) {
       setDriveAutosaveStop(null);
-      driveSavedEditRevisionRef.current = -1;
+      driveSaveQueue.forgetSaved();
     }
   }, []);
   /** Set while a Drive workspace is being opened, before it is the current workspace. */
@@ -1580,7 +1510,6 @@ export default function App({ hostProposals = null }: {
   const driveFcsTargetRef = useRef<DriveTarget | null>(null);
   /** FCS opened from the lab Drive without a workspace, loaded once the workspace before them is closed. */
   const [pendingDriveFcs, setPendingDriveFcs] = useState<DriveOpenedFcs | null>(null);
-  const driveSaveChainRef = useRef<Promise<unknown>>(Promise.resolve());
   /** Who saved the Drive workspace since it was opened here, when a save was refused for it. */
   const [driveConflict, setDriveConflict] = useState<DriveWriter | null>(null);
   /** A save waiting for a folder to be picked (the experiment's, or the lab folder), so GateLab may create a file in it. */
@@ -1644,7 +1573,9 @@ export default function App({ hostProposals = null }: {
     );
   }, [activeCompensationProfile, workspaceCompensation]);
   // Not while an assay is drawn as stored: a compensated layer is linear values beside counts.
-  const canUseCompensatedAssay = sample !== null && sample.hostedAssaySpace !== "display" && (
+  // Not over values already compensated: a hosted assay whose role is "compensated", or a file
+  // stating so (Sample.storedCompensation).
+  const canUseCompensatedAssay = sample !== null && sample.hostedAssaySpace !== "display" && !sample.storedCompensation && (
     activeCompensatedStatus?.state === "ready" ||
     (activeCompensatedStatus?.state === "missing" && sample.instrument === "flow" && sample.spillover !== null)
   );
@@ -1728,6 +1659,8 @@ export default function App({ hostProposals = null }: {
   const compensationApplyGuardRef = useRef(false);
   const hostCompensationAbortRef = useRef<AbortController | null>(null);
   const compensationRestoreCancelledRef = useRef(false);
+  /** What the R host said about its last Apply or adoption (GateLabHostCompensationApplyResult.notes). */
+  const [hostApplyNotes, setHostApplyNotes] = useState<readonly string[]>([]);
   const [compensationApplyStatus, setCompensationApplyStatus] =
     useState<CompensationApplyUiStatus | null>(null);
   const [scaleCacheEpoch, setScaleCacheEpoch] = useState(0);
@@ -1769,10 +1702,6 @@ export default function App({ hostProposals = null }: {
   }, [setDirty]);
   const [hostWorkspaceRevision, setHostWorkspaceRevision] = useState(0);
   const hostWorkspaceRevisionRef = useRef(0);
-  // Why the workspace saved in the SCE could not be restored, or null. While set, nothing is
-  // written over it unasked: an autosave would replace the saved gating with this session's
-  // empty or partial workspace at the same revision, and GateLabR would accept it.
-  const hostRestoreRefusedRef = useRef<string | null>(null);
   const [hostWorkspaceStatus, setHostWorkspaceStatus] = useState<
     "loading" | "saved" | "saving" | "unsaved" | "error"
   >("loading");
@@ -1799,6 +1728,14 @@ export default function App({ hostProposals = null }: {
    * in every save until a linear assay is drawn again and the layer installed.
    */
   const hostedCompensationBindingsRef = useRef<Map<string, SampleAssayBinding>>(new Map());
+  /**
+   * Each hosted file's compensation binding as the user left it before a header assay switch
+   * (which draws the assay picked as it is, on Original), written in every save until the user
+   * edits a gate: a switch alone never stores a file as uncompensated. Null when there is none.
+   */
+  const hostedAsSavedBindingsRef = useRef<Map<string, SampleAssayBinding> | null>(null);
+  /** The H-D2 notice last shown (hostedSourceAssayNotice), cleared once the layers it names are back. */
+  const hostedSourceNoticeRef = useRef<string | null>(null);
   // Linear assays other than the counts the samples compensate from: candidates to adopt as a
   // compensated layer. The drawn assay is left out as before; counts too, since it is the source
   // whichever assay is drawn.
@@ -1812,8 +1749,13 @@ export default function App({ hostProposals = null }: {
     ),
     [hostDatasetDescriptor, hostDrawnAssayId, samples],
   );
-  const hostSaveChainRef = useRef<Promise<unknown>>(Promise.resolve());
-  const lastHostSavedEditRevisionRef = useRef(-1);
+  /**
+   * Saves to the SCE, one behind another, and the edit revision last written there. Its blocked
+   * state is why the workspace saved in the SCE could not be restored: while set, nothing is
+   * written over it unasked, since an autosave would replace the saved gating with this session's
+   * empty or partial workspace at the same revision, and GateLabR would accept it (HOST-1).
+   */
+  const [hostSaveQueue] = useState(() => createSaveQueue({ currentRevision: () => workspaceEditRevisionRef.current }));
   const lastHostSaveResultRef = useRef<GateLabHostWorkspaceWriteResult | null>(null);
   // Identifies this browser session in the SCE's workspace record, so a write whose reply was
   // lost can be recognised as ours and resynced from rather than dead-ending every later save.
@@ -1872,6 +1814,8 @@ export default function App({ hostProposals = null }: {
   // autosaves, what is open (David, 2026-10-23: "User shouldn't have to x out of 'opened gatelab
   // workspace ...'").
   const [noteMsg, setNoteMsg] = useState<string | null>(null);
+  // Files given their own copies of legacy CyTOF gates when the workspace opened (gating/cytofGateTransforms.ts).
+  const [transformCopiesNote, setTransformCopiesNote] = useState<string | null>(null);
   const [importMsgSeq, setImportMsgSeq] = useState(0);
   const setImportMsg = useCallback((message: SetStateAction<string | null>) => {
     setImportMsgState(message);
@@ -2061,6 +2005,12 @@ export default function App({ hostProposals = null }: {
   /** "Evaluate gates on the recorded grid" was changed in the import dialog; the workspace is being read again. */
   const [flowJoGridRedoing, setFlowJoGridRedoing] = useState(false);
   const [barcodeImport, setBarcodeImport] = useState<BarcodeImportDraft | null>(null);
+  /**
+   * After a barcode import that created barcode gates: the import's result line, and the gates it
+   * created, which "Refine barcode gates…" on that line opens Refine gates
+   * with (David, 2026-12-15). Shown while that line is.
+   */
+  const [refineOffer, setRefineOffer] = useState<{ message: string; gateIds: string[]; sampleId: string } | null>(null);
   const [barcodeSave, setBarcodeSave] = useState<{
     learned: LearnedBarcodeTemplate | null;
     csv: string;
@@ -2931,7 +2881,16 @@ export default function App({ hostProposals = null }: {
     };
   }, [sample]);
 
-  const [state, dispatch] = useReducer(coreReducer, undefined, initialCoreState);
+  const [state, dispatchToReducer] = useReducer(coreReducer, undefined, initialCoreState);
+  // A gate edit reaches the reducer only routed to the version in scope on the viewed file
+  // (dispatchGateEdit, gating/gatingFor.ts); the plain dispatch does not take one.
+  const dispatch: PlainDispatch = dispatchToReducer;
+  const dispatchRouted = (action: RoutedAction) => dispatchToReducer(action);
+  // An edit of the gating ends the as-saved bindings of a header assay switch: from then on a save
+  // writes the layers as the user has them (hostedAsSavedBindingsRef).
+  useEffect(() => {
+    hostedAsSavedBindingsRef.current = null;
+  }, [state.gates, state.populations]);
   const viewStep = useMemo<ViewStep>(() => ({
     tab: activeTab,
     sampleId: activeSampleId,
@@ -3868,8 +3827,11 @@ export default function App({ hostProposals = null }: {
   }, []);
 
   // Mark the workspace dirty on any edit (skipped once per load/save, which set skipDirtyRef, and
-  // for the axis ranges an open puts on screen after it, openingScalesRef).
-  const dirtyDeps = [state.gate_version, state.tree_version, scalesVersion, sampleDataRevisionKey, instrumentMode, mode, maxEvents, contourThreshold, contourLevels, densityColorPower, xIdx, yIdx, gatingFontSizes, workspaceCompensation, layoutWorkspace, figureStyle];
+  // for the axis ranges an open puts on screen after it, openingScalesRef). The saved settings are
+  // every WorkspaceSession field not listed in SESSION_FIELDS_NOT_MARKING_CHANGED: a field left out
+  // here does not compile.
+  const savedSettings: SavedSettings = { instrumentMode, mode, maxEvents, contourThreshold, contourLevels, densityColorPower, branchGatesOnly, showUnownedGates, colouredGates, gateLineWidth, gateLabelBackground, pointAlpha, pointSize, gatingFontSizes, xIdx, yIdx, lockScalesBetweenFiles, illustrationPresets, layoutWorkspace, figureStyle, metadata, metadataColumns, populationMetadata, populationMetaColumns, divisionProfiles, gatingStates, tailoringReasons, titrationRecord, miflowcytAuthor, minEvents, workspaceCompensation };
+  const dirtyDeps = [state.gate_version, state.tree_version, scalesVersion, sampleDataRevisionKey, ...savedSettingsDeps(savedSettings)];
   const lastDirtyDepsRef = useRef<readonly unknown[]>([]);
   useEffect(() => {
     // Whether the axis ranges are all that changed since the last pass.
@@ -3962,6 +3924,60 @@ export default function App({ hostProposals = null }: {
     if (await saveWorkspace()) await openWorkspaceFromFile(held.file, held.handle, held.name, true);
   }
 
+  /**
+   * Sets the workspace's state from a session record (src/workflows/workspaceSession.ts). The
+   * record of setters names every field of WorkspaceSession, so a field without a setter does not
+   * compile; a field the session leaves out keeps its value.
+   */
+  function applySession(session: Partial<WorkspaceSession>): void {
+    const setters: WorkspaceSessionSetters = {
+      workspaceId: setWorkspaceId,
+      minEvents: setMinEvents,
+      gatingStates: setGatingStates,
+      tailoringReasons: setTailoringReasons,
+      workspaceCompensation: setWorkspaceCompensation,
+      matrixNumbers: setMatrixNumbers,
+      wsHandle: setWsHandle,
+      driveTarget: setDriveTarget,
+      wsName: setWsName,
+      wsStorage: setWsStorage,
+      xIdx: setXIdx,
+      yIdx: setYIdx,
+      xRange: setXRange,
+      yRange: setYRange,
+      mode: setMode,
+      maxEvents: setMaxEvents,
+      contourThreshold: setContourThreshold,
+      contourLevels: setContourLevels,
+      pointAlpha: setPointAlpha,
+      pointSize: setPointSize,
+      densityColorPower: setDensityColorPower,
+      branchGatesOnly: setBranchGatesOnly,
+      showUnownedGates: setShowUnownedGates,
+      gatingFontSizes: setGatingFontSizes,
+      instrumentMode: setInstrumentMode,
+      lockScalesBetweenFiles: setLockScalesBetweenFiles,
+      colouredGates: setColouredGates,
+      gateLineWidth: setGateLineWidth,
+      gateLabelBackground: setGateLabelBackground,
+      leftWidth: setLeftWidth,
+      sideWidth: setSideWidth,
+      autoSizePopulations: setAutoSizePopulations,
+      illustrationPresets: setIllustrationPresets,
+      layoutWorkspace: setLayoutWorkspace,
+      figureStyle: setFigureStyle,
+      metadata: setMetadata,
+      metadataColumns: setMetadataColumns,
+      populationMetadata: setPopulationMetadata,
+      populationMetaColumns: setPopulationMetaColumns,
+      divisionProfiles: setDivisionProfiles,
+      miflowcytAuthor: setMiflowcytAuthor,
+      titrationRecord: setTitrationRecord,
+      transformCopiesNote: setTransformCopiesNote,
+    };
+    applySessionWith(setters, session);
+  }
+
   async function startNewWorkspace(): Promise<void> {
     setCrud(null);
     if (compensationApplyGuardRef.current || compensationManagerRef.current!.applyInProgress) {
@@ -3999,37 +4015,15 @@ export default function App({ hostProposals = null }: {
     setSampleManagerSelection([]);
     setPendingFolderImport(null);
     setSampleImportProgress(null);
-    setWorkspaceId(nextWorkspaceId);
-    setMinEvents(null);
-    setGatingStates([]);
-    setTailoringReasons({});
-    setWorkspaceCompensation(newEmptyWorkspaceCompensationState());
-    setMatrixNumbers(null);
+    applySession(emptySession({ workspaceId: nextWorkspaceId }));
     compensationApplyGuardRef.current = false;
     setCompensationApplyStatus(null);
-    setWsHandle(null);
-    setDriveTarget(null);
-    setWsName("");
-    setWsStorage("reference");
 
-    setXIdx(0);
-    setYIdx(1);
-    setXRange(null);
-    setYRange(null);
-    setMode("pseudocolor");
-    setMaxEvents(50000);
-    setContourThreshold(5);
-    setPointAlpha(DEFAULT_POINT_ALPHA);
-    setPointSize(DEFAULT_POINT_SIZE);
-    setDensityColorPower(DEFAULT_DENSITY_COLOR_POWER);
-    setGatingFontSizes({ ...DEFAULT_GATING_FONT_SIZES });
     setDrawMode("navigate");
     setActiveTab("gating");
 
-    setInstrumentMode("auto");
     pendingFitOnLoad.current = null;
     openingScalesRef.current = null;
-    setLockScalesBetweenFiles(false);
     setScaleCacheEpoch((epoch) => epoch + 1);
     setGlobalScales({});
     channelScales.clear();
@@ -4040,25 +4034,12 @@ export default function App({ hostProposals = null }: {
     setOverlayBy("none");
     setOverlayChannelKey(null);
     setOverlayPalette("default");
-    setColouredGates(false);
-    setGateLineWidth(DEFAULT_GATE_LINE_WIDTH);
-    setGateLabelBackground(DEFAULT_GATE_LABEL_BACKGROUND);
 
     illustConfigRef.current = null;
     strategyConfigRef.current = null;
-    setIllustrationPresets([]);
     setIllustVersion((version) => version + 1);
-    setLayoutWorkspace(newFigureLayoutWorkspace());
-    setFigureStyle({ ...DEFAULT_FIGURE_STYLE });
     setLayoutEpoch((epoch) => epoch + 1);
     layoutUndoSeedRef.current = null;
-    setMetadata({});
-    setMetadataColumns([]);
-    setPopulationMetadata({});
-    setPopulationMetaColumns([]);
-    setDivisionProfiles({});
-    setMiflowcytAuthor({});
-    setTitrationRecord(undefined);
     setTitrationOpen(false);
 
     setPending(null);
@@ -4097,24 +4078,22 @@ export default function App({ hostProposals = null }: {
   const [autosaveRetry, setAutosaveRetry] = useState(0);
   // Writes to the open workspace file, one behind another: a Save made while the autosave is still
   // writing waits for it, so the earlier write never lands over the later one.
-  const localWriteChainRef = useRef<Promise<unknown>>(Promise.resolve());
-  const queueLocalWrite = <T,>(write: () => Promise<T>): Promise<T> => {
-    const run = localWriteChainRef.current.then(write);
-    localWriteChainRef.current = run.catch(() => undefined);
-    return run;
-  };
+  const [localSaveQueue] = useState(() => createSaveQueue({ currentRevision: () => workspaceEditRevisionRef.current }));
   useEffect(() => {
     if (!dirty || !wsHandle || wsStorage === "bundle" || handleWritesRefused()) return;
     const t = setTimeout(async () => {
-      // The edit the file will hold: an edit made while it is written is not in it.
-      const editRevision = workspaceEditRevisionRef.current;
       const writtenWorkspaceId = workspaceIdRef.current;
-      const ws = buildWsRef.current();
-      if (!ws) return;
       try {
-        await queueLocalWrite(() => writeHandle(wsHandle, packReferenceWorkspace(ws) as BlobPart));
+        // The edit the file will hold: the queue builds the workspace and reads its edit revision
+        // in one step, so an edit made while it is written is not in it.
+        const editRevision = await localSaveQueue.enqueue("autosave", () => buildWsRef.current(), async (ws, revision) => {
+          if (!ws) return null;
+          await writeHandle(wsHandle, packReferenceWorkspace(ws) as BlobPart);
+          return revision;
+        });
+        if (editRevision === null) return;
         if (workspaceIdRef.current !== writtenWorkspaceId) return;
-        if (workspaceEditRevisionRef.current !== editRevision) {
+        if (!localSaveQueue.isCurrent(editRevision)) {
           setAutosaveRetry((count) => count + 1);
           return;
         }
@@ -4248,7 +4227,6 @@ export default function App({ hostProposals = null }: {
   function saveToSce() {
                   void saveHostedWorkspace(
                     "explicit",
-                    workspaceEditRevisionRef.current,
                   )
                     .then(({ revision, memberships, notEvaluated, notes }) => {
                       setImportMsg(
@@ -4287,7 +4265,8 @@ export default function App({ hostProposals = null }: {
   const currentGatingStateIds = useMemo(() => {
     if (!gatingStatesOpen) return new Set<string>();
     const fileIds = samples.map((entry) => entry.id);
-    return new Set(gatingStates.filter((saved) => gatingStateIsCurrent(state, saved, fileIds)).map((saved) => saved.id));
+    const files = samples.map((entry) => fileGateTransforms(entry.id, entry.name, entry.sample));
+    return new Set(gatingStates.filter((saved) => gatingStateIsCurrent(state, saved, fileIds, files)).map((saved) => saved.id));
   }, [gatingStatesOpen, gatingStates, state, samples]);
   function saveGatingState(name: string) {
     const saved = captureGatingState(state, samples.map((entry) => entry.id), uniqueGatingStateName(gatingStates, name));
@@ -4316,14 +4295,17 @@ export default function App({ hostProposals = null }: {
   function restoreGatingState(id: string) {
     const saved = gatingStates.find((entry) => entry.id === id);
     if (!saved) return;
-    const next = restoredGatingState(state, saved, samples.map((entry) => entry.id));
+    // A legacy CyTOF gate of the state records the transform each file reads it in (gating/cytofGateTransforms.ts).
+    const restored = restoredGatingStateOn(state, saved, samples.map((entry) => entry.id), samples.map((entry) => fileGateTransforms(entry.id, entry.name, entry.sample)));
+    const next = restored.state;
     // saveWorkspaceCheckpoint clones the workspace synchronously, so this is the gating before the restore.
     void checkpointCurrentWorkspace("before-revert").catch(reportCheckpointRefusal);
     dispatch({ type: "adoptStrategy", base: state, next });
+    if (restored.tailored.length) setPopulationMetadata((current) => withCopiedPopulationMetadata(current, restored.tailored));
     setHierarchyActionMessage(null);
     setGatingStatesOpen(false);
     markWorkspaceDirty();
-    setImportMsg(`Gating state "${saved.name}" restored. Undo brings back the gating as it was.`);
+    setImportMsg(`Gating state "${saved.name}" restored. Undo brings back the gating as it was.${restored.note ? ` ${restored.note}` : ""}`);
   }
 
   /** What a file follows: its group's tree when it is in a group, else the tree itself. */
@@ -4675,7 +4657,7 @@ export default function App({ hostProposals = null }: {
 
   // ---- Barcode scheme: a sample table becomes debarcoding gates and populations ----------------
   // The table carries one 0/1 per barcode channel per sample; the plane layout (which channels
-  // are drawn together) is proposed from column order, declared in the file, or edited in the
+  // are drawn together) is proposed from column order, declared in the CSV, or edited in the
   // dialog; the gate shapes come from a template. See src/engine/barcodeScheme.ts.
 
   async function prepareBarcodeImport(file: File) {
@@ -4693,12 +4675,22 @@ export default function App({ hostProposals = null }: {
       planes: null,
       template: DEFAULT_BARCODE_TEMPLATE,
       templateLabel: "GateLab default",
+      templateKind: "default",
       parentId,
       sampleId: activeSampleId,
       // The QC chain belongs directly under the root; attaching under an existing population
       // means the workspace already has one.
-      qc: parentId === (state.root_population_id ?? ""),
+      // (A hierarchy alone is its populations: always created.)
+      qc: table.hierarchyOnly || parentId === (state.root_population_id ?? ""),
       reuse: true,
+      qcFitCoverage: DEFAULT_QC_FIT_COVERAGE,
+      qcGateSettings: {},
+      qcFitPooled: false,
+      qcReuseOff: [],
+      qcLinesOff: [],
+      applyTo: "tree",
+      // A new tree is named after the scheme file, as no other tree is named.
+      newTreeName: uniqueHierarchyName(file.name.replace(/\.[^./\\]+$/, ""), state.hierarchies.filter((h) => !isCopyRef(h))),
     });
     setError(null);
   }
@@ -4707,20 +4699,42 @@ export default function App({ hostProposals = null }: {
 
   const barcodeScheme = useMemo(() => {
     if (!barcodeImport || !sample) return null;
-    return resolveBarcodeScheme(barcodeImport.table, sample.channels, barcodeImport.planes ?? undefined);
+    // "Fit it instead" sets a "# gate:" line aside, so the template's gate of that name is fitted.
+    return resolveBarcodeScheme(withoutGateLines(barcodeImport.table, barcodeImport.qcLinesOff ?? []), sample.channels, barcodeImport.planes ?? undefined);
   }, [barcodeImport, sample]);
 
   /** The file's QC hierarchy alone, for importing the QC populations when the barcodes do not match. */
   const barcodeQcOnlyScheme = useMemo(() => {
     if (!barcodeImport?.qcTable || !sample) return null;
-    return resolveBarcodeScheme(barcodeImport.qcTable, sample.channels);
+    return resolveBarcodeScheme(withoutGateLines(barcodeImport.qcTable, barcodeImport.qcLinesOff ?? []), sample.channels);
   }, [barcodeImport, sample]);
 
+  /**
+   * The template as the import builds it: any per-gate QC settings the template file carries
+   * written in, and the barcode gates' axis edges at the Below zero field's depth once it is set.
+   */
+  const importTemplateOf = (draft: BarcodeImportDraft): BarcodeTemplate => {
+    const template = withQcSettings(draft.template, draft.qcGateSettings ?? {});
+    return draft.belowZero === undefined ? template : templateWithBelowZero(template, draft.belowZero);
+  };
+  /** The template the import builds with. */
+  const barcodeImportTemplate = useMemo(
+    () => (barcodeImport ? importTemplateOf(barcodeImport) : null),
+    [barcodeImport],
+  );
+  /** The workspace gates an import may reuse: all but those "Fit it instead" set aside; none in a new tree, which holds none. */
+  const barcodeIntoNewTree = barcodeImport?.applyTo === "new";
+  const barcodeReusableGates = useMemo(() => {
+    if (barcodeIntoNewTree) return [];
+    const off = new Set(barcodeImport?.qcReuseOff ?? []);
+    return Object.values(state.gates).filter((g) => !off.has(g.gate_id));
+  }, [barcodeImport?.qcReuseOff, state.gates, barcodeIntoNewTree]);
+
   const barcodeQcPreview = useMemo(() => {
-    if (!barcodeImport || !barcodeScheme || !sample) return null;
-    const preview = previewQcChainFor(barcodeScheme, barcodeImport.template, sample.channels);
+    if (!barcodeImport || !barcodeScheme || !sample || !barcodeImportTemplate) return null;
+    const preview = previewQcChainFor(barcodeScheme, barcodeImportTemplate, sample.channels);
     return preview.source === "none" ? null : preview;
-  }, [barcodeImport, barcodeScheme, sample]);
+  }, [barcodeImport, barcodeScheme, sample, barcodeImportTemplate]);
 
   const learnedBarcodeTemplate = useMemo(() => {
     if (!barcodeImport || !sample) return null;
@@ -4729,26 +4743,28 @@ export default function App({ hostProposals = null }: {
 
   /** A dry build, to tell the dialog how many gates would be reused and created. */
   const barcodeReusePreview = useMemo(() => {
-    if (!barcodeImport || !barcodeScheme || !sample || barcodeScheme.problems.length) return null;
+    if (!barcodeImport || !barcodeScheme || !sample || !barcodeImportTemplate || barcodeScheme.problems.length) return null;
     try {
-      const r = buildBarcodeGating(barcodeScheme, barcodeImport.template, sample.arcsinhCofactor, {
+      const r = buildBarcodeGating(barcodeScheme, barcodeImportTemplate, sample.arcsinhCofactor, {
         qc: barcodeImport.qc,
         channels: sample.channels,
-        existingGates: Object.values(state.gates),
+        existingGates: barcodeReusableGates,
         reuse: barcodeImport.reuse,
       });
       return { reused: r.reusedGateIds.length, created: r.nGates };
     } catch {
       return null;
     }
-  }, [barcodeImport, barcodeScheme, sample, state.gates]);
+  }, [barcodeImport, barcodeScheme, sample, barcodeImportTemplate, barcodeReusableGates]);
 
   async function loadBarcodeTemplateFile(file: File) {
     try {
       const parsed: unknown = JSON.parse(await file.text());
       if (!isBarcodeTemplate(parsed)) throw new Error("not a GateLab barcode template");
       const template = normalizeBarcodeTemplate(parsed);
-      setBarcodeImport((d) => (d ? { ...d, template, templateLabel: file.name } : d));
+      // The QC builder's choices start again from the file's: a template saved with "Save QC
+      // settings in template…" carries each gate's fit, share and tails.
+      setBarcodeImport((d) => (d ? { ...d, template, templateLabel: file.name, templateKind: "file", qcGateSettings: {} } : d));
     } catch (cause) {
       setError(`Could not read ${file.name} as a barcode template: ${cause instanceof Error ? cause.message : String(cause)}`);
     }
@@ -4835,8 +4851,10 @@ export default function App({ hostProposals = null }: {
       // has population lines, not only the template's chain, which may be empty.
       const ranges: Record<string, [number, number]> = {};
       const qc = qcOnly || draft.qc;
+      // The QC builder's choices, per gate: fit or not, the share held and the tails cut.
+      const template = importTemplateOf(draft);
       if (qc) {
-        const fullAxes = effectiveQcChain(scheme, draft.template).chain
+        const fullAxes = effectiveQcChain(scheme, template).chain
           .flatMap((p) => p.gates)
           .flatMap((g) => [...(g.xFull ? [g.x] : []), ...(g.yFull ? [g.y] : [])]);
         for (const name of fullAxes) {
@@ -4854,21 +4872,55 @@ export default function App({ hostProposals = null }: {
           if (Number.isFinite(lo) && Number.isFinite(hi)) ranges[ch.key] = [lo, hi];
         }
       }
-      const result = buildBarcodeGating(scheme, draft.template, sample.arcsinhCofactor, {
+      // The default template's Gaussian-parameter gates take their y thresholds from this file's
+      // own events (QcGateTemplate.yFit), every event of the file counted; pooled, from every
+      // event of every loaded file the created gates apply to (barcodeQcData.poolFiles).
+      const pool = draft.qcFitPooled ? barcodeQcData?.poolFiles ?? [] : [];
+      const pooled = pool.length > 1;
+      const result = buildBarcodeGating(scheme, template, sample.arcsinhCofactor, {
         qc,
         channels: sample.channels,
         ranges,
-        existingGates: Object.values(state.gates),
+        existingGates: barcodeReusableGates,
         reuse: draft.reuse,
+        qcFit: {
+          coverage: draft.qcFitCoverage,
+          column: (key) => {
+            if (pooled) {
+              const cols = pool.map((f) => f.column(key)).filter((c): c is ArrayLike<number> => !!c);
+              if (!cols.length) return undefined;
+              const out = new Float64Array(cols.reduce((n, c) => n + c.length, 0));
+              let o = 0;
+              for (const c of cols) for (let i = 0; i < c.length; i++) out[o++] = c[i];
+              return out;
+            }
+            const ch = sample.channels.find((c) => c.key === key);
+            return ch ? sample.fcs.columns[ch.columnIndex] : undefined;
+          },
+        },
       });
+      const fit = result.qcFit;
+      const percent = (share: number) => `${Math.round(share * 1000) / 10}%`;
+      const fitTo = pooled ? `the ${pool.length} files of this tree, pooled` : "this file";
+      const uniform = !!fit && fit.fitted.every((f) => f.coverage === fit.coverage && f.tails === "both");
+      const fitHow = (f: { coverage: number; tails: string }) =>
+        f.tails === "low" ? `the low tail cut, ${percent(f.coverage)} held from the lower edge up`
+          : f.tails === "high" ? `the high tail cut, ${percent(f.coverage)} held up to the upper edge`
+            : `the central ${percent(f.coverage)}`;
       const hasStrategy = state.root_population_id !== null && state.populations[state.root_population_id] !== undefined;
       if (activeStructureLocked) {
         throw new Error("Edits are set to this file only, so a strategy cannot be added here. Choose \"the tree\" as the edit target first; the strategy then goes into the tree for every file.");
       }
+      const newTreeName = draft.applyTo === "new" ? (draft.newTreeName ?? "").trim() : "";
+      // Into a new tree: added, made current and the strategy merged under its own All events,
+      // as one Undo step; the tree the user was on is left as it was.
+      const intoNew = newTreeName ? importedIntoNewTree(state, newTreeName, result) : null;
+      if (newTreeName && !intoNew) throw new Error(`The new tree "${newTreeName}" could not be added, so nothing was imported.`);
       queueCheckpoint("after-barcode-import");
       const attachTo: string | undefined = hasStrategy ? draft.parentId : undefined;
       const strategy = result;
-      dispatch({
+      if (intoNew) dispatch({ type: "adoptStrategy", base: state, next: intoNew.next });
+      else dispatch({
         type: "importGating",
         gates: strategy.gates,
         gate_order: strategy.gate_order,
@@ -4895,7 +4947,7 @@ export default function App({ hostProposals = null }: {
           `takes a declared shape only when the "# gate:" name matches the name the plane generates ` +
           `(for a 115In x 113In plane: 113+115-, 113+115+, 113-115-, 113-115+). Rename those lines and import again.`
         : null);
-      setImportMsg(
+      const message =
         (scheme.hierarchyOnly ? "Hierarchy: " : "Barcode scheme: ") +
           `${result.nGates} new gate${result.nGates === 1 ? "" : "s"}` +
           (result.reusedGateIds.length ? ` and ${result.reusedGateIds.length} reused` : "") +
@@ -4905,10 +4957,30 @@ export default function App({ hostProposals = null }: {
               ? result.qc.populations.map((p) => `${p.name}${p.parent ? ` (under ${p.parent})` : ""}`).join(", ")
               : result.qc.populations.map((p) => p.name).join(" → ")}`
             : "") +
-          (hasStrategy ? ` in ${state.populations[draft.parentId]?.name ?? "the current root"}` : "") +
-          ". Tweak the gates; the populations follow." +
-          (result.qc.skipped.length ? ` Left out: ${result.qc.skipped.join(" ")}` : ""),
-      );
+          (intoNew ? ` in the new tree "${newTreeName}", now the current tree`
+            : hasStrategy ? ` in ${state.populations[draft.parentId]?.name ?? "the current root"}` : "") +
+          "." +
+          (fit?.fitted.length
+            ? uniform
+              ? ` Thresholds fitted to ${fitTo}, each gate holding the central ${percent(fit.coverage)} of its events: ` +
+                fit.fitted.map((f) => `${f.name} ${f.channel} ${f.lo.toPrecision(6)} to ${f.hi.toPrecision(6)}`).join(", ") + "."
+              : ` Thresholds fitted to ${fitTo}: ` +
+                fit.fitted.map((f) => `${f.name} ${f.channel} ${f.lo.toPrecision(6)} to ${f.hi.toPrecision(6)} (${fitHow(f)})`).join(", ") + "."
+            : "") +
+          (fit?.kept.length
+            ? ` Template thresholds kept: ${fit.kept.map((k) => `${k.name} ${k.channel} ${k.lo} to ${k.hi} (${k.reason})`).join(", ")}.`
+            : "") +
+          " Tweak the gates; the populations follow." +
+          (result.qc.skipped.length ? ` Left out: ${result.qc.skipped.join(" ")}` : "");
+      setImportMsg(message);
+      // The barcode gates this import created (not those it reused), for Refine gates.
+      const reused = new Set(result.reusedGateIds);
+      const created = [...new Set(result.gatesByPlane.flatMap((p) => Object.values(p.gates)).filter((id): id is string => !!id && !reused.has(id)))];
+      if (created.length && activeSampleId) {
+        setRefineOffer({ message, gateIds: created, sampleId: activeSampleId });
+      } else {
+        setRefineOffer(null);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -5104,6 +5176,7 @@ export default function App({ hostProposals = null }: {
         : [];
       const warnings: string[] = [];
       const files: TailoredFile[] = [];
+      const compensationSteps: RecordingCompensationStep[] = [];
       let record: ChorusImportRecord | null = null;
       for (const r of chosen) {
         const entry = samples.find((e) => e.id === r.fileId);
@@ -5117,7 +5190,7 @@ export default function App({ hostProposals = null }: {
         for (const w of res.warnings) if (!warnings.includes(w)) warnings.push(w);
         const comp = resolveGatingMLCompensation(res.compensation, res.compensation_refs, entry.sample.instrument === "flow",
           entry.sample.spillover ?? null, { fcsHasSpillover: fcsDeclaresCompensation(entry.sample.fcs) });
-        if (comp.target !== null && entry.sample.compensationEnabled !== comp.target) entry.sample.setCompensation(comp.target);
+        compensationSteps.push({ sample: entry.sample, name: calledLoaded(entry.name, entry.id), target: comp.target });
         // Named after the sort whose snapshot the tree is, when a .cef says so, else the recording.
         const sig = treeSignature(r.recording.panel.gates);
         const origin = treeLabels.find((tl) => tl.sig === sig)?.label ?? null;
@@ -5125,13 +5198,22 @@ export default function App({ hostProposals = null }: {
         if (r.fileId === activeSampleId || !record) record = conv.record;
       }
       if (!files.length) throw new Error("None of the chosen files is loaded.");
+      // Every file set to the compensation its recording's gates are drawn on, all or nothing; a
+      // file on a Compensation-tab layer is refused, and every file changed is named (C-D2).
+      const compensation = applyChorusRecordingCompensation(compensationSteps);
       // One tree for every file: the viewed file's recording, or the largest group of files
       // recorded alike, and every other file tailored on the gates it shares with it. A file
       // whose recording differs in structure is reported: what was dropped, what follows.
       const templateId = templateOf(state.active_hierarchy_id, state.hierarchies)?.id ?? state.active_hierarchy_id;
-      const plan = planOneTreeImport(files, {
-        templateId, name: (lead) => lead.origin ?? lead.fileName.replace(/\.fcs$/i, ""), leadFileId: activeSampleId, existing: state.hierarchies,
-      });
+      let plan: ReturnType<typeof planOneTreeImport>;
+      try {
+        plan = planOneTreeImport(files, {
+          templateId, name: (lead) => lead.origin ?? lead.fileName.replace(/\.fcs$/i, ""), leadFileId: activeSampleId, existing: state.hierarchies,
+        });
+      } catch (e) {
+        compensation.rollback();
+        throw e;
+      }
       const name = plan.template.name;
       if (templateId !== state.active_hierarchy_id) dispatch({ type: "switchHierarchy", id: templateId, silent: true });
       dispatch({
@@ -5150,7 +5232,8 @@ export default function App({ hostProposals = null }: {
           (plan.differing.length
             ? ` ${plan.differing.length} file${plan.differing.length === 1 ? "" : "s"} recorded a different tree: ${describeDiffering(plan.differing)}.`
             : "") +
-          (existing ? " The previous gating is replaced; Undo brings it back." : ""),
+          (existing ? " The previous gating is replaced; Undo brings it back." : "") +
+          (compensation.changed.length ? ` ${chorusRecordingCompensationNote(compensation.changed)}` : ""),
       );
       setChorusImport(record);
       setError(warnings.length ? warnings.join("\n") : null);
@@ -5198,13 +5281,7 @@ export default function App({ hostProposals = null }: {
    * stored copy, the population its provenance links to, or null when the copy has none.
    */
   function populationIdInFileTree(fileId: string, popId: string): string | null {
-    const hid = hierarchyOfFile(fileId);
-    if (hid === state.active_hierarchy_id) return popId;
-    const copy = state.stored_hierarchies[hid];
-    const active = state.hierarchies.find((h) => h.id === state.active_hierarchy_id);
-    if (!copy || !active) return null;
-    const live = storeHierarchy(active, state);
-    return correspondingHierarchyId(live, popId, copy, { ...state.stored_hierarchies, [live.id]: live }, "population");
+    return populationInFileTree(state, hierarchyOfFile(fileId), popId);
   }
 
   /** Every loaded file with GateLab's counts under the hierarchy it is gated under. */
@@ -5424,7 +5501,7 @@ export default function App({ hostProposals = null }: {
         const pairs: { fileName: string; entryId: string; gatingMl: string }[] = [];
         const ambiguous: { fileName: string; fileId?: string; gates: number; entryIds: string[] }[] = [];
         for (const f of tailored) {
-          const hits = samples.filter((e) => sameFileName(e.name, f.fileName));
+          const hits = filesNamed(samples, f.fileName);
           if (hits.length === 1) {
             // Cytobank can tailor for "D2.fcs" and "d2.fcs" as two files: the loaded file takes
             // the one spelled as it is, or the only one matching ignoring case, never a guess.
@@ -6869,497 +6946,21 @@ export default function App({ hostProposals = null }: {
     // chosen for it, before anything is applied; the dialog holds Import until then.
     const missingMatrix = pendingImport.missingMatrix;
     if (missingMatrix && missingMatrix.supplied === null && !missingMatrix.useFcs) return;
-    // A tree lands on a group's template, never on a file's copy: the reducer drops a structural
-    // change to a locked copy without a word, and a plain click on a file makes its copy the live
-    // tree. So the live tree's template becomes live first, and everything below lands there.
-    const activeId = templateOf(state.active_hierarchy_id, state.hierarchies)?.id ?? state.active_hierarchy_id;
-    if (activeId !== state.active_hierarchy_id) dispatch({ type: "switchHierarchy", id: activeId });
+    // The switch to the live tree's template is the plan's first action, so a refused or failed
+    // import leaves the live tree as it was (planGatingImport).
     if (gatingImportBusyRef.current) return;
     gatingImportBusyRef.current = true;
     setGatingImportBusy(true);
-    // Every sample whose spillover this import touches, with its state before. A failure after
-    // a matrix had been installed used to leave that matrix in place with no strategy to go
-    // with it; until the strategy is committed, a failure puts every sample back.
-    const touched: { sample: Sample; name: string; snapshot: ReturnType<Sample["spilloverSnapshot"]> }[] = [];
-    let committed = false;
-    // A file holding a matrix applied in the Compensation tab cannot also be compensated with the
-    // file's or the workspace's matrix (Sample.setCompensation refuses beside a profile layer).
-    // Whether the import should give up that layer or keep it is not decided here, so the import
-    // is refused, naming the file: the viewed file and the files with trees of their own before
-    // anything changes, a copy of the viewed file before its own matrix is touched.
-    const refuseBesideProfileLayer = (target: Sample, name: string) => {
-      const status = target.compensatedLayerStatus();
-      if (status.state === "missing" || status.metadata.runtimeIdentity !== "profile") return;
-      throw new Error(
-        `${name} holds a compensation matrix applied in the Compensation tab, and these gates are drawn on the spillover matrix ${pendingImport.externalSpillover ? "the imported workspace names" : "the FCS file carries"}. The import does not replace one compensation with the other, so the gating strategy was not imported. Remove the matrix in the Compensation tab to import these gates on that compensation.`,
-      );
-    };
-    const viewedName = calledLoaded(fileName, activeSampleId);
     try {
-      const res = pendingImport.result;
-      const comp = pendingImport.compensation;
-      const displayContextBeforeImport = sample.workspaceScaleContextKey;
-      const existingStrategy = state.root_population_id !== null && hasGatingStrategy({
-        gates: state.gates,
-        populations: state.populations,
-        root_population_id: state.root_population_id,
+      const plan = planGatingImport(pendingImport, {
+        mode, target, sample, activeSampleId, fileName, samples, checkedSamples, state,
+        activeHierarchyName: activeHierarchy?.name ?? "", hierarchyOfFile, calledLoaded,
       });
-      const mergeBlockedReason = gatingMergeSpaceConflict({
-        hasExistingStrategy: existingStrategy,
-        isFlow: sample.instrument === "flow",
-        currentCompensation: sample.compensationEnabled,
-        importedCompensationTarget: comp.target,
-        currentCytofCofactor: sample.arcsinhCofactor,
-        importedCytofCofactor: res.cytof_cofactor,
+      if ("refused" in plan) setError(plan.refused);
+      else await commitGatingImport(plan, {
+        dispatch, checkpointCurrentWorkspace, queueCheckpoint, setGlobalScales, preserveScalesForContext, bumpScales,
+        setXRange, setYRange, setPendingGatingMlImport, setError, setImportMsg, setFlowJoReferences,
       });
-      if (mode === "merge" && mergeBlockedReason) throw new Error(mergeBlockedReason);
-      if (comp.target === true) refuseBesideProfileLayer(sample, viewedName);
-      for (const tree of pendingImport.siblingTrees ?? []) {
-        if (!tree.sampleId || tree.compensation?.target !== true) continue;
-        const entry = samples.find((e) => e.id === tree.sampleId);
-        if (entry) refuseBesideProfileLayer(entry.sample, calledLoaded(entry.name, entry.id));
-      }
-      // The file's CyTOF cofactor is set to the imported one below (restoreGatingMLScaleState),
-      // and a CyTOF profile layer holds only at the cofactor it was applied at: at another it is
-      // stale and the file returns to Original (Sample.setCytofCofactor). The import then
-      // succeeded, said the profile layer was made active, and counted every gate on the
-      // uncompensated values. Whether the layer should follow the cofactor is not decided here,
-      // so the import is refused, before anything changes.
-      const heldLayer = sample.compensatedLayerStatus();
-      const importedCofactor = res.cytof_cofactor;
-      if (
-        sample.instrument === "cytof" &&
-        sample.hostedAssaySpace !== "display" &&
-        importedCofactor !== null && Number.isFinite(importedCofactor) && importedCofactor > 0 &&
-        importedCofactor !== sample.arcsinhCofactor &&
-        heldLayer.state === "ready" &&
-        heldLayer.metadata.runtimeIdentity === "profile" &&
-        heldLayer.metadata.transformBinding.kind === "cytof-asinh" &&
-        (sample.activeLayer === "compensated" || pendingImport.profileLayer?.action === "activate")
-      ) {
-        const name = calledLoaded(fileName, activeSampleId);
-        throw new Error(
-          `${name} ${sample.activeLayer === "compensated" ? "is compensated with a profile" : "holds the compensation profile these gates were drawn on"}, applied at arcsinh cofactor ${heldLayer.metadata.transformBinding.cofactor}, and these gates were drawn at cofactor ${importedCofactor}. A CyTOF profile layer holds only at the cofactor it was applied at, so importing would leave ${name} on its original values; the gating strategy was not imported.`,
-        );
-      }
-      if (mode === "replace") {
-        // Replacing the hierarchy is destructive; merge mode retains the current strategy.
-        await checkpointCurrentWorkspace("before-gatingml-replace");
-      }
-      // Every tree drawn on another loaded file gets the same decision applied to ITS sample,
-      // and first: a file whose hierarchy was imported while it stayed on its original layer
-      // evaluated every fluorescence gate on uncompensated values. Done before the primary is
-      // touched, so a file whose matrix cannot be applied aborts the import with nothing changed.
-      for (const tree of pendingImport.siblingTrees ?? []) {
-        if (!tree.sampleId || !tree.compensation) continue;
-        const entry = samples.find((e) => e.id === tree.sampleId);
-        if (!entry) continue;
-        const target = entry.sample;
-        const own = tree.compensation;
-        touched.push({ sample: target, name: calledLoaded(entry.name, entry.id), snapshot: target.spilloverSnapshot() });
-        if (
-          own.target === true &&
-          tree.externalSpillover &&
-          !(tree.externalSpillover.differsFromEmbedded && pendingImport.matrixChoice === "file")
-        ) {
-          target.installExternalSpillover(
-            tree.externalSpillover.matrix,
-            tree.externalSpillover.label,
-            { replaceEmbedded: tree.externalSpillover.replacesEmbedded },
-          );
-        }
-        if (own.target !== null) {
-          target.setCompensation(own.target);
-          if (target.compensationEnabled !== own.target) {
-            throw new Error(
-              `The spillover matrix could not be applied to ${entry.name}, so the gating strategy was not imported.`,
-            );
-          }
-        }
-      }
-      // A loaded file that is the viewed file's own acquisition under another name (its identity
-      // keywords confirmed, its events as many) and has no tree of its own in this import follows
-      // the viewed file's tree, and takes its compensation too: the matrix it is installed with
-      // and the layer. It stayed on its original layer, its fluorescence gates evaluated on
-      // uncompensated values, while the result said "applied to all 2 files · FCS compensation
-      // enabled" (#343's round-4 verifier, FR-FCM-Z2V4 F_022 and a copy: 863 against 770 and
-      // FlowJo's 771), on every route that imports one tree: onto a loaded file with only its copy
-      // beside it, the open dialog with a file and its copy, and "One hierarchy per file" cleared.
-      const ownTree = new Set<string>([
-        ...(activeSampleId ? [activeSampleId] : []),
-        ...(pendingImport.siblingTrees ?? []).flatMap((tree) => [tree.sampleId, tree.entryId]).filter((id): id is string => !!id),
-      ]);
-      const viewedIdentity = identityKeywords(sample.fcs.keywords);
-      const copiesOfViewed = samples.filter((entry) =>
-        !ownTree.has(entry.id) &&
-        entry.sample.instrument === sample.instrument &&
-        entry.sample.fcs.nEvents === sample.fcs.nEvents &&
-        compareIdentity(viewedIdentity, identityKeywords(entry.sample.fcs.keywords)).verdict === "confirmed");
-      for (const entry of copiesOfViewed) {
-        const target = entry.sample;
-        if (comp.target === true) refuseBesideProfileLayer(target, calledLoaded(entry.name, entry.id));
-        touched.push({ sample: target, name: calledLoaded(entry.name, entry.id), snapshot: target.spilloverSnapshot() });
-        if (
-          comp.target === true &&
-          pendingImport.externalSpillover &&
-          !(pendingImport.externalSpillover.differsFromEmbedded && pendingImport.matrixChoice === "file")
-        ) {
-          target.installExternalSpillover(
-            pendingImport.externalSpillover.matrix,
-            pendingImport.externalSpillover.label,
-            { replaceEmbedded: target.spillover !== null },
-          );
-        }
-        if (comp.target !== null) {
-          target.setCompensation(comp.target);
-          if (target.compensationEnabled !== comp.target) {
-            throw new Error(
-              `The spillover matrix could not be applied to ${calledLoaded(entry.name, entry.id)}, a copy of the viewed file, so the gating strategy was not imported.`,
-            );
-          }
-        }
-      }
-      // Installed only now that the import is going ahead. It rewrites every fluorescence value,
-      // so it must not happen while the confirmation dialog can still be dismissed.
-      touched.push({ sample, name: viewedName, snapshot: sample.spilloverSnapshot() });
-      if (
-        comp.target === true &&
-        pendingImport.externalSpillover &&
-        // Declining the workspace's matrix leaves the file's in place, which needs no install.
-        !(pendingImport.externalSpillover.differsFromEmbedded && pendingImport.matrixChoice === "file")
-      ) {
-        sample.installExternalSpillover(
-          pendingImport.externalSpillover.matrix,
-          pendingImport.externalSpillover.label,
-          { replaceEmbedded: pendingImport.externalSpillover.replacesEmbedded },
-        );
-      }
-
-      const compensationChanged = comp.target !== null && sample.compensationEnabled !== comp.target;
-      if (comp.target !== null) {
-        sample.setCompensation(comp.target);
-        if (sample.compensationEnabled !== comp.target) {
-          throw new Error("The FCS spillover matrix could not be applied, so the gating strategy was not imported.");
-        }
-        setXRange(null);
-        setYRange(null);
-      }
-      // The layer the gates were drawn on, where the file holds it (resolveGatingMLProfile).
-      const profileActivated = pendingImport.profileLayer?.action === "activate" && sample.activeLayer !== "compensated";
-      if (profileActivated) {
-        const hash = pendingImport.profileLayer!.record.profile.profile_hash;
-        const status = sample.compensatedLayerStatus();
-        if (status.state !== "ready" || status.metadata.runtimeIdentity !== "profile" || status.metadata.profileHash !== hash) {
-          throw new Error("The compensation profile these gates were drawn on is no longer installed on this file, so the gating strategy was not imported.");
-        }
-        sample.setActiveLayer("compensated");
-        setXRange(null);
-        setYRange(null);
-      }
-      // v3 scale metadata carries axis endpoints in compensated linear space. Restore transforms
-      // first, then map those endpoints into GateLab's own display coordinates. Legacy lo/hi are
-      // deliberately not applied because GateLabR/flowCore uses a different logicle display scale.
-      const restoredScales = restoreGatingMLScaleState(sample, res.scales, res.cytof_cofactor);
-      const restoredRanges = Object.keys(restoredScales.ranges).length;
-      if (restoredRanges) {
-        const targetContext = sample.workspaceScaleContextKey;
-        const contextChanged = targetContext !== displayContextBeforeImport;
-        if (contextChanged) preserveScalesForContext(targetContext);
-        setGlobalScales((current) => contextChanged
-          ? { ...restoredScales.ranges }
-          : { ...current, ...restoredScales.ranges });
-      }
-      if (restoredScales.transformsChanged || restoredRanges) {
-        setXRange(null);
-        setYRange(null);
-        bumpScales();
-      }
-      committed = true;
-      queueCheckpoint("after-gatingml-import");
-      const siblings = pendingImport.siblingTrees ?? [];
-      // Which hierarchy each FCS belongs to, when the workspace was imported one hierarchy per
-      // file. Collected as the hierarchies are created, because the id is only known here.
-      const assignments: Record<string, string> = {};
-      // Each tree goes on the loaded entry the open paired it with, by id; a file name can be
-      // carried by two loaded files, and the first of them was not necessarily the one.
-      const loadedId = (id: string | null | undefined): string | null =>
-        id && samples.some((entry) => entry.id === id) ? id : null;
-      // Per-file import, the way FlowJo means it: files whose strategies share a STRUCTURE
-      // (populations and gate identities, geometry aside) share one template hierarchy, and
-      // every file gets a file-owned, structure-locked copy of it carrying its own tailored
-      // coordinates, with provenance back to the template's gates. A file whose structure
-      // differs starts a template of its own. Each sample as its own unlinked hierarchy plus a
-      // copy on top doubled the hierarchies and lost the fact that they were one tree.
-      const perFileFiles: TailoredFile[] = [];
-      const primaryId = pendingImport.primaryFileName ? loadedId(pendingImport.primaryEntryId) : null;
-      // Each file's channels by the detector ($PnN) they read, so its gates are matched with the
-      // tree's by detector: two samples of one workspace can label a detector differently, and a
-      // file whose labels differed from the tree's file lost its own gates on them.
-      const detectorsOf = (id: string): Record<string, string> | undefined => {
-        const entry = samples.find((e) => e.id === id);
-        return entry ? Object.fromEntries(entry.sample.channels.map((c) => [c.key, c.pnn])) : undefined;
-      };
-      if (pendingImport.primaryFileName && primaryId) {
-        perFileFiles.push({ fileId: primaryId, fileName: pendingImport.primaryFileName, tree: res, origin: pendingImport.primaryOrigin ?? null, detectors: detectorsOf(primaryId) });
-      }
-      if (pendingImport.primaryFileName) {
-        for (const tree of siblings) {
-          const id = tree.fileName ? loadedId(tree.entryId) : null;
-          if (id && tree.fileName) perFileFiles.push({ fileId: id, fileName: tree.fileName, tree: tree.result, origin: tree.origin ?? null, detectors: detectorsOf(id) });
-        }
-      }
-      // Found files whose own strategy could not be read, and files no sample is: they follow
-      // the tree, and are counted.
-      const unreadIds = (pendingImport.unreadFiles ?? []).flatMap(({ name, entryId, reason }) => {
-        const id = loadedId(entryId);
-        return id && !perFileFiles.some((f) => f.fileId === id) ? [{ id, name, reason: reason ?? "unreadable" }] : [];
-      });
-      const followIds = (pendingImport.followFiles ?? []).flatMap(({ name, entryId }) => {
-        const id = loadedId(entryId);
-        return id && !perFileFiles.some((f) => f.fileId === id) && !unreadIds.some((u) => u.id === id) ? [{ id, name }] : [];
-      });
-      let perFileSummary: string | null = null;
-      let tailoredCount: number | null = null;
-      /** Files a merge left on their own tailored copy of the tree. */
-      let tailoringKept = 0;
-      let cytobankSummary = "";
-      const notImported = siblings.filter((tree) => !tree.fileName || !loadedId(tree.entryId)).map((tree) => tree.name);
-      // A per-file import is laid out as one: also when one file is left to give the tree, the
-      // others' strategies unreadable -- they are then named as following it, not lost under
-      // "applied to all N files".
-      if (pendingImport.primaryFileName && perFileFiles.length > 0 && (perFileFiles.length > 1 || unreadIds.length > 0) && mode === "replace") {
-        // One tree, tailored per file: the primary's strategy is the tree, and every other file
-        // gets it with its own coordinates on the gates they share. Files whose strategy differs
-        // in structure are reported by name with what was dropped and what follows the tree.
-        const plan = planOneTreeImport(perFileFiles, {
-          templateId: activeId, leadFileId: primaryId, existing: state.hierarchies,
-          name: (lead) => templateNameFromOrigin({ key: "", lead, files: perFileFiles }, "Imported strategy"),
-        });
-        const name = plan.template.name;
-        // Files whose own gates stay on channels the tree's file labels otherwise, or are drawn as
-        // another kind: matched with the tree by detector, they keep their own, and so their copy
-        // is out of step with the tree -- edits to it do not reach them -- which is said, not left
-        // to be found.
-        const ownLabels = plan.copies.filter((copy) => Object.entries(copy.source_gate_ids ?? {}).some(([own, source]) => {
-          const a = copy.gates[own], b = plan.template.tree.gates[source];
-          return !!a && !!b && (a.x_channel !== b.x_channel || a.y_channel !== b.y_channel || a.gate_type !== b.gate_type);
-        })).map((copy) => {
-          const f = perFileFiles.find((x) => x.fileId === copy.owner_sample_id);
-          return f ? calledLoaded(f.fileName, f.fileId) : "";
-        }).filter(Boolean);
-        // Other files whose own matrix differs from their sample's: settled by the dialog's answer.
-        const matrixFiles = siblings.filter((tree) => tree.sampleId && tree.externalSpillover?.differsFromEmbedded && tree.compensation?.target === true)
-          .map((tree) => calledLoaded(tree.fileName ?? tree.name, tree.entryId));
-        // Files named as the other messages name them: told from another loaded file of their name.
-        const leadName = calledLoaded(plan.lead.fileName, plan.lead.fileId);
-        const differing = plan.differing.map((d) => ({ ...d, fileName: calledLoaded(d.fileName, d.fileId) }));
-        dispatch({
-          type: "importGating",
-          gates: plan.template.tree.gates,
-          gate_order: plan.template.tree.gate_order,
-          populations: plan.template.tree.populations,
-          root_population_id: plan.template.tree.root_population_id,
-          mode: "replace",
-          clearHistory: compensationChanged || restoredScales.transformsChanged,
-        });
-        dispatch({ type: "renameHierarchy", id: activeId, name });
-        // A file whose strategy could not be read follows the tree, whatever it followed before,
-        // and is counted with the files that follow it: the line used to count only the files
-        // it could read, and disagreed with the tree's own summary.
-        // So does a file the open loaded that no sample in the workspace is: it has no strategy of
-        // its own to tailor, and the result names it (the source note says why).
-        const assignments = {
-          ...plan.assignments,
-          ...Object.fromEntries([...unreadIds, ...followIds].map((u) => [u.id, activeId])),
-        };
-        if (plan.copies.length) dispatch({ type: "addHierarchyCopies", copies: plan.copies, activeHierarchyId: activeId, assignments });
-        else dispatch({ type: "assignFileHierarchies", assignments });
-        const unread = unreadIds.length;
-        const follow = followIds.length;
-        // A FACSDiva or FACSChorus experiment is not a workspace.
-        const asInSource = pendingImport.sourceKind === "flowjo" ? " as in the workspace"
-          : pendingImport.sourceKind === "diva" || pendingImport.sourceKind === "chorus" ? " as in the experiment" : "";
-        const unreadOf = (reason: "unreadable" | "unapplied") => unreadIds.filter((u) => u.reason === reason);
-        const said = (list: readonly { id: string; name: string }[], why: (one: boolean) => string) => list.length
-          ? ` ${list.map((u) => calledLoaded(u.name, u.id)).join(", ")} ${list.length === 1 ? "follows" : "follow"} it without tailoring: ${why(list.length === 1)}.`
-          : "";
-        // The files that follow with no tree of their own are counted here and named once, with
-        // why, in the source note: named here too, with another reason, they read as two claims.
-        perFileSummary =
-          `Imported one tree, "${name}", from ${leadName} for ${perFileFiles.length + unread + follow} files: ` +
-          `${plan.following + unread + follow} ${plan.following + unread + follow === 1 ? "follows" : "follow"} it${unread || follow ? "" : asInSource}, ${plan.copies.length} tailored.` +
-          said(unreadOf("unreadable"), (one) => `${one ? "its strategy" : "their strategies"} could not be read`) +
-          said(unreadOf("unapplied"), (one) => `${one ? "its tree" : "their trees"} could not be applied to ${one ? "it" : "them"}`) +
-          (differing.length
-            ? ` ${differing.length} file${differing.length === 1 ? "" : "s"} carried a different tree: ${describeDiffering(differing)}.`
-            : "") +
-          (ownLabels.length
-            ? ` ${ownLabels.join(", ")} ${ownLabels.length === 1 ? "labels" : "label"} a detector differently from ${leadName}, ` +
-              `or ${ownLabels.length === 1 ? "draws" : "draw"} a gate as another kind, and ${ownLabels.length === 1 ? "keeps its own" : "keep their own"} there; ` +
-              `edits to the tree do not reach ${ownLabels.length === 1 ? "that file" : "those files"}.`
-            : "") +
-          (matrixFiles.length
-            ? ` ${matrixFiles.join(", ")} ${matrixFiles.length === 1 ? "carries" : "carry"} a matrix that differs from ${matrixFiles.length === 1 ? "its" : "their"} sample's in the workspace; ` +
-              `${pendingImport.matrixChoice === "file" ? "the file's own" : "the workspace's"} was used, as chosen.`
-            : "");
-      } else if (target !== "all" && samples.length > 1 && state.root_population_id) {
-        // The selected files, or the viewed file, take the imported coordinates as tailoring of
-        // the tree they already follow. That needs the tree's structure; the dialog only offers
-        // it then, and this is the same check.
-        const current = { gates: state.gates, gate_order: state.gate_order, populations: state.populations, root_population_id: state.root_population_id };
-        if (!sameStructure(current, res)) {
-          throw new Error("The imported tree differs in structure from the current tree, so it cannot tailor files. Import it for all files to replace the tree, or open it in a new workspace.");
-        }
-        const targetIds = target === "viewed" ? (activeSampleId ? [activeSampleId] : []) : checkedSamples.map((entry) => entry.id);
-        const files: TailoredFile[] = targetIds.flatMap((id) => {
-          const entry = samples.find((candidate) => candidate.id === id);
-          return entry ? [{ fileId: id, fileName: entry.name, tree: res }] : [];
-        });
-        const tailoring = tailorFilesToTree({ id: activeId, name: activeHierarchy?.name ?? "", tree: current }, files, state.hierarchies, new Set(targetIds));
-        // The tree stays live: the viewed file's tailoring shows on its gates (viewedGates).
-        if (tailoring.copies.length) dispatch({ type: "addHierarchyCopies", copies: tailoring.copies, activeHierarchyId: activeId, assignments: tailoring.assignments });
-        else if (Object.keys(tailoring.assignments).length) dispatch({ type: "assignFileHierarchies", assignments: tailoring.assignments });
-        tailoredCount = tailoring.copies.length;
-      } else {
-        dispatch({
-          type: "importGating",
-          gates: res.gates,
-          gate_order: res.gate_order,
-          populations: res.populations,
-          root_population_id: res.root_population_id,
-          mode,
-          clearHistory: compensationChanged || restoredScales.transformsChanged,
-        });
-        // Every file follows the tree; a copy a file had is dropped with the move, as the dialog
-        // said -- when the tree is replaced. A merge keeps the tree, so a file already tailored to
-        // it keeps its copy, which the merge's new gates reach like any edit to the tree: moving
-        // it back onto the tree threw away the per-file geometry an earlier import had given it,
-        // and it drifted to another sample's.
-        const followsTree = (fileId: string): boolean => {
-          let id: string | undefined = hierarchyOfFile(fileId);
-          const seen = new Set<string>();
-          while (id && !seen.has(id)) {
-            if (id === activeId) return true;
-            seen.add(id);
-            id = state.hierarchies.find((h) => h.id === id)?.source_hierarchy_id ?? undefined;
-          }
-          return false;
-        };
-        for (const entry of samples) {
-          if (mode === "merge" && followsTree(entry.id)) {
-            if (hierarchyOfFile(entry.id) !== activeId) tailoringKept += 1;
-            continue;
-          }
-          assignments[entry.id] = activeId;
-        }
-        // ...except that a file Cytobank tailored gates for takes them, as its own tailoring of the
-        // tree, and no other file does.
-        const cytobankFiles: TailoredFile[] = mode === "replace"
-          ? (pendingImport.cytobankTailoring ?? []).flatMap((c) => loadedId(c.entryId) ? [{ fileId: c.entryId, fileName: c.fileName, tree: c.result }] : [])
-          : [];
-        const cytobankPlan = cytobankFiles.length
-          ? tailorFilesToTree(
-              { id: activeId, name: activeHierarchy?.name ?? "", tree: { gates: res.gates, gate_order: res.gate_order, populations: res.populations, root_population_id: res.root_population_id } },
-              cytobankFiles, state.hierarchies, new Set(cytobankFiles.filter((f) => sameStructure(f.tree, res)).map((f) => f.fileId)))
-          : null;
-        if (cytobankPlan) {
-          Object.assign(assignments, cytobankPlan.assignments);
-          const tailoredNames = cytobankPlan.copies.map((c) => samples.find((e) => e.id === c.owner_sample_id)?.name ?? "").filter(Boolean);
-          cytobankSummary = tailoredNames.length
-            ? ` · Cytobank's tailored gates applied to ${tailoredNames.length === 1 ? "the file" : `the ${tailoredNames.length} files`} they were tailored for: ${tailoredNames.join(", ")}`
-            : "";
-        } else if ((pendingImport.cytobankTailoring ?? []).length && mode !== "replace") {
-          cytobankSummary = " · Cytobank's per-file tailoring was not applied: it applies when the tree is replaced, not merged";
-        }
-        if (cytobankPlan?.copies.length) {
-          dispatch({ type: "addHierarchyCopies", copies: cytobankPlan.copies, activeHierarchyId: activeId, assignments });
-        } else if (Object.keys(assignments).length) {
-          dispatch({ type: "assignFileHierarchies", assignments });
-        }
-      }
-      setPendingGatingMlImport(null);
-      const said = [...res.warnings, ...(pendingImport.notes ?? [])];
-      setError(said.length ? said.join("\n") : null);
-      // Where one tree is applied to every file, the files it is applied to whose compensation is
-      // not what the import set on the viewed file: another sample following by choice, or a file
-      // no sample is, keeps its own layer, and is named rather than covered by "FCS compensation
-      // enabled" said once for them all.
-      const layerDiffers = perFileSummary || tailoredCount !== null || samples.length < 2 || comp.target === null
-        ? []
-        : samples.filter((entry) => entry.sample.instrument === "flow" && entry.sample.compensationEnabled !== comp.target)
-          .map((entry) => calledLoaded(entry.name, entry.id));
-      const layerNote = layerDiffers.length
-        ? (comp.target === true
-            ? ` on ${samples.length - layerDiffers.length} of ${samples.length} files; ${layerDiffers.join(", ")} ${layerDiffers.length === 1 ? "is" : "are"} not compensated`
-            : `; ${layerDiffers.join(", ")} ${layerDiffers.length === 1 ? "is" : "are"} still compensated`)
-        : "";
-      setImportMsg(perFileSummary
-        ? perFileSummary +
-          (comp.target === true ? " FCS compensation enabled." : "") +
-          (comp.target === false ? " Compensation disabled." : "") +
-          pendingImport.sourceNote
-        :
-        `${mode === "merge" ? "Merged" : "Imported"} ${res.n_gates_imported} gates, ${res.n_pops_imported} populations` +
-          (tailoredCount !== null
-            ? (target === "viewed"
-                ? ` · as ${fileName}'s tailoring${tailoredCount ? "" : " (same coordinates as the tree, so nothing is tailored)"}`
-                : ` · as tailoring for the ${checkedSamples.length} selected file${checkedSamples.length === 1 ? "" : "s"} (${tailoredCount} tailored)`)
-            : samples.length > 1
-              ? mode === "merge"
-                ? ` · merged into the tree all ${samples.length} files follow` +
-                  (tailoringKept ? `; ${tailoringKept === 1 ? "the file" : `the ${tailoringKept} files`} tailored to it keep${tailoringKept === 1 ? "s its" : " their"} tailoring` : "")
-                : ` · applied to all ${samples.length} files`
-              : "") +
-          (tailoredCount !== null ? "" : mode === "merge" ? " · existing strategy retained" : " · current strategy replaced") +
-          (comp.target === true
-            ? (pendingImport.externalSpillover?.source === "supplied"
-                ? ` · compensation enabled with the matrix from ${pendingImport.externalSpillover.label}`
-                : pendingImport.missingMatrix?.useFcs
-                  ? " · compensation enabled with this FCS file's own matrix, chosen in place of the one the gates were drawn under"
-                  : " · FCS compensation enabled") + layerNote
-            : "") +
-          (comp.target === false ? ` · compensation disabled${layerNote}` : "") +
-          (profileActivated ? " · the compensation profile the gates were drawn on made active" : "") +
-          (pendingImport.profileLayer?.action === "absent" ? " · drawn on a compensation profile this file is not compensated with" : "") +
-          (siblings.filter((tree) => tree.sampleId && tree.compensation?.target === true).length
-            ? ` · compensation applied to ${siblings.filter((tree) => tree.sampleId && tree.compensation?.target === true).length} further file(s)`
-            : "") +
-          // Files, named as files: this sat under a tree heading, as though they were trees.
-          (siblings.length && mode === "merge"
-            ? ` · only ${pendingImport.primaryFileName ?? fileName}'s tree was merged; the trees of ${siblings.map((tree) => tree.fileName ?? tree.name).join(", ")} were not imported`
-            : notImported.length
-              ? ` · the trees of ${notImported.join(", ")} were not imported: ${notImported.length === 1 ? "that file is" : "those files are"} not loaded`
-              : "") +
-          (res.skipped_channels.length
-            ? ` · skipped channels: ${res.skipped_channels.join(", ")}`
-            : "") +
-          (res.warnings.length ? ` · ${res.warnings.length} population${res.warnings.length === 1 ? "" : "s"} not imported, each named in the warning` : "") +
-          cytobankSummary +
-          pendingImport.sourceNote,
-      );
-      // What FlowJo counted, where this import came from a FlowJo workspace; none otherwise, so a
-      // later import of another kind does not leave an earlier one's counts to be compared.
-      setFlowJoReferences(pendingImport.flowJoReferences ?? []);
-    } catch (e) {
-      const why = e instanceof Error ? e.message : String(e);
-      // Each file is put back on its own: one that cannot be no longer stops the rest, and is
-      // named. A throw here used to escape the handler, leaving the files after it unrestored
-      // and no message at all.
-      const notRestored: string[] = [];
-      if (!committed) {
-        for (const t0 of touched.reverse()) {
-          try {
-            t0.sample.restoreSpillover(t0.snapshot);
-          } catch (restoreError) {
-            notRestored.push(`${t0.name} could not be put back as it was: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`);
-          }
-        }
-        if (touched.length) {
-          setXRange(null);
-          setYRange(null);
-        }
-      }
-      setError([why, ...notRestored].join("\n"));
     } finally {
       gatingImportBusyRef.current = false;
       setGatingImportBusy(false);
@@ -7739,6 +7340,8 @@ export default function App({ hostProposals = null }: {
         gates: tree.gates,
         populations: tree.populations,
         root_population_id: tree.root_population_id,
+        // A legacy CyTOF gate's vertices are arcsinh values, read through the file's gating column (T-D4).
+        unrecordedTransform: (channel) => (sample.gatingSpace === "raw" ? { kind: "identity" } : sample.transformSpec(channel)),
       });
       const stem = source.name.replace(/\.cef$/i, "");
       const name = `${stem} (GateLab).cef`;
@@ -7973,9 +7576,13 @@ export default function App({ hostProposals = null }: {
    * the selection stay and the gates are evaluated on the new values; the axis ranges are fitted
    * again, since one assay's are not another's. Compensated layers are linear values beside
    * counts: drawing a display assay sets them aside with their bindings, and drawing a linear
-   * assay again installs them from the object.
+   * assay again installs them from the object, on Original: the assay picked is drawn as it is,
+   * and Compensated is one click away. `layersBefore` holds each file's active layer as the user
+   * left it, before the header turned compensation off to switch: until the user edits a gate,
+   * every save writes each file's binding as it was then (hostedAsSavedBindingsRef), so a
+   * switch alone never stores a file as uncompensated (David, 2026-12-16).
    */
-  async function switchHostedAssay(assayId: string): Promise<void> {
+  async function switchHostedAssay(assayId: string, layersBefore?: ReadonlyMap<string, "original" | "compensated">): Promise<void> {
     if (!isSceHost || !host.datasets || !hostDatasetDescriptor || assayId === hostDrawnAssayId) return;
     const assay = hostDatasetDescriptor.assays.find((candidate) => candidate.id === assayId);
     if (!assay) {
@@ -8008,6 +7615,27 @@ export default function App({ hostProposals = null }: {
       cancelCompensationCandidatePreview(t("The drawn assay changed."));
       const manager = compensationManagerRef.current!;
       const carried = hostedCompensationBindingsRef.current;
+      // The bindings as the user left them, saved until they edit a gate (kept from the first of
+      // several switches).
+      if (hostedAsSavedBindingsRef.current === null) {
+        const asSaved = new Map<string, SampleAssayBinding>();
+        for (const entry of samples) {
+          if (!entry.hostSource) continue;
+          const status = entry.sample.compensatedLayerStatus();
+          if (status.state !== "missing" && status.metadata.runtimeIdentity === "profile") {
+            const { runtimeIdentity: _runtimeIdentity, ...persisted } = status.metadata;
+            asSaved.set(entry.id, {
+              schema: SAMPLE_ASSAY_BINDING_SCHEMA,
+              activeLayer: layersBefore?.get(entry.id) ?? entry.sample.activeLayer,
+              compensatedLayer: persisted,
+            });
+          } else {
+            const aside = carried.get(entry.id);
+            if (aside) asSaved.set(entry.id, aside);
+          }
+        }
+        if (asSaved.size > 0) hostedAsSavedBindingsRef.current = asSaved;
+      }
       const next = samples.map((entry) => {
         const hosted = byId.get(entry.id);
         if (!hosted || !entry.hostSource) return entry;
@@ -8055,12 +7683,36 @@ export default function App({ hostProposals = null }: {
         ? t("Drawing {assay} as stored", { assay: assay.id })
         : t("Drawing {assay}", { assay: assay.id }));
       if (assay.coordinateSpace !== "display" && carried.size > 0) {
+        // A layer R computed from another assay is not installed beside this one, and is said; its
+        // binding is kept aside, saved as it was, and installed when that assay is drawn again.
+        const notInstalled: HostedSourceAssayMismatch[] = [];
+        const keptAside = new Map<string, SampleAssayBinding>();
+        // On Original: the assay picked is drawn as it is (a binding kept aside since the launch
+        // still says the layer it was saved on).
         await restoreCompensationBindings(
           workspaceCompensation.lineages,
-          next.map((entry) => carried.get(entry.id) ?? null),
+          next.map((entry) => {
+            const binding = carried.get(entry.id);
+            return binding ? { ...binding, activeLayer: "original" as const } : null;
+          }),
           next,
+          (mismatch, entry) => {
+            notInstalled.push(mismatch);
+            const binding = carried.get(entry.id);
+            if (binding) keptAside.set(entry.id, binding);
+          },
         );
-        hostedCompensationBindingsRef.current = new Map();
+        hostedCompensationBindingsRef.current = keptAside;
+        if (notInstalled.length > 0) {
+          const notice = hostedSourceAssayNotice(notInstalled, t);
+          hostedSourceNoticeRef.current = notice;
+          setError(notice);
+        } else {
+          // Every layer kept aside is back: the notice that named them no longer holds.
+          const shown = hostedSourceNoticeRef.current;
+          hostedSourceNoticeRef.current = null;
+          if (shown !== null) setError((current) => (current === shown ? null : current));
+        }
       }
     } catch (cause) {
       setImportMsg(null);
@@ -8194,6 +7846,7 @@ export default function App({ hostProposals = null }: {
     scope: "viewed" | "workspace" = "viewed",
   ): Promise<void> {
     if (!sample) throw new Error(t("No active sample is available for compensation."));
+    setHostApplyNotes([]);
     // The solver reads the linear counts, and a compensated layer belongs beside them: the linear
     // assay has to be drawn to compensate.
     if (isSceHost && sample.hostedAssaySpace === "display") {
@@ -8256,6 +7909,15 @@ export default function App({ hostProposals = null }: {
         setError(message);
         throw new Error(message);
       }
+    }
+    // Values a file states are already compensated are never compensated again.
+    const alreadyCompensated = targetEntries.flatMap((entry) => entry.sample.storedCompensation
+      ? [`${entry.name}: ${storedCompensationRefusal(entry.sample.storedCompensation)}`]
+      : []);
+    if (alreadyCompensated.length > 0) {
+      const message = t("Compensation was not applied. {files}", { files: alreadyCompensated.join(" ") });
+      setError(message);
+      throw new Error(message);
     }
     if (scope === "workspace" && profile.scientific.kind === "flow-spillover") {
       // One matrix for every file: a file it cannot compensate refuses the switch by name, and
@@ -8469,6 +8131,7 @@ export default function App({ hostProposals = null }: {
           }, { activeLayer: "compensated" });
         });
         Sample.commitPreparedCompensatedLayers(prepared);
+        setHostApplyNotes(hosted.notes ?? []);
         result = {
           jobId: `r-host:${hosted.application.outputAssay.revision}`,
           profile: hosted.application.profile,
@@ -8845,8 +8508,17 @@ export default function App({ hostProposals = null }: {
   // dep of both the recompute and the payload memo below).
   function changeInstrumentMode(mode: "auto" | "flow" | "cytof") {
     if (!sample) return;
+    const wasCompensated = sample.compensationEnabled;
     sample.setInstrumentMode(mode);
     setInstrumentMode(mode);
+    // The compensated layer fits one instrument; the file leaves it, or returns to it, out loud (CI-1).
+    const file = activeEntry?.name ?? t("The file");
+    const kind = sample.instrument === "cytof" ? "CyTOF" : t("flow");
+    if (wasCompensated && !sample.compensationEnabled) {
+      setImportMsg(t("{file} is now read as {kind} data, which its compensation does not fit, so it shows its uncompensated values. Switching the instrument back compensates it again.", { file, kind }));
+    } else if (!wasCompensated && sample.compensationEnabled) {
+      setImportMsg(t("{file} is read as {kind} data again and is compensated again, with the layer it had before.", { file, kind }));
+    }
     setXRange(null);
     setYRange(null);
   }
@@ -9584,46 +9256,19 @@ export default function App({ hostProposals = null }: {
 
     void (async () => {
       try {
-        const datasets = await host.datasets!.listDatasets();
-        if (datasets.length === 0) {
-          throw new Error(hostWords("GateLabR did not provide a SingleCellExperiment dataset."));
-        }
-        const dataset = datasets[0];
-        setHostDatasetDescriptor(dataset);
-        // The assay to draw: the one the saved workspace was drawn from, so its gates and ranges
-        // meet the values they were made on; a hosted workspace saved before an assay could be
-        // chosen was drawn from the linear assay; with no workspace, the host's default.
-        const workspaceEnvelope = await host.workspaces?.readWorkspace(dataset.id) ?? null;
-        const savedAssayId = workspaceEnvelope ? hostedAssayIdOf(workspaceEnvelope.workspaceJson) : undefined;
-        const savedAssay = savedAssayId ? dataset.assays.find(({ id }) => id === savedAssayId) : undefined;
-        const linear = hasLinearHostedAssay(dataset) ? linearHostedAssay(dataset) : null;
-        // A GateLab workspace saved before an assay could be chosen was drawn from the linear
-        // assay; a workspace of the legacy GateLabR format was gated in R, on exprs.
-        const fromLinear = workspaceEnvelope !== null && workspaceEnvelope.sourceFormat !== "gatelabr-legacy" && linear !== null;
-        let drawnAssay = (savedAssay && drawableHostedAssay(savedAssay) ? savedAssay : undefined)
-          ?? (fromLinear ? linear! : chooseHostedAssay(dataset));
-        let drawnAssayNote = savedAssayId && drawnAssay.id !== savedAssayId
-          ? ` · ${t("the saved workspace was drawn from {assay}, which the SCE no longer has or cannot be drawn; drawing {drawn}", { assay: savedAssayId, drawn: drawnAssay.id })}`
-          : "";
-        // Said before the assay is read: a load past what one tab can hold may not come back to say it.
-        const openWarning = memoryWarning(
-          `Opening ${dataset.label}`,
-          residentBytes([{ events: dataset.eventCount, channels: dataset.channels.length }]),
-          0,
-          SCE_MEMORY_REMEDY,
-        );
-        if (openWarning) setError(openWarning);
-        let hostedSamples: GateLabHostedSample[];
-        try {
-          hostedSamples = await loadHostedDataset(host.datasets!, dataset, controller.signal, drawnAssay.id);
-        } catch (cause) {
-          // Declared display-space by its name but holding no arcsinh: drawn from the linear
-          // assay instead, and the message says what to declare.
-          if (!(cause instanceof HostedAssayNotArcsinhError) || !linear || linear.id === drawnAssay.id) throw cause;
-          drawnAssayNote += ` · ${cause.message}`;
-          drawnAssay = linear;
-          hostedSamples = await loadHostedDataset(host.datasets!, dataset, controller.signal, linear.id);
-        }
+        const loaded = await openHostedDataset({ datasets: host.datasets!, workspaces: host.workspaces }, controller.signal, {
+          onDataset: (dataset) => setHostDatasetDescriptor(dataset),
+          onOpenWarning: (dataset) => {
+            const openWarning = memoryWarning(
+              `Opening ${dataset.label}`,
+              residentBytes([{ events: dataset.eventCount, channels: dataset.channels.length }]),
+              0,
+              SCE_MEMORY_REMEDY,
+            );
+            if (openWarning) setError(openWarning);
+          },
+        }, t);
+        const { dataset, workspaceEnvelope, drawnAssay, drawnAssayNote, hostedSamples } = loaded;
         if (controller.signal.aborted) return;
         setHostDrawnAssayId(drawnAssay.id);
         if (hostedSamples.length === 0) {
@@ -9635,52 +9280,16 @@ export default function App({ hostProposals = null }: {
         hostCategoricalLoadingRef.current.clear();
         setWorkspaceEditRevision(0);
         workspaceEditRevisionRef.current = 0;
-        lastHostSavedEditRevisionRef.current = -1;
-        const entries = hostedSamples.map((hosted): SampleEntry => ({
-          id: `${hosted.datasetId}:${hosted.sampleId}`,
-          name: hosted.name,
-          sample: hosted.sample,
-          fcsSource: null,
-          handle: null,
-          sourcePath: `SingleCellExperiment/${hosted.name}`,
-          hostSource: {
-            datasetId: hosted.datasetId,
-            sampleId: hosted.sampleId,
-            assayId: hosted.assayId,
-            assayRevision: hosted.assayRevision,
-            eventIndex: hosted.eventIndex,
-          },
-        }));
+        hostSaveQueue.forgetSaved();
+        const entries: SampleEntry[] = hostedEntriesOf(hostedSamples);
         addSampleEntries(entries);
         // Mass cytometry is gated on the pooled samples, so an SCE of it opens pooled.
         setPoolSelection(dataset.instrument === "cytof");
 
-        const hostedMetadata = Object.fromEntries(hostedSamples.map(
-          (hosted: GateLabHostedSample, index) => [
-            entries[index].id,
-            Object.fromEntries(
-              Object.entries(hosted.metadata)
-                .filter(([, value]) => value !== null)
-                .map(([field, value]) => [field, String(value)]),
-            ),
-          ],
-        ));
-        const metadataNames = [...new Set(
-          hostedSamples.flatMap((hosted) => Object.keys(hosted.metadata)),
-        )];
+        const { metadata: hostedMetadata, columnNames: metadataNames } = hostedMetadataOf(hostedSamples, entries);
         setMetadata(hostedMetadata);
         setMetadataColumns(metadataNames.map((name) => ({ name })));
-        let hostedStatus =
-          `Loaded ${dataset.label} · ${hostedSamples.length} sample` +
-          `${hostedSamples.length === 1 ? "" : "s"} · ` +
-          `${dataset.eventCount.toLocaleString()} events from R` +
-          ` · ${drawnAssay.coordinateSpace === "display"
-            ? t("drawing {assay} as stored", { assay: drawnAssay.id })
-            : t("drawing {assay}", { assay: drawnAssay.id })}` +
-          (drawnAssay.coordinateSpace === "display" && drawnAssay.displayCofactorStated === false
-            ? ` (${t("arcsinh cofactor {cofactor} assumed: the object records none", { cofactor: drawnAssay.displayCofactor ?? 5 })})`
-            : "") +
-          drawnAssayNote;
+        let hostedStatus = hostedLoadedStatus(dataset, hostedSamples.length, drawnAssay, drawnAssayNote, t);
 
         const initialHostRevision = workspaceEnvelope?.revision ?? 0;
         setTitrationRecord(titrationRecordFromWorkspace(workspaceEnvelope ? parsedJsonOrNull(workspaceEnvelope.workspaceJson) : undefined));
@@ -9693,42 +9302,29 @@ export default function App({ hostProposals = null }: {
         setTailoringReasons(workspaceEnvelope ? readTailoringReasons(parsedJsonOrNull(workspaceEnvelope.workspaceJson)) : {});
         setHostWorkspaceRevision(initialHostRevision);
         hostWorkspaceRevisionRef.current = initialHostRevision;
-        hostRestoreRefusedRef.current = null;
+        hostSaveQueue.unblock();
         setHostWorkspaceStatus(workspaceEnvelope ? "saved" : "unsaved");
-        if (workspaceEnvelope) lastHostSavedEditRevisionRef.current = 0;
+        if (workspaceEnvelope) hostSaveQueue.recordSaved(0);
         if (workspaceEnvelope && !controller.signal.aborted) {
           try {
-            const restored = await readHostedWorkspace(
-              workspaceEnvelope,
-              dataset,
-              entries.map(({ sample: hostedSample }) => hostedSample),
-            );
-            // An object reopened under another R name has another dataset id: the views and the
-            // trees name its samples by the ids they were saved with, put here to the new ones.
-            const savedSampleIds = savedSampleIdMap(parsedJsonOrNull(workspaceEnvelope.workspaceJson), dataset);
-            const workspace = withSavedSampleIds(withLegacyPopulationColors(convertHostedGateSpace(
-              restored.workspace,
-              entries[0].sample,
-              restored.sourceGateSpace,
-            )), savedSampleIds);
-            const activeIdx = Math.min(
-              Math.max(0, workspace.activeSample),
-              entries.length - 1,
-            );
+            // Everything that can refuse the restore first: nothing below changes until it has
+            // all succeeded, so a refused restore leaves the scales, the compensation manager,
+            // the checkpoint and the samples as they were (pattern 8).
+            const plan = await prepareHostedRestore(workspaceEnvelope, dataset, entries, drawnAssay, {
+              scaleMapsOf: restoredAxisScaleMaps,
+              scaleContextOf: (entry, lockBetweenFiles) => axisScaleContextKey(
+                entry.id,
+                entry.sample.workspaceScaleContextKey,
+                entry.sample.lockedScaleContextKey,
+                lockBetweenFiles,
+              ),
+              makeWorkspaceId,
+              prepareCompensation: prepareSavedWorkspaceCompensation,
+            });
+            const { restored, workspace, savedSampleIds, activeIdx } = plan.read;
             const active = entries[activeIdx].sample;
-            const restoredScaleLock = workspace.scales.lockBetweenFiles !== false;
-            const restoredScaleMaps = restoredAxisScaleMaps(
-              workspace.scales,
-              entries,
-              activeIdx,
-              restoredScaleLock,
-            );
-            const restoredScaleContext = axisScaleContextKey(
-              entries[activeIdx].id,
-              active.workspaceScaleContextKey,
-              active.lockedScaleContextKey,
-              restoredScaleLock,
-            );
+            const restoredScaleMaps = plan.scaleMaps;
+            const restoredScaleContext = plan.scaleContext;
             if (restoredScaleContext) {
               pendingFitOnLoad.current = {
                 contextKey: restoredScaleContext,
@@ -9737,22 +9333,26 @@ export default function App({ hostProposals = null }: {
               openingScalesRef.current = [pendingFitOnLoad.current.ranges];
             }
             replaceScalesForNextNamespace(restoredScaleMaps);
-            const nextWorkspaceId = workspace.workspaceId ?? makeWorkspaceId();
+            const nextWorkspaceId = plan.nextWorkspaceId;
             compensationManagerRef.current!.resetWorkspace(nextWorkspaceId);
             queueCheckpoint("after-workspace-open");
             skipDirtyRef.current = true;
             if (workspace.version === WORKSPACE_VERSION_3) {
-              // A compensated layer holds linear values beside counts: while an assay is drawn
-              // as stored the layers are not installed, and their bindings are carried in every
-              // save until a linear assay is drawn again.
-              if (drawnAssay.coordinateSpace === "display") {
-                hostedCompensationBindingsRef.current = new Map(workspace.samples.flatMap((workspaceSample, index) =>
-                  workspaceSample.assay.compensatedLayer && entries[index]
-                    ? [[entries[index].id, workspaceSample.assay] as const]
-                    : []));
+              if (plan.compensation.kind === "carried") {
+                hostedCompensationBindingsRef.current = plan.compensation.bindings;
               } else {
+                // A layer computed from another assay than the one drawn (a workspace saved while
+                // gatelab_compensated was drawn) is kept aside as a display assay's is, not refused.
                 hostedCompensationBindingsRef.current = new Map();
-                await restoreSavedWorkspaceCompensation(workspace, entries);
+                if (plan.compensation.kind === "restored") {
+                  plan.compensation.commit?.();
+                  hostedCompensationBindingsRef.current = plan.compensation.keptAside;
+                  if (plan.compensation.notInstalled.length > 0) {
+                    const notice = hostedSourceAssayNotice(plan.compensation.notInstalled, t);
+                    hostedSourceNoticeRef.current = notice;
+                    setError(notice);
+                  }
+                }
               }
               setWorkspaceCompensation(withDerivedActiveProfile(
                 workspace.compensation,
@@ -9768,17 +9368,7 @@ export default function App({ hostProposals = null }: {
             // value: back before any gate on them is evaluated, as when a workspace file opens. One
             // that does not fit the object's sample (another cell count, a name the object has) is
             // left out.
-            let derivedRestored = false;
-            savedSamples.forEach((wss, index) => {
-              for (const record of wss.derived ?? []) {
-                try {
-                  entries[index].sample.addDerivedChannel(decodeDerivedChannel(record, entries[index].sample.fcs.nEvents));
-                  derivedRestored = true;
-                } catch (cause) {
-                  console.warn(`${entries[index].name}: ${cause instanceof Error ? cause.message : String(cause)}`);
-                }
-              }
-            });
+            const derivedRestored = restoreSavedDerivedChannels(entries, savedSamples);
             if (derivedRestored) setPanelVersion((version) => version + 1);
             // The biexponential axes the workspace saved, set on each sample while it is detached
             // from the shared scales, as a workspace file sets them on its new samples: the
@@ -9786,119 +9376,30 @@ export default function App({ hostProposals = null }: {
             // choice wins over the object's transform, as the other saved scales do.
             for (const detach of attachedScales.current.values()) detach();
             attachedScales.current.clear();
-            savedSamples.forEach((wss, index) => {
-              entries[index].sample.applyFluorBiex(wss.fluorBiex ?? {}, wss.fluorBiexRecorded ?? {});
-            });
+            applySavedFluorBiex(entries, savedSamples);
             restoreWorkspaceTransforms(entries, workspace, activeIdx);
             // The channel names set in the app; a channel the object's rowData names keeps that name.
-            savedSamples.forEach((wss, index) => {
-              entries[index].sample.applyLabelOverrides(hostedLabelOverrides(wss.labels, dataset.channels));
-            });
+            applySavedChannelLabels(entries, savedSamples, dataset.channels);
             setPanelVersion((version) => version + 1);
             setActiveSampleId(entries[activeIdx].id);
-            // Division profiles are the app's own; the object holds only calls written from them.
-            setDivisionProfiles(Object.fromEntries(savedSamples.flatMap((wss, index) => {
-              if (!wss.division) return [];
-              const sample = entries[index].sample;
-              const coordinateBindingKey = wss.division.coordinateBindingKey ??
-                (sample.index(wss.division.channelKey) === undefined
-                  ? `unavailable:${wss.division.channelKey}`
-                  : sample.displayCoordinateBindingKey(wss.division.channelKey));
-              return [[entries[index].id, { ...wss.division, coordinateBindingKey }]];
-            })));
-            // The object's colData columns as the object holds them now; the columns typed in the
-            // Metadata tab and never written to colData, from the workspace.
-            const restoredMetadata = hostedMetadataWithSaved({
-              entryIds: entries.map(({ id }) => id),
-              entryNames: entries.map(({ name }) => name),
-              hostMetadata: hostedMetadata,
-              hostColumns: metadataNames,
-              savedMetadata: workspace.samples.length === entries.length ? workspace.samples.map(({ metadata: fields }) => fields) : [],
-              savedColumns: workspace.metadataColumns,
-            });
-            setMetadata(restoredMetadata.metadata);
-            setMetadataColumns(restoredMetadata.columns);
-            setPopulationMetadata(workspace.populationMetadata ?? {});
-            setPopulationMetaColumns(workspace.populationMetaColumns ?? []);
+            const opened = sessionFromWorkspace(workspace, entries, { activeIdx, identity: { workspaceId: nextWorkspaceId, wsHandle: null, driveTarget: null, wsName: dataset.label, wsStorage: "reference" }, from: { kind: "hosted", hostMetadata: hostedMetadata, hostColumns: metadataNames } });
+            // The compensation state was set above, before the samples' saved settings were applied.
+            const { workspaceCompensation: _setAbove, ...hostedSession } = opened.session;
+            applySession(hostedSession);
+            // The reasons were read from the SCE before the restore; the copies opening made for
+            // gates read at another cofactor give theirs under them (a reason already saved wins).
+            if (opened.transformCopies.length) setTailoringReasons((saved) => withTransformCopyReasons(saved, opened.transformCopies));
             illustConfigRef.current = workspace.illustration ?? null;
             strategyConfigRef.current = workspace.strategy ?? null;
-            setIllustrationPresets(workspace.illustrationPresets ?? []);
             setIllustVersion((version) => version + 1);
-            // The Layout's sheets, as a workspace file restores them; its sample ids are the
-            // SCE's, as the Plotting charts' are. A workspace saved without a Layout keeps the
-            // new sheet the app opened with.
-            setLayoutWorkspace(workspace.layout === undefined ? newFigureLayoutWorkspace() : normalizeLayoutWorkspace(workspace.layout));
             setLayoutEpoch((epoch) => epoch + 1);
             layoutUndoSeedRef.current = null;
             clearPersistedTabState();
             restorePlottingCharts(workspacePlottingCharts(workspace));
-            setFigureStyle(normalizeFigureStyle(workspace.figureStyle));
-            setLockScalesBetweenFiles(restoredScaleLock);
             setScaleCacheEpoch((epoch) => epoch + 1);
-            setInstrumentMode(active.instrumentMode);
-            setMode(workspace.display.mode);
-            setMaxEvents(workspace.display.maxEvents);
-            setContourThreshold(workspace.display.contourThreshold);
-            setContourLevels(workspace.display.contourLevels ?? 10);
-            setDensityColorPower(
-              normalizeDensityColorPower(workspace.display.densityColorPower),
-            );
-            setBranchGatesOnly(
-              (workspace.display as { branchGatesOnly?: boolean }).branchGatesOnly !== false);
-            setShowUnownedGates(
-              (workspace.display as { showUnownedGates?: boolean }).showUnownedGates !== false);
-            setColouredGates(restoredColouredGates((workspace.display as { colouredGates?: unknown }).colouredGates));
-            setGateLineWidth(restoredGateLineWidth((workspace.display as { gateLineWidth?: unknown }).gateLineWidth));
-            setGateLabelBackground(restoredGateLabelBackground((workspace.display as { gateLabelBackground?: unknown }).gateLabelBackground));
-            setMatrixNumbers(restoredMatrixNumbers((workspace.display as { matrixNumbers?: unknown }).matrixNumbers));
-            setPointAlpha(restoredPointAlpha(workspace.display.pointAlpha));
-            setPointSize(restoredPointSize(workspace.display.pointSize));
-            setGatingFontSizes({
-              ...DEFAULT_GATING_FONT_SIZES,
-              ...workspace.display.fontSizes,
-            });
-            // The panes as the user left them; a saved right width is theirs, so the auto-fit stands down.
-            const panes = workspace.display.paneWidths;
-            if (panes?.left && Number.isFinite(panes.left)) setLeftWidth(Math.max(200, Math.min(900, panes.left)));
-            if (panes?.right && Number.isFinite(panes.right)) { setSideWidth(restoredSidePaneWidth(panes.right)); setAutoSizePopulations(false); }
             const [defaultX, defaultY] = active.defaultChannelIndices();
-            setXIdx(active.index(workspace.display.xChannel) ?? defaultX);
-            setYIdx(active.index(workspace.display.yChannel) ?? defaultY);
-            setXRange(null);
-            setYRange(null);
-            setWsHandle(null);
-            setDriveTarget(null);
-            setWsName(dataset.label);
-            setWsStorage("reference");
-            setWorkspaceId(nextWorkspaceId);
             setDirty(false);
-            // The SCE's sample order is the workspace's; a count mismatch means the samples
-            // changed under the workspace, and no assignment is safer than a shifted one.
-            const hostedFileHierarchies = workspace.samples.length === entries.length
-              ? Object.fromEntries(workspace.samples.flatMap((wss, i) => (wss.hierarchyId ? [[entries[i].id, wss.hierarchyId]] : [])))
-              : {};
-            const hostedFileGroups = workspace.samples.length === entries.length
-              ? Object.fromEntries(workspace.samples.flatMap((wss, i) => (wss.groupId ? [[entries[i].id, wss.groupId]] : [])))
-              : {};
-            dispatch({
-              type: "loadWorkspace",
-              gates: workspace.gating.gates,
-              gate_order: workspace.gating.gate_order,
-              populations: workspace.gating.populations,
-              root_population_id: workspace.gating.root_population_id,
-              active_population_id: workspace.gating.active_population_id,
-              selected_gate_id: workspace.gating.selected_gate_id,
-              // The SCE holds the whole workspace file, parked hierarchies included; restoring
-              // only the active tree would drop them on every reload in GateLabR.
-              hierarchies: workspace.gating.hierarchies,
-              active_hierarchy_id: workspace.gating.active_hierarchy_id,
-              stored_hierarchies: workspace.gating.stored_hierarchies?.map(
-                (h) => restoreStoredHierarchy(h, workspace.gating.gates)),
-              // A workspace saved with per-file hierarchies off meant every file on the first tree.
-              file_hierarchies: workspace.gating.perFileHierarchies === true ? hostedFileHierarchies : {},
-              groups: workspace.gating.groups ?? [],
-              file_groups: hostedFileGroups,
-            });
+            dispatch(opened.load);
             restoreWorkspaceViewState(
               remapSampleIds(readWorkspaceViewState(parsedJsonOrNull(workspaceEnvelope.workspaceJson)), savedSampleIds),
               {
@@ -9912,29 +9413,10 @@ export default function App({ hostProposals = null }: {
                 division: !!savedSamples[activeIdx]?.division,
               },
             );
-            // A GatingSet's own hierarchy counts its populations without the root the
-            // translation adds; a saved workspace's root is a population of its own.
-            const restoredPopulations = Object.keys(workspace.gating.populations).length
-              - (restored.sourceFormat === "gatingset-hierarchy" ? 1 : 0);
-            hostedStatus =
-              `Restored ${workspace.gating.gate_order.length} gate` +
-              `${workspace.gating.gate_order.length === 1 ? "" : "s"} and ` +
-              `${restoredPopulations} population` +
-              `${restoredPopulations === 1 ? "" : "s"} ` +
-              (restored.sourceFormat === "gatingset-hierarchy"
-                ? "from the GatingSet's hierarchy"
-                : `from ${restored.sourceFormat === "gatelabr-legacy" ? "GateLabR" : "GateLab"} ${hostWords("SCE metadata")}`) +
-              (restored.tailoring?.length
-                ? ` · with gates of their own on ${restored.tailoring.length} sample` +
-                  `${restored.tailoring.length === 1 ? "" : "s"}, each opened on its tailored copy: ` +
-                  restored.tailoring.map(({ sample, gates }) => `${sample} (${gates} gate${gates === 1 ? "" : "s"})`).join(", ")
-                : "") +
-              (restored.leftOut?.length
-                ? ` · not restored: ${restored.leftOut.join("; ")}`
-                : "");
+            hostedStatus = hostedRestoredStatus(workspace, restored);
           } catch (cause) {
             const why = cause instanceof Error ? cause.message : String(cause);
-            hostRestoreRefusedRef.current = why;
+            hostSaveQueue.block(why);
             setHostWorkspaceStatus("unsaved");
             setError(
               hostWords("The SingleCellExperiment data loaded, but its saved GateLab workspace ") +
@@ -10745,164 +10227,32 @@ export default function App({ hostProposals = null }: {
   }
 
   function buildWorkspaceFile(): LiveWorkspaceFile | null {
-    if (samples.length === 0 || !sample) return null;
-    const perSampleGlobalScales = Object.fromEntries(samples.map((entry) => {
-      const contextKey = axisScaleContextKey(
-        entry.id,
-        entry.sample.workspaceScaleContextKey,
-        entry.sample.lockedScaleContextKey,
-        false,
-      );
-      return [entry.id, contextKey ? scalesForContext(contextKey) : {}];
-    }));
-    const legacy: WorkspaceFile = {
-      format: "gatelab-workspace",
-      version: 2,
-      workspaceId,
-      savedAt: new Date().toISOString(),
-      // The version that wrote the file, so a saved workspace says which GateLab evaluated it.
-      // Nothing reads this field back as a fixed string.
-      app: `GateLab ${pkg.version}`,
-      // The MIFlowCyt items the author typed, when there are any (reports/miflowcytAuthor.ts).
-      ...(isEmptyMiflowcytAuthor(miflowcytAuthor) ? {} : { [MIFLOWCYT_AUTHOR_FIELD]: miflowcytAuthor }),
-      ...(isSceHost && hostDrawnAssayId ? {
-        hostedAssayId: hostDrawnAssayId,
-        // The axes as drawn, for R to keep on the object (rowData(sce)$gatelab_transform).
-        hostedChannelTransforms: Object.fromEntries(sample.channels.map((channel) => [channel.key, sample.transformSpec(channel.key)])),
-      } : {}),
-      samples: samples.map((e, i) => workspaceSampleRecord(e, i, {
-        metadata: metadata[e.id],
-        division: divisionProfiles[e.id],
-        hierarchyId: fileHierarchies[e.id],
-        groupId: state.file_groups[e.id],
-        compensationPending: compensationPendingRef.current.has(e.id),
-      })),
-      activeSample: Math.max(0, samples.findIndex((e) => e.id === activeSampleId)),
-      gating: workspaceGatingRecord(state),
-      scales: {
-        globalScales,
-        lockBetweenFiles: lockScalesBetweenFiles,
-        perSampleGlobalScales,
-      },
-      display: {
-        pointAlpha,
-        pointSize,
-        xChannel: sample.channels[xIdx].key,
-        yChannel: sample.channels[yIdx].key,
-        mode,
-        maxEvents,
-        contourThreshold,
-        contourLevels,
-        densityColorPower,
-        fontSizes: gatingFontSizes,
-        branchGatesOnly,
-        showUnownedGates,
-        // Not in the engine's display type (src/engine is frozen); read back by cast, as above.
-        ...({
-          colouredGates,
-          gateLineWidth,
-          gateLabelBackground,
-          // The Compensation list's M1, M2, … (compensationLibrary.ts MatrixNumbers).
-          ...(matrixNumbers ? { matrixNumbers } : {}),
-          ...(titrationRecord === undefined ? {} : { titrationReview: titrationRecord }),
-        } as Record<string, unknown>),
-        paneWidths: { left: leftWidth, right: sideWidth },
-      },
-      illustration: illustConfigRef.current ?? undefined,
-      illustrationPresets,
-      strategy: strategyConfigRef.current ?? undefined,
-      layout: layoutWorkspace,
-      plotting: savedPlottingState(),
-      plottingCharts: plottingCharts(),
-      // Only when set: a workspace on the defaults stays readable by a GateLab without the field.
-      ...(isDefaultFigureStyle(figureStyle) ? {} : { figureStyle }),
-      metadataColumns: [{ name: SAMPLE_ID_FIELD }, ...metadataColumns.filter(column => column.name !== SAMPLE_ID_FIELD)],
-      populationMetadata,
-      populationMetaColumns,
-      ...(minEvents === null ? {} : { [MIN_EVENTS_FIELD]: minEvents }),
-      // Not in the engine's workspace type (src/engine is frozen); read back by readGatingStates.
-      ...(gatingStates.length ? { [GATING_STATES_FIELD]: gatingStates } : {}),
-      // Not in the engine's workspace type either; read back by readWorkspaceViewState.
-      ...({ [VIEW_STATE_FIELD]: {
-        activeTab,
-        pooled: poolSelection,
-        selectedSampleIds: samples.filter(({ id }) => !excludedSampleIds.has(id)).map(({ id }) => id),
-        colourBy: {
-          by: overlayBy,
-          ...(overlayBy === "coldata" && overlayColDataColumn ? { column: overlayColDataColumn } : {}),
-          ...(overlayBy === "channel" && overlayChannelKey ? { channel: overlayChannelKey } : {}),
-          palette: overlayPalette,
-          markerPalette: overlayMarkerPalette,
-          markerPower: markerColorPower,
+    // workflows/buildWorkspace.ts; the input is read here, from this render and the refs, at each call.
+    return buildWorkspaceFileFrom({
+      session: {
+        workspaceId, mode, maxEvents, contourThreshold, contourLevels, densityColorPower, branchGatesOnly,
+        showUnownedGates, colouredGates, gateLineWidth, gateLabelBackground, matrixNumbers, pointAlpha,
+        pointSize, gatingFontSizes, xIdx, yIdx, leftWidth, sideWidth, globalScales, lockScalesBetweenFiles,
+        scalesForContext, axisScaleContextKey, illustration: illustConfigRef.current, illustrationPresets,
+        strategy: strategyConfigRef.current, layoutWorkspace, savedPlottingState, plottingCharts, figureStyle,
+        metadata, metadataColumns, populationMetadata, populationMetaColumns, divisionProfiles, gatingStates,
+        tailoringReasons, titrationRecord, miflowcytAuthor, minEvents,
+        view: {
+          activeTab, poolSelection, excludedSampleIds, overlayBy, overlayColDataColumn, overlayChannelKey,
+          overlayPalette, overlayMarkerPalette, markerColorPower, controlFileId, controlAlpha, sizeByKey,
+          sizeByClass, gatingPlots, gatingPlotSide, currentPlotView,
         },
-        control: { sampleId: controlFileId, opacity: controlAlpha },
-        sizeBy: { channel: sizeByKey, class: sizeByClass },
-        gatingPlots: {
-          views: gatingPlots.slots.map((slot, index) => (index === gatingPlots.selected ? currentPlotView() : slot.view)),
-          selected: gatingPlots.selected,
-          side: gatingPlotSide,
-        },
-      } satisfies WorkspaceViewState } as Record<string, unknown>),
-      ...(() => {
-        const reasons = savedTailoringReasons(tailoringReasons, workspaceTrees(state));
-        return Object.keys(reasons).length ? { [TAILORING_REASONS_FIELD]: reasons } : {};
-      })(),
-    };
-    const needsV3 = workspaceCompensation.lineages.length > 0 || hostedCompensationBindingsRef.current.size > 0 || samples.some(({ sample: candidate }) => {
-      const status = candidate.compensatedLayerStatus();
-      return status.state !== "missing" && status.metadata.runtimeIdentity === "profile";
+      },
+      entries: { samples, sample, activeSampleId },
+      core: { state },
+      compensation: {
+        workspaceCompensation,
+        compensationPending: compensationPendingRef.current,
+        hostedCompensationBindings: hostedCompensationBindingsRef.current,
+        hostedAsSavedBindings: hostedAsSavedBindingsRef.current,
+      },
+      hosted: { isSceHost, hostDrawnAssayId },
     });
-    if (!needsV3) return legacy;
-
-    const knownProfiles = new Set(
-      workspaceCompensation.lineages.flatMap(({ records }) => records.map(({ profileId }) => profileId)),
-    );
-    const samplesV3 = legacy.samples.map((legacySample, index) => {
-      const runtimeSample = samples[index].sample;
-      const status = runtimeSample.compensatedLayerStatus();
-      let assay: SampleAssayBinding;
-      if (status.state === "missing") {
-        // A binding set aside while a display assay is drawn is saved as it was.
-        assay = hostedCompensationBindingsRef.current.get(samples[index].id) ?? {
-          schema: SAMPLE_ASSAY_BINDING_SCHEMA,
-          activeLayer: "original",
-          compensatedLayer: null,
-        };
-      } else if (status.metadata.runtimeIdentity !== "profile") {
-        // Every file still on its FCS's own matrix is named, so the one message is enough to act on.
-        const embedded = samples
-          .filter((entry) => {
-            const layer = entry.sample.compensatedLayerStatus();
-            return layer.state !== "missing" && layer.metadata.runtimeIdentity !== "profile";
-          })
-          .map((entry) => entry.name);
-        throw new Error(
-          `This workspace mixes an imported compensation profile with legacy embedded-FCS compensation. Switch the embedded layer to Original before saving: ${embedded.join(", ")} (view each file and set Assay, in the header, to Original).`,
-        );
-      } else {
-        if (status.state !== "ready") {
-          throw new Error("A stale compensation profile cannot be saved as an available assay layer.");
-        }
-        if (!knownProfiles.has(status.metadata.profileId)) {
-          throw new Error(`Compensation profile '${status.metadata.profileId}' is not stored in this workspace.`);
-        }
-        const { runtimeIdentity: _runtimeIdentity, ...persistedBinding } = status.metadata;
-        assay = {
-          schema: SAMPLE_ASSAY_BINDING_SCHEMA,
-          activeLayer: runtimeSample.activeLayer,
-          compensatedLayer: persistedBinding,
-        };
-      }
-      const { compensationOn: _legacyCompensationOn, ...common } = legacySample;
-      return { ...common, assay };
-    });
-    const { version: _legacyVersion, samples: _legacySamples, ...common } = legacy;
-    return {
-      ...common,
-      version: WORKSPACE_VERSION_3,
-      samples: samplesV3,
-      compensation: workspaceCompensation,
-    };
   }
   buildWsRef.current = buildWorkspaceFile; // keep the autosave builder fresh each render
 
@@ -11030,39 +10380,28 @@ export default function App({ hostProposals = null }: {
     });
   }
 
+  /**
+   * Save the workspace into the SCE through the hosted save queue, which builds the workspace and
+   * reads its edit revision in one step when the save is asked for. The SCE holds a workspace this
+   * session could not restore while the queue is blocked: only an explicit save the user confirms
+   * replaces it; an autosave, or a save made on the way to another write, stops in the queue.
+   */
   function saveHostedWorkspace(
     reason: "autosave" | "explicit",
-    clientRevision = workspaceEditRevisionRef.current,
   ): Promise<GateLabHostWorkspaceWriteResult & { notEvaluated?: string[] }> {
-    const run = hostSaveChainRef.current
-      .catch(() => undefined)
-      .then(async () => {
+    const run = hostSaveQueue
+      .enqueue(reason, () => buildNow(() => buildWsRef.current()), async (built, clientRevision) => {
         if (!isSceHost || !host.workspaces) {
           throw new Error("This GateLab host cannot save changes into an SCE.");
         }
-        if (hostRestoreRefusedRef.current !== null) {
-          // The SCE holds a workspace this session could not restore. Only an explicit save the
-          // user confirms replaces it; an autosave, or a save made on the way to another write,
-          // stops here.
-          const refused = hostRestoreRefusedRef.current;
-          if (reason !== "explicit" || !window.confirm(
-            hostWords("The GateLab workspace saved in this SCE could not be restored") + ` (${refused}). ` +
-              hostWords("Saving replaces it with the gating shown now, and the saved one is lost. Replace it?"),
-          )) {
-            throw new Error(
-              hostWords("Not saved: the GateLab workspace saved in this SCE could not be restored, and is left unchanged."),
-            );
-          }
-          hostRestoreRefusedRef.current = null;
-        }
         if (
           reason === "autosave" &&
-          lastHostSavedEditRevisionRef.current >= clientRevision &&
+          hostSaveQueue.savedRevision >= clientRevision &&
           lastHostSaveResultRef.current
         ) {
           return lastHostSaveResultRef.current;
         }
-        const ws = buildWsRef.current();
+        const ws = built();
         const datasetId = samples[0]?.hostSource?.datasetId;
         if (!ws || !datasetId) {
           throw new Error("The hosted SCE workspace is not ready to save.");
@@ -11107,12 +10446,12 @@ export default function App({ hostProposals = null }: {
         }
         hostWorkspaceRevisionRef.current = result.revision;
         setHostWorkspaceRevision(result.revision);
-        lastHostSavedEditRevisionRef.current = Math.max(
-          lastHostSavedEditRevisionRef.current,
+        hostSaveQueue.recordSaved(Math.max(
+          hostSaveQueue.savedRevision,
           result.clientRevision,
-        );
+        ));
         lastHostSaveResultRef.current = result;
-        if (workspaceEditRevisionRef.current === clientRevision) {
+        if (hostSaveQueue.isCurrent(clientRevision)) {
           setDirty(false);
           setHostWorkspaceStatus("saved");
         } else {
@@ -11121,23 +10460,28 @@ export default function App({ hostProposals = null }: {
         return memberships
           ? { ...result, notEvaluated: notEvaluatedNotes(memberships.populations.flatMap(({ sampleMasks }) => sampleMasks)) }
           : result;
+      }, {
+        confirm: (refused) => window.confirm(
+          hostWords("The GateLab workspace saved in this SCE could not be restored") + ` (${refused}). ` +
+            hostWords("Saving replaces it with the gating shown now, and the saved one is lost. Replace it?"),
+        ),
+        refusal: () =>
+          hostWords("Not saved: the GateLab workspace saved in this SCE could not be restored, and is left unchanged."),
       })
       .catch((cause) => {
         setHostWorkspaceStatus("error");
         throw cause;
       });
-    hostSaveChainRef.current = run.catch(() => undefined);
     return run;
   }
 
   useEffect(() => {
     if (!isSceHost || !dirty || !sample || !host.workspaces) return;
     setHostWorkspaceStatus("unsaved");
-    // Never autosave over a saved workspace that could not be restored (hostRestoreRefusedRef).
-    if (hostRestoreRefusedRef.current !== null) return;
-    const clientRevision = workspaceEditRevision;
+    // Never autosave over a saved workspace that could not be restored (the hosted queue is blocked).
+    if (hostSaveQueue.blocked !== null) return;
     const timer = window.setTimeout(() => {
-      void saveHostedWorkspace("autosave", clientRevision).catch((cause) => {
+      void saveHostedWorkspace("autosave").catch((cause) => {
         setError(
           `SCE autosave failed: ${cause instanceof Error ? cause.message : String(cause)}`,
         );
@@ -11313,10 +10657,9 @@ export default function App({ hostProposals = null }: {
   function saveToDrive(request: DriveSaveRequest = { kind: "save" }): Promise<void> {
     if (request.kind === "experiment") return saveAsNewExperimentToDrive(request);
     const mode = request.kind;
-    // The edit the workspace built below holds: it is built from this render's state, however long
-    // the save waits in the queue, so an edit made while it waits is not counted as saved.
-    const editRevision = workspaceEditRevisionRef.current;
-    const run = driveSaveChainRef.current.then(async () => {
+    // The queue builds the workspace from this render's state and reads its edit revision in one
+    // step, however long the save then waits, so an edit made while it waits is not counted as saved.
+    const run = driveSaveQueue.enqueue("explicit", () => buildNow(buildWorkspaceFile), async (built, editRevision) => {
       const target = driveTargetRef.current;
       if (!drive || !target) return;
       // The sign-in has run out: nothing is written until a reconnect, and the workspace stays as it is.
@@ -11324,7 +10667,7 @@ export default function App({ hostProposals = null }: {
         askDriveReconnect(mode, () => void driveActionsRef.current.saveToDrive(request));
         return;
       }
-      const ws = buildWorkspaceFile();
+      const ws = built();
       if (!ws) return;
       setBusy(true);
       setError(null);
@@ -11344,8 +10687,8 @@ export default function App({ hostProposals = null }: {
         if (driveTargetRef.current?.folderId !== target.folderId || driveTargetRef.current.fileId !== target.fileId) return;
         setDriveTarget(result.target);
         setWsName(result.target.name);
-        driveSavedEditRevisionRef.current = editRevision;
-        if (workspaceEditRevisionRef.current === editRevision) setDirty(false);
+        driveSaveQueue.recordSaved(editRevision);
+        if (driveSaveQueue.isCurrent(editRevision)) setDirty(false);
         setImportMsg(
           `${mode === "copy" ? "Saved a copy to the lab Drive" : "Saved to the lab Drive"} · ${result.target.experiment}/${result.target.name}` +
             (result.keepNote ? ` · ${result.keepNote}` : ""),
@@ -11379,7 +10722,6 @@ export default function App({ hostProposals = null }: {
         setBusy(false);
       }
     });
-    driveSaveChainRef.current = run.catch(() => undefined);
     return run;
   }
 
@@ -11413,16 +10755,12 @@ export default function App({ hostProposals = null }: {
       setDriveAutosaveStop({ reason, message });
       setImportMsg(message);
     };
-    // The edit the workspace built below holds: it is built from this render's state (see saveToDrive).
-    const editRevision = workspaceEditRevisionRef.current;
-    const run = driveSaveChainRef.current.then(async () => {
+    // The workspace and its edit revision are taken in one step (see saveToDrive). Saved by a Save
+    // queued ahead of this, with no change since: wait a whole interval again. Stopped (the queue
+    // is blocked): the queue refuses it.
+    const run = driveSaveQueue.enqueue("autosave", () => buildNow(buildWorkspaceFile), async (built, editRevision) => {
       const target = driveTargetRef.current;
       if (!drive || !target || target.fileId !== fileId) return;
-      // Saved by a Save queued ahead of this, with no change since: wait a whole interval again.
-      if (workspaceEditRevisionRef.current === driveSavedEditRevisionRef.current) {
-        setDriveAutosaveRetry((count) => count + 1);
-        return;
-      }
       if (!drive.module.tokenLive(drive.session.auth)) {
         stop("auth", `Autosave to the lab Drive stopped · the sign-in has run out · Save reconnects and saves ${target.name}`);
         return;
@@ -11433,7 +10771,7 @@ export default function App({ hostProposals = null }: {
         return;
       }
       try {
-        const ws = buildWorkspaceFile();
+        const ws = built();
         if (!ws) return;
         const sources = samplesRef.current.map((entry) => ({ name: entry.name, sourcePath: entry.sourcePath ?? null }));
         const result = await drive.session.save(target, packReferenceWorkspace(ws), sources, { keepForever: false });
@@ -11444,8 +10782,8 @@ export default function App({ hostProposals = null }: {
         // Closed, or replaced by another workspace, while saving: what was saved is not reinstated.
         if (driveTargetRef.current?.folderId !== target.folderId || driveTargetRef.current.fileId !== target.fileId) return;
         setDriveTarget(result.target);
-        driveSavedEditRevisionRef.current = editRevision;
-        if (workspaceEditRevisionRef.current === editRevision) setDirty(false);
+        driveSaveQueue.recordSaved(editRevision);
+        if (driveSaveQueue.isCurrent(editRevision)) setDirty(false);
         if (result.overtakenBy) {
           stop("conflict", `Autosaved, but ${describeDriveWriter(result.overtakenBy)} saved ${target.name} in the lab Drive right after · autosave stopped · Save to choose what to do`);
           return;
@@ -11463,9 +10801,12 @@ export default function App({ hostProposals = null }: {
         }
         stop("error", `Autosave to the lab Drive stopped · ${cause instanceof Error ? cause.message : String(cause)}`);
       }
+    }, { alreadySaved: () => setDriveAutosaveRetry((count) => count + 1) });
+    // Refused while the autosave is stopped: the stop already says why.
+    return run.catch((cause) => {
+      if (cause instanceof SaveBlockedError) return;
+      throw cause;
     });
-    driveSaveChainRef.current = run.catch(() => undefined);
-    return run;
   }
 
   /** The latest of these, for a reconnect or a timer that calls them after the render that set them up. */
@@ -11549,15 +10890,14 @@ export default function App({ hostProposals = null }: {
   function saveAsNewExperimentToDrive(request: DriveSaveAsRequest): Promise<void> {
     const { name } = request;
     const location = request.location ?? null;
-    // The edit the workspace built below holds: it is built from this render's state (see saveToDrive).
-    const editRevision = workspaceEditRevisionRef.current;
-    const run = driveSaveChainRef.current.then(async () => {
+    // The workspace and its edit revision are taken in one step (see saveToDrive).
+    const run = driveSaveQueue.enqueue("explicit", () => buildNow(buildWorkspaceFile), async (built, editRevision) => {
       if (!drive) return;
       if (drive.session.auth.account() && !drive.module.tokenLive(drive.session.auth)) {
         askDriveReconnect("experiment", () => void driveActionsRef.current.saveToDrive(request));
         return;
       }
-      const ws = buildWorkspaceFile();
+      const ws = built();
       if (!ws) return;
       const workspaceId = workspaceIdRef.current;
       const controller = new AbortController();
@@ -11585,8 +10925,8 @@ export default function App({ hostProposals = null }: {
           const sourcePath = result.sourcePaths.get(entry.id);
           return sourcePath && sourcePath !== entry.sourcePath ? { ...entry, sourcePath } : entry;
         }));
-        driveSavedEditRevisionRef.current = editRevision;
-        if (workspaceEditRevisionRef.current === editRevision) setDirty(false);
+        driveSaveQueue.recordSaved(editRevision);
+        if (driveSaveQueue.isCurrent(editRevision)) setDirty(false);
         setImportMsg(
           `Saved as new experiment · ${result.target.experiment}/${result.target.name}` +
             (location && location.path.length > 0 ? ` in ${drive.module.locationText(location)}` : "") + " · " +
@@ -11621,7 +10961,6 @@ export default function App({ hostProposals = null }: {
         setBusy(false);
       }
     });
-    driveSaveChainRef.current = run.catch(() => undefined);
     return run;
   }
 
@@ -11631,36 +10970,40 @@ export default function App({ hostProposals = null }: {
   async function saveWorkspace(): Promise<boolean> {
     if (driveTargetRef.current) {
       await saveToDrive();
-      return driveSavedEditRevisionRef.current === workspaceEditRevisionRef.current;
+      return driveSaveQueue.savedIsCurrent();
     }
-    // The edit the file will hold: an edit made while it is written leaves the workspace unsaved.
-    const editRevision = workspaceEditRevisionRef.current;
-    const ws = buildWorkspaceFile();
-    if (!ws) return false;
     setBusy(true);
     try {
       if (supportsFileSystemAccess() && wsHandle) {
-        let outcome;
-        if (wsStorage === "bundle" && ws.version === WORKSPACE_VERSION_3) {
-          const plan = await preparePortableBundle(ws);
-          outcome = await queueLocalWrite(() => saveToOpenFile(wsHandle, {
-            produce: async (write) => {
-              await writePortableWorkspaceV3Archive(plan, write, {
-                onProgress: ({ writtenPayloadBytes, totalPayloadBytes }) => {
-                  const percent = totalPayloadBytes === 0
-                    ? 100
-                    : Math.round(writtenPayloadBytes / totalPayloadBytes * 100);
-                  setImportMsg(`Saving portable workspace · ${percent}%`);
-                },
-              });
-            },
-          }, "application/zip", downloadBlob));
-        } else {
-          const data = ws.version === WORKSPACE_VERSION_3
-            ? packWorkspaceV3Reference(ws)
-            : packWorkspaceForStorage(ws, wsStorage === "bundle" ? await currentFcsByPath(ws) : {}, wsStorage, bundleGatingML());
-          outcome = await queueLocalWrite(() => saveToOpenFile(wsHandle, { data: data as BlobPart }, "application/octet-stream", downloadBlob));
-        }
+        // The edit the file will hold: the queue builds the workspace and reads its edit revision in
+        // one step. An edit made while it is written leaves the workspace unsaved.
+        const written = await localSaveQueue.enqueue("explicit", buildWorkspaceFile, async (ws, editRevision) => {
+          if (!ws) return null;
+          let outcome;
+          if (wsStorage === "bundle" && ws.version === WORKSPACE_VERSION_3) {
+            const plan = await preparePortableBundle(ws);
+            outcome = await saveToOpenFile(wsHandle, {
+              produce: async (write) => {
+                await writePortableWorkspaceV3Archive(plan, write, {
+                  onProgress: ({ writtenPayloadBytes, totalPayloadBytes }) => {
+                    const percent = totalPayloadBytes === 0
+                      ? 100
+                      : Math.round(writtenPayloadBytes / totalPayloadBytes * 100);
+                    setImportMsg(`Saving portable workspace · ${percent}%`);
+                  },
+                });
+              },
+            }, "application/zip", downloadBlob);
+          } else {
+            const data = ws.version === WORKSPACE_VERSION_3
+              ? packWorkspaceV3Reference(ws)
+              : packWorkspaceForStorage(ws, wsStorage === "bundle" ? await currentFcsByPath(ws) : {}, wsStorage, bundleGatingML());
+            outcome = await saveToOpenFile(wsHandle, { data: data as BlobPart }, "application/octet-stream", downloadBlob);
+          }
+          return { outcome, editRevision };
+        });
+        if (!written) return false;
+        const { outcome, editRevision } = written;
         if (outcome.kind === "downloaded") {
           // Not saved: the handle is let go, so the next Save asks where rather than trying it again.
           setWsHandle(null);
@@ -11669,7 +11012,7 @@ export default function App({ hostProposals = null }: {
           return false;
         }
         await rememberAllHandles();
-        const unchanged = workspaceEditRevisionRef.current === editRevision;
+        const unchanged = localSaveQueue.isCurrent(editRevision);
         if (unchanged) setDirty(false);
         else setAutosaveRetry((count) => count + 1);
         setImportMsg(`Saved ${wsStorage === "bundle" ? `bundle · ${wsName}${storedLeftOutNote()}` : `workspace · ${wsName}`}`);
@@ -11730,7 +11073,7 @@ export default function App({ hostProposals = null }: {
           setWsName(f.name);
           setWsStorage("reference");
           await rememberAllHandles();
-          const unchanged = workspaceEditRevisionRef.current === editRevision;
+          const unchanged = localSaveQueue.isCurrent(editRevision);
           if (unchanged) setDirty(false);
           else setAutosaveRetry((count) => count + 1);
           noteRecentWorkspace(h, f.name);
@@ -11981,375 +11324,60 @@ export default function App({ hostProposals = null }: {
     await attachImageFile(target.id, file, handle);
   }
 
-  // Resolve a reference-workspace sample without prompting: an already-open sample of the
-  // same name → a remembered handle. All unresolved names are handled together below. Either is
-  // taken only when it is the acquisition the workspace was saved with: the handle is remembered
-  // by file name, so it is the last file of that name opened anywhere, and an open sample of the
-  // same name can be another experiment's.
-  async function resolveKnownReferenceFcs(
-    requirement: WorkspaceFcsRequirement,
-    /** The workspace declares another file of this name: only a confirmed acquisition will do. */
-    duplicate = false,
-    /** Open samples already taken for another declaration. */
-    taken: ReadonlySet<string> = new Set(),
-  ): Promise<ResolvedReferenceFcs | null> {
-    const { fileName } = requirement;
-    const isIt = (keywords: Record<string, string> | null) => {
-      if (duplicate) {
-        return !!requirement.identity && !!keywords &&
-          compareIdentity(requirement.identity, identityKeywords(keywords)).verdict === "confirmed";
-      }
-      return !requirement.identity || !keywords ||
-        compareIdentity(requirement.identity, identityKeywords(keywords)).verdict !== "contradicted";
+  // The relink is in workflows/relink.ts: a declaration is taken without asking from an open sample
+  // or a remembered handle when it is the acquisition the workspace was saved with, and the rest
+  // are asked for in the relink dialog. This render's samples, dialog state and setters, and the
+  // browser's file system and pickers, are what it reads and changes.
+  function relinkIo(): relink.RelinkIo {
+    return {
+      samples, readFcsSource, recallHandle, readFromHandleIfPermitted, readPickedFile, readFileBytes, readFcsFileKeywords,
+      supportsDirectoryAccess, supportsFileSystemAccess, pickDirectoryFiles, pickFiles, pickFilesWithChooser, setImportMsg,
+      pendingWorkspaceRelink, workspaceRelinkOverride, workspaceRelinkScanning, setPendingWorkspaceRelink, setWorkspaceRelinkOverride,
+      setWorkspaceRelinkError, setWorkspaceRelinkNote, setWorkspaceRelinkScanning, workspaceRelinkResolverRef, relinkedByChoiceRef,
+      relinkedUnconfirmedRef,
     };
-    const existing = samples.find((e) => e.name === fileName && !taken.has(e.id) && isIt(e.sample.fcs.keywords));
-    if (existing?.fcsSource) {
-      // An open file that can no longer be read again is looked for as a file not open.
-      const bytes = await readFcsSource(existing.name, existing.fcsSource).catch(() => null);
-      if (bytes) {
-        return {
-          bytes,
-          ...(existing.fcsSource instanceof File ? { file: existing.fcsSource } : {}),
-          handle: existing.handle,
-          ...(existing.sourcePath ? { sourcePath: existing.sourcePath } : {}),
-          ...(existing.dataSetFile ? { dataSetFile: existing.dataSetFile } : {}),
-          openId: existing.id,
-        };
-      }
-    }
-    // One data set of a multi-data-set file is found through the file it came from.
-    const dataSet = parseFcsDataSetFileName(fileName);
-    const onDisk = dataSet?.fileName ?? fileName;
-    const h = await recallHandle("fcs:" + onDisk);
-    const readFrom = Date.now();
-    const read = h ? await readFromHandleIfPermitted(h) : null;
-    if (
-      read &&
-      read.name.normalize("NFC").toLocaleLowerCase() ===
-        onDisk.normalize("NFC").toLocaleLowerCase()
-    ) {
-      // The acquisition the workspace was saved with is the data set's own, so a data set is
-      // compared once it is taken out of the file: the file's first HEADER is its first data set.
-      const bytes = dataSet
-        ? extractNamedFcsDataSet(read.bytes.slice().buffer, dataSet.index, dataSet.count)
-        : read.bytes;
-      if (!isIt(readFcsKeywords(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer))) return null;
-      return dataSet
-        ? { bytes, handle: null, ...(__GATELAB_DRIVE__ ? { dataSetFile: read.bytes } : {}) }
-        : { bytes, ...(await handleFileAsRead(h!, bytes, readFrom)), handle: h };
-    }
-    return null;
   }
 
-  /**
-   * The file behind a handle, for the sample to keep in place of `bytes`, when it is the file they
-   * were read from: of their size, and last changed before the read began (`readFrom`). Otherwise
-   * none, and the sample keeps the bytes.
-   */
-  async function handleFileAsRead(handle: FileSystemFileHandle, bytes: Uint8Array, readFrom: number): Promise<{ file?: File }> {
-    try {
-      const file = await readPickedFile(handle);
-      return file.size === bytes.byteLength && file.lastModified <= readFrom ? { file } : {};
-    } catch {
-      return {};
-    }
-  }
-
-  /**
-   * One choice of a folder (searched with its subfolders) or of files, matched against the
-   * entries not yet found. Complete when every entry has its file; otherwise what was found is
-   * kept, so the next choice need only bring the rest -- the files of a workspace can be spread
-   * over several folders.
-   */
-  async function resolveReferenceFcsFolder(
-    requirements: readonly WorkspaceFcsRequirement[],
-    workspaceHandle: FileSystemFileHandle | null,
-    mode: "folder" | "files",
-    found: ReadonlyMap<string, RelinkedSource>,
-  ): Promise<
-    | { status: "complete"; resolved: ReadonlyMap<string, ResolvedReferenceFcs> }
-    | { status: "partial"; found: ReadonlyMap<string, RelinkedSource>; note: string; error: string | null }
-    | null
-  > {
-    const remaining = requirements.filter((requirement) => !found.has(requirement.dataPath));
-    if (remaining.length === 0) {
-      return { status: "complete", resolved: await readRelinkedFcs(requirements.map((requirement) => ({ requirement, ...found.get(requirement.dataPath)! }))) };
-    }
-
-    setImportMsg(
-      `Linked FCS files unavailable · choose the folder containing the ${remaining.length} required file` +
-        `${remaining.length === 1 ? "" : "s"}`,
-    );
-
-    let sourceName: string;
-    let sources: PickedFileSource[];
-    if (mode === "folder" && supportsDirectoryAccess()) {
-      const picked = await pickDirectoryFiles([".fcs", ".cvw"], {
-        ...(workspaceHandle ? { startIn: workspaceHandle } : {}),
-      });
-      if (!picked) return null;
-      sourceName = picked.name;
-      sources = picked.files;
-    } else if (supportsFileSystemAccess()) {
-      setImportMsg(
-        `Select the ${remaining.length} required FCS file${remaining.length === 1 ? "" : "s"}`,
-      );
-      const picked = await pickFiles(
-        FCS_WITH_IMAGES_ACCEPT,
-        "FCS files required by this workspace",
-        {},
-      );
-      if (!picked) return null;
-      sourceName = "selected files";
-      sources = picked;
-    } else {
-      // A browser that gives GateLab no file handles (Firefox, Safari, the Claude app's pane)
-      // still has its ordinary chooser; the files are matched as any others are, and the
-      // workspace asks for them again next time it is opened.
-      setImportMsg(
-        `Select the ${remaining.length} required FCS file${remaining.length === 1 ? "" : "s"}`,
-      );
-      const picked = await pickFilesWithChooser([".fcs", ".cvw"]);
-      if (!picked) return null;
-      sourceName = "selected files";
-      sources = picked;
-    }
-
-    // The waveform files beside the FCS files travel with them; only the FCS files are matched.
-    const paired = pairSidecars(sources);
-    sources = paired.fcs;
-
-    // The files named like a required one are read for their acquisition keywords, so a
-    // same-named file of another experiment is never relinked in its place.
-    const identities = new Map<PickedFileSource, ReturnType<typeof identityKeywords>>();
-    const named = (name: string) => remaining.some((r) =>
-      r.identity && r.fileName.normalize("NFC").toLocaleLowerCase() === name.normalize("NFC").toLocaleLowerCase());
-    for (const source of sources) {
-      if (!named(source.name)) continue;
-      const keywords = await readFcsFileKeywords(source.file);
-      if (keywords) identities.set(source, identityKeywords(keywords));
-    }
-    const plan = planWorkspaceFcsRelink(remaining, sources, (source) => identities.get(source) ?? null);
-    setWorkspaceRelinkOverride(null);
-    const pathOf = (source: PickedFileSource) =>
-      sourceName === "selected files" ? source.relativePath : `${sourceName}/${source.relativePath}`;
-    relinkedUnconfirmedRef.current = [
-      ...relinkedUnconfirmedRef.current,
-      ...plan.unconfirmed.map((u) => ({
-        fileName: describeRequirement(u.requirement, requirements), path: pathOf(u.candidate),
-        agree: u.agree, setAside: u.setAside.map(pathOf),
-      })),
-    ];
-    const nextFound = new Map(found);
-    for (const requirement of remaining) {
-      const source = plan.matches.get(requirement.dataPath);
-      if (source) {
-        const images = paired.sidecarOf.get(source);
-        nextFound.set(requirement.dataPath, { source, sourceName, ...(images ? { images } : {}) });
-      }
-    }
-    const taken = [...requirements.flatMap((requirement) => {
-      const hit = nextFound.get(requirement.dataPath);
-      return hit ? [{ requirement, ...hit }] : [];
-    })];
-    // Only same-named files of another acquisition stand in the way, one for each: offered, by
-    // name, as an explicit choice. Nothing else is ever relinked to them.
-    if (!plan.missing.length && !plan.ambiguous.length && plan.mismatched.length &&
-        plan.mismatched.every((m) => m.candidates.length === 1)) {
-      setWorkspaceRelinkOverride({
-        take: [
-          ...taken,
-          ...plan.mismatched.map((m) => {
-            const images = paired.sidecarOf.get(m.candidates[0].candidate);
-            return { requirement: m.requirement, source: m.candidates[0].candidate, sourceName, ...(images ? { images } : {}) };
-          }),
-        ],
-        // Named so two declarations of one file name read apart: they read identically.
-        byChoice: plan.mismatched.map((m) => ({ fileName: describeRequirement(m.requirement, requirements), path: pathOf(m.candidates[0].candidate) })),
-      });
-    }
-    if (plan.missing.length > 0 || plan.ambiguous.length > 0 || plan.mismatched.length > 0) {
-      const details: string[] = [];
-      if (plan.mismatched.length > 0) {
-        details.push(
-          "Another acquisition: " +
-            plan.mismatched.map(({ requirement, candidates }) =>
-              candidates.map(({ candidate, differ }) =>
-                describeContradiction(`the workspace's ${describeRequirement(requirement, requirements)}`, differ, candidate.relativePath)).join("; "),
-            ).join("; "),
-        );
-      }
-      if (plan.ambiguous.length > 0) {
-        details.push(
-          "Ambiguous: " +
-            plan.ambiguous.map(({ requirement, candidates }) =>
-              `${requirement.fileName} (${candidates.length > 0
-                ? candidates.map(({ relativePath }) => relativePath).join(" | ")
-                : "duplicate workspace filename"})`
-            ).join("; "),
-        );
-      }
-      const stillMissing = requirements.filter((requirement) => !nextFound.has(requirement.dataPath));
-      const foundNow = plan.matches.size;
-      const where = sourceName === "selected files" ? "the selected files" : `"${sourceName}"`;
-      const note = foundNow > 0
-        ? `${foundNow} of ${remaining.length} found in ${where}; ${stillMissing.length} still to find: ${stillMissing.map(({ fileName }) => fileName).join(", ")}. Choose another folder, or the files themselves.`
-        : `Nothing required was found in ${where}. Still to find: ${stillMissing.map(({ fileName }) => fileName).join(", ")}.`;
-      return {
-        status: "partial",
-        found: nextFound,
-        note,
-        error: details.length ? `${details.join(". ")}. No workspace data were changed.` : null,
-      };
-    }
-
-    return { status: "complete", resolved: await readRelinkedFcs(taken) };
-  }
-
-  async function readRelinkedFcs(
-    take: readonly { requirement: WorkspaceFcsRequirement; source: PickedFileSource; sourceName: string; images?: PickedFileSource }[],
-  ): Promise<ReadonlyMap<string, ResolvedReferenceFcs>> {
-    const resolved = new Map<string, ResolvedReferenceFcs>();
-    for (let index = 0; index < take.length; index++) {
-      const { requirement, source, sourceName, images } = take[index];
-      setImportMsg(
-        `Relinking from ${sourceName} · ${index + 1} / ${take.length} · ${requirement.fileName}`,
-      );
-      const whole = await readFileBytes(source.file);
-      const dataSet = parseFcsDataSetFileName(requirement.fileName);
-      const bytes = dataSet ? extractNamedFcsDataSet(whole.buffer, dataSet.index, dataSet.count) : whole;
-      // A data set's file was matched by name alone, since its saved identity is the data set's
-      // own (planWorkspaceFcsRelink); it is compared once the data set is out of the file, as the
-      // recalled-handle path above does. A same-named file of another acquisition is refused. (A
-      // file chosen by name over its recorded acquisition is never a data set's: the plan offers
-      // that choice only for files it compared, and it compares no data set's.)
-      if (dataSet && requirement.identity) {
-        const keywords = readFcsKeywords(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-        const comparison = compareIdentity(requirement.identity, identityKeywords(keywords));
-        if (comparison.verdict === "contradicted") {
-          throw new Error(
-            "Another acquisition: " +
-              describeContradiction(`the workspace's ${requirement.fileName}`, comparison.differ, `data set ${dataSet.index + 1} of ${source.relativePath}`) +
-              ". No workspace data were changed.",
-          );
-        }
-      }
-      resolved.set(requirement.dataPath, {
-        bytes,
-        ...(dataSet ? {} : { file: source.file }),
-        handle: dataSet ? null : source.handle,
-        sourcePath: sourceName === "selected files"
-          ? source.relativePath
-          : `${sourceName}/${source.relativePath}`,
-        ...(images ? { images } : {}),
-        ...(dataSet && __GATELAB_DRIVE__ ? { dataSetFile: whole } : {}),
-      });
-    }
-    return resolved;
+  function resolveKnownReferenceFcs(requirement: WorkspaceFcsRequirement, duplicate?: boolean, taken?: ReadonlySet<string>): Promise<ResolvedReferenceFcs | null> {
+    return relink.resolveKnownReferenceFcs(relinkIo(), requirement, duplicate, taken);
   }
 
   /** Relink the files that record another acquisition, because the user chose them by name. */
-  async function useWorkspaceRelinkOverride(): Promise<void> {
-    const override = workspaceRelinkOverride;
-    if (!override || workspaceRelinkScanning) return;
-    setWorkspaceRelinkScanning(true);
-    try {
-      const resolved = await readRelinkedFcs(override.take);
-      relinkedByChoiceRef.current = override.byChoice;
-      const resolve = workspaceRelinkResolverRef.current;
-      workspaceRelinkResolverRef.current = null;
-      setPendingWorkspaceRelink(null);
-      setWorkspaceRelinkOverride(null);
-      setWorkspaceRelinkError(null);
-      setWorkspaceRelinkNote(null);
-      resolve?.(resolved);
-    } catch (cause) {
-      setWorkspaceRelinkError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setWorkspaceRelinkScanning(false);
-    }
+  function useWorkspaceRelinkOverride(): Promise<void> {
+    return relink.takeWorkspaceRelinkOverride(relinkIo());
   }
 
-  function requestReferenceFcsFolder(
-    requirements: readonly WorkspaceFcsRequirement[],
-    workspaceHandle: FileSystemFileHandle | null,
-  ): Promise<ReadonlyMap<string, ResolvedReferenceFcs> | null> {
-    if (workspaceRelinkResolverRef.current) {
-      return Promise.reject(new Error("Another workspace relink request is already open."));
-    }
-    setImportMsg(
-      `Linked FCS files unavailable · choose one folder for all ${requirements.length} required file` +
-        `${requirements.length === 1 ? "" : "s"}`,
-    );
-    setWorkspaceRelinkError(null);
-    setWorkspaceRelinkNote(null);
-    setWorkspaceRelinkScanning(false);
-    relinkedUnconfirmedRef.current = [];
-    setPendingWorkspaceRelink({
-      requirements: [...requirements],
-      workspaceHandle,
-      found: new Map(),
-    });
-    return new Promise((resolve) => {
-      workspaceRelinkResolverRef.current = resolve;
-    });
+  function requestReferenceFcsFolder(requirements: readonly WorkspaceFcsRequirement[], workspaceHandle: FileSystemFileHandle | null): Promise<ReadonlyMap<string, ResolvedReferenceFcs> | null> {
+    return relink.requestReferenceFcsFolder(relinkIo(), requirements, workspaceHandle);
   }
 
   function cancelPendingWorkspaceRelink(): void {
-    const resolve = workspaceRelinkResolverRef.current;
-    workspaceRelinkResolverRef.current = null;
-    setPendingWorkspaceRelink(null);
-    setWorkspaceRelinkOverride(null);
-    setWorkspaceRelinkError(null);
-    setWorkspaceRelinkNote(null);
-    setWorkspaceRelinkScanning(false);
-    resolve?.(null);
+    relink.cancelPendingWorkspaceRelink(relinkIo());
   }
 
-  async function choosePendingWorkspaceRelinkFolder(mode: "folder" | "files" = "folder"): Promise<void> {
-    const pendingRelink = pendingWorkspaceRelink;
-    if (!pendingRelink || workspaceRelinkScanning) return;
-    setWorkspaceRelinkScanning(true);
-    setWorkspaceRelinkError(null);
-    try {
-      // This call must begin directly inside the button gesture. Browsers reject a picker
-      // launched later from the asynchronous workspace parser.
-      const outcome = await resolveReferenceFcsFolder(
-        pendingRelink.requirements,
-        pendingRelink.workspaceHandle,
-        mode,
-        pendingRelink.found,
-      );
-      if (!outcome) return;
-      if (outcome.status === "partial") {
-        // What this choice found is kept; the dialog says what is still to find.
-        setPendingWorkspaceRelink({ ...pendingRelink, found: outcome.found });
-        setWorkspaceRelinkNote(outcome.note);
-        setWorkspaceRelinkError(outcome.error);
-        setImportMsg("Selected FCS location was incomplete · choose another folder");
-        return;
-      }
-      const resolve = workspaceRelinkResolverRef.current;
-      workspaceRelinkResolverRef.current = null;
-      setPendingWorkspaceRelink(null);
-      setWorkspaceRelinkNote(null);
-      resolve?.(outcome.resolved);
-    } catch (cause) {
-      setWorkspaceRelinkError(cause instanceof Error ? cause.message : String(cause));
-      setImportMsg("Selected FCS location was incomplete · choose another folder");
-    } finally {
-      setWorkspaceRelinkScanning(false);
-    }
+  function choosePendingWorkspaceRelinkFolder(mode: "folder" | "files" = "folder"): Promise<void> {
+    return relink.choosePendingWorkspaceRelinkFolder(relinkIo(), mode);
   }
 
   async function restoreSavedWorkspaceCompensation(
     ws: WorkspaceFileV3,
     entries: readonly SampleEntry[],
   ): Promise<void> {
-    await restoreCompensationBindings(
+    const commit = await prepareSavedWorkspaceCompensation(ws, entries);
+    commit?.();
+  }
+
+  /** The saved compensated layers prepared for `entries`, as prepareCompensationBindings prepares them. */
+  function prepareSavedWorkspaceCompensation(
+    ws: WorkspaceFileV3,
+    entries: readonly SampleEntry[],
+    onSourceMismatch?: (mismatch: HostedSourceAssayMismatch, entry: SampleEntry) => void,
+  ): Promise<(() => void) | undefined> {
+    return prepareCompensationBindings(
       ws.compensation.lineages,
       ws.samples.map((workspaceSample) => workspaceSample.assay),
       entries,
+      onSourceMismatch,
     );
   }
 
@@ -12358,7 +11386,30 @@ export default function App({ hostProposals = null }: {
     lineages: WorkspaceCompensationState["lineages"],
     bindings: readonly (SampleAssayBinding | null)[],
     entries: readonly SampleEntry[],
+    /**
+     * Given, a host layer computed from another assay than the file's drawn one is left out and
+     * passed here, with the file, for the caller to keep aside; absent, the restore refuses it
+     * (H-D2, hostedSourceAssay.ts).
+     */
+    onSourceMismatch?: (mismatch: HostedSourceAssayMismatch, entry: SampleEntry) => void,
   ): Promise<void> {
+    const commit = await prepareCompensationBindings(lineages, bindings, entries, onSourceMismatch);
+    commit?.();
+  }
+
+  /**
+   * The compensated layers `bindings[i]` names for `entries[i]`. From the SCE host every layer is
+   * prepared first and nothing is installed: the function returned installs them all in one step,
+   * so a failure on any file leaves every sample as it was. From the local cache or by
+   * recomputation each layer is installed as it is read, and nothing is returned.
+   */
+  async function prepareCompensationBindings(
+    lineages: WorkspaceCompensationState["lineages"],
+    bindings: readonly (SampleAssayBinding | null)[],
+    entries: readonly SampleEntry[],
+    /** As restoreCompensationBindings's: a host layer computed from another assay (H-D2). */
+    onSourceMismatch?: (mismatch: HostedSourceAssayMismatch, entry: SampleEntry) => void,
+  ): Promise<(() => void) | undefined> {
     const manager = compensationManagerRef.current!;
     if (compensationApplyGuardRef.current || manager.applyInProgress) {
       throw new Error(t("Another compensation job is already running."));
@@ -12419,15 +11470,40 @@ export default function App({ hostProposals = null }: {
             "The hosted compensation state has no SCE dataset identity.",
           );
         }
-        const prepared = [];
+        const prepared: ReturnType<Sample["prepareCompensatedLayer"]>[] = [];
         const tasksByProfile = new Map<string, typeof tasks>();
         for (const task of tasks) {
           const group = tasksByProfile.get(task.profile.profileId) ?? [];
           group.push(task);
           tasksByProfile.set(task.profile.profileId, group);
         }
-        for (const [profileId, profileTasks] of tasksByProfile) {
+        // A layer computed from another assay than the file's drawn one is left out (or refused)
+        // before its values are read, where the host says what it was computed from.
+        const leftOut = (
+          task: (typeof tasks)[number],
+          sourceAssayId: string | undefined,
+          outputAssayId: string,
+        ): boolean => {
+          const drawnAssayId = task.entry.hostSource?.assayId;
+          if (drawnAssayId === undefined || hostedSourceAssayMatches(sourceAssayId, drawnAssayId)) return false;
+          const mismatch: HostedSourceAssayMismatch = {
+            file: task.entry.name,
+            profile: task.profile.name,
+            outputAssayId,
+            sourceAssayId: sourceAssayId!,
+            drawnAssayId,
+          };
+          if (!onSourceMismatch) throw new Error(hostedSourceAssayRefusal(mismatch, t));
+          onSourceMismatch(mismatch, task.entry);
+          return true;
+        };
+        for (const [profileId, allProfileTasks] of tasksByProfile) {
           assertNotCancelled();
+          const peek = await host.compensation.readStoredApplicationSource?.(datasetId, profileId);
+          const profileTasks = peek
+            ? allProfileTasks.filter((task) => !leftOut(task, peek.sourceAssayId, peek.outputAssayId))
+            : allProfileTasks;
+          if (profileTasks.length === 0) continue;
           const stored = await host.compensation.readStoredApplication(
             datasetId,
             profileId,
@@ -12451,6 +11527,7 @@ export default function App({ hostProposals = null }: {
                 `The SCE compensated assay is unavailable for '${task.entry.name}'.`,
               );
             }
+            if (leftOut(task, stored.application.sourceAssayId, stored.application.outputAssay.id)) continue;
             const external = await manager.prepareExternalApplyBinding(
               stored.application.profile,
               task.entry.sample,
@@ -12483,12 +11560,15 @@ export default function App({ hostProposals = null }: {
             setRestoreStatus("preparing", completedEvents);
           }
         }
-        Sample.commitPreparedCompensatedLayers(prepared);
-        setImportMsg(
-          `Restored ${tasks.length} compensated SCE assay` +
-            `${tasks.length === 1 ? "" : "s"} without recomputation`,
-        );
-        return;
+        return () => {
+          Sample.commitPreparedCompensatedLayers(prepared);
+          if (prepared.length > 0) {
+            setImportMsg(
+              `Restored ${prepared.length} compensated SCE assay` +
+                `${prepared.length === 1 ? "" : "s"} without recomputation`,
+            );
+          }
+        };
       }
 
       for (let index = 0; index < tasks.length; index++) {
@@ -12696,6 +11776,17 @@ export default function App({ hostProposals = null }: {
     }
   }
 
+  /** What opening a workspace file reads and changes in App, as this render has it (workflows/openWorkspace.ts). */
+  function openWorkspaceIo(): OpenWorkspaceIo<SampleEntry> {
+    return {
+      resolveKnownReferenceFcs, requestReferenceFcsFolder, relinkedByChoiceRef, relinkedUnconfirmedRef, createEntry, rememberHandle,
+      recallHandle, recallDirectoryHandle, ensurePermission, compensationPendingRef, checkpointCurrentWorkspace, makeWorkspaceId,
+      compensationManagerRef, storedAssaysRef, readEntriesBytes, compensationApplyGuardRef, compensationRestoreCancelledRef,
+      setCompensationApplyStatus, setStatusLine, fcsDigestsRef, keepsNothingLocal, writeCachedCompensatedAssay,
+      restoreSavedWorkspaceCompensation, rememberInstalledLayers,
+    };
+  }
+
   async function openWorkspaceFromEnvelope(
     envelope: WorkspaceEnvelope,
     wsH: FileSystemFileHandle | null,
@@ -12716,426 +11807,21 @@ export default function App({ hostProposals = null }: {
     // Nothing derived from a Drive workspace's data is cached in this browser, from the open on.
     driveOpeningRef.current = driveTarget !== undefined;
     try {
-      const raw = envelope.raw;
-      const rawVersion = raw != null && typeof raw === "object"
-        ? (raw as { version?: unknown }).version
-        : undefined;
-      let ws: LiveWorkspaceFile;
-      if (rawVersion === WORKSPACE_VERSION_3) {
-        const provisional = raw as Partial<WorkspaceFileV3>;
-        if (!Array.isArray(provisional.samples) || provisional.samples.length === 0) {
-          throw new Error("Invalid GateLab workspace v3: sample declarations are missing.");
-        }
-        ws = provisional as WorkspaceFileV3;
-      } else {
-        ws = migrateWorkspaceToV2(raw);
-        validateWorkspace(ws);
+      const prepared = await prepareOpenedWorkspace(envelope, openWorkspaceIo(), { preResolved, reopened }, { wsH, driveTarget });
+      if (prepared.kind === "cancelled") {
+        setImportMsg("Workspace open cancelled · current workspace unchanged");
+        return;
       }
-      const { fcsByPath, storage } = envelope;
-
-      // Resolve every external FCS before parsing or changing the current workspace. Missing
-      // handles are recovered from one user-selected folder, not one picker per sample.
-      const referenceRequirements: WorkspaceFcsRequirement[] = [];
-      for (const wss of ws.samples) {
-        if (typeof wss.fileName !== "string" || typeof wss.dataPath !== "string") {
-          throw new Error("Invalid GateLab workspace: a sample declaration is malformed.");
-        }
-        if (!fcsByPath?.[wss.dataPath]) {
-          referenceRequirements.push({
-            dataPath: wss.dataPath,
-            fileName: wss.fileName,
-            ...(wss.identity ? { identity: wss.identity } : {}),
-          });
-        }
+      if (prepared.kind === "refused") {
+        compensationWorkspaceReset = prepared.compensationWorkspaceReset;
+        throw prepared.cause;
       }
-
-      // A name declared twice is two files the keywords can tell apart when each declaration was
-      // saved with its own acquisition identity; it is refused only where they cannot. It used to
-      // be refused whatever the declarations recorded.
-      const duplicateReferenceNames = indistinguishableDuplicateNames(referenceRequirements);
-      if (duplicateReferenceNames.length > 0) {
-        throw new Error(
-          "This linked workspace contains multiple FCS files with the same filename " +
-            `(${duplicateReferenceNames.join(", ")}), and nothing saved with them tells them apart, so GateLab cannot safely distinguish them by folder matching. ` +
-            "Open the original files and save a portable workspace instead.",
-        );
-      }
-      const declaredTwice = new Set(referenceRequirements
-        .map((r) => r.fileName.normalize("NFC").toLocaleLowerCase())
-        .filter((name, i, all) => all.indexOf(name) !== i));
-
-      const resolvedReferenceFcs = new Map<string, ResolvedReferenceFcs>();
-      const unresolvedRequirements: WorkspaceFcsRequirement[] = [];
-      const takenOpen = new Set<string>();
-      for (const requirement of referenceRequirements) {
-        if (preResolved) {
-          const given = preResolved.get(requirement.dataPath);
-          if (!given) {
-            throw new Error(`GateLab could not resolve ${requirement.fileName}. The current workspace was not changed.`);
-          }
-          resolvedReferenceFcs.set(requirement.dataPath, given);
-          continue;
-        }
-        const known = await resolveKnownReferenceFcs(
-          requirement, declaredTwice.has(requirement.fileName.normalize("NFC").toLocaleLowerCase()), takenOpen);
-        if (known) {
-          resolvedReferenceFcs.set(requirement.dataPath, known);
-          if (known.openId) takenOpen.add(known.openId);
-        } else {
-          unresolvedRequirements.push(requirement);
-        }
-      }
-      relinkedByChoiceRef.current = [];
-      relinkedUnconfirmedRef.current = [];
-      if (unresolvedRequirements.length > 0) {
-        const recovered = await requestReferenceFcsFolder(unresolvedRequirements, wsH);
-        if (!recovered) {
-          setImportMsg("Workspace open cancelled · current workspace unchanged");
-          return;
-        }
-        for (const [dataPath, resolved] of recovered) {
-          resolvedReferenceFcs.set(dataPath, resolved);
-        }
-      }
-
-      // Build an entry for every sample only after all linked files have been resolved.
-      const entries: SampleEntry[] = [];
-      const dataSetNotes: string[] = [];
-      const nextMetadata: Record<string, Record<string, string>> = {};
-      const nextDivision: Record<string, DivisionProfile> = {};
-      const nextFileHierarchies: Record<string, string> = {};
-      const nextFileGroups: Record<string, string> = {};
-      for (const wss of ws.samples) {
-        let fcsB = fcsByPath?.[wss.dataPath] ?? null;
-        let fcsH: FileSystemFileHandle | null = null;
-        let sourcePath: string | undefined;
-        // A sample reopened from the bytes it already had here (Revert) keeps its file on disk, and
-        // the whole file of its data set.
-        const reopenedFrom = fcsB ? reopened?.get(fcsB) : undefined;
-        let fcsFile = reopenedFrom?.fcsSource instanceof File ? reopenedFrom.fcsSource : undefined;
-        let dataSetFile = reopenedFrom?.dataSetFile;
-        if (!fcsB) {
-          const resolved = resolvedReferenceFcs.get(wss.dataPath);
-          if (!resolved) {
-            throw new Error(
-              `GateLab could not resolve ${wss.fileName}. The current workspace was not changed.`,
-            );
-          }
-          fcsB = resolved.bytes;
-          fcsFile = resolved.file;
-          fcsH = resolved.handle;
-          sourcePath = resolved.sourcePath;
-          dataSetFile = resolved.dataSetFile;
-        }
-        let entry: SampleEntry;
-        try {
-          try {
-            entry = createEntry(fcsB, wss.fileName, fcsH, sourcePath, wss.sampleId, undefined, fcsFile);
-          } catch (cause) {
-            if (!(cause instanceof FcsMultipleDataSetsError)) throw cause;
-            // A workspace saved before GateLab read every data set holds such a file as one
-            // sample, which was its first data set. It reopens as it was saved, and says so.
-            entry = createEntry(fcsB, wss.fileName, fcsH, sourcePath, wss.sampleId, 0, fcsFile);
-            dataSetNotes.push(
-              `${wss.fileName} holds ${cause.dataSets.length} data sets and this workspace uses the first, ` +
-                "as it was saved; open the file again to add the others",
-            );
-          }
-        } catch (cause) {
-          if (isAllocationFailure(cause)) {
-            throw new Error(allocationFailureMessage(wss.fileName, "The workspace was not opened, and the current workspace was not changed.", FCS_MEMORY_REMEDY));
-          }
-          throw new Error(
-            `Could not read ${wss.fileName}: ${cause instanceof Error ? cause.message : String(cause)}. ` +
-              "The current workspace was not changed.",
-          );
-        }
-        if (wss.instrumentMode === "flow" || wss.instrumentMode === "cytof") {
-          entry.sample.setInstrumentMode(wss.instrumentMode);
-        }
-        if (Number.isFinite(wss.cytofCofactor) && (wss.cytofCofactor ?? 0) > 0) {
-          entry.sample.setCytofCofactor(wss.cytofCofactor!);
-        }
-        entry.handle = fcsH;
-        if (dataSetFile) entry.dataSetFile = dataSetFile;
-        if (fcsH) void rememberHandle("fcs:" + wss.fileName, fcsH);
-        // The cell images the workspace linked: from the folder just chosen when it held them,
-        // else through the handle remembered when they were attached. Not found is a note; a
-        // file of another recording, or of the wrong length, is refused with its reason.
-        const tiffRecord = wss.images?.find((record): record is TiffFolderImageRecord => record.kind === "tiff-folder");
-        // Cell images are not read from the lab Drive yet, and a Drive workspace takes none from this computer.
-        if ((tiffRecord || wss.images?.some((record) => record.kind === "cvw")) && driveTarget) {
-          dataSetNotes.push(`cell images for ${wss.fileName} are not opened from the lab Drive yet`);
-        } else if (tiffRecord) {
-          // The folder is remembered by the FCS's name, so it is the last folder attached to a file
-          // of that name anywhere: taken only when it is the folder this workspace linked, by its
-          // name and by how its files are named, as a .cvw is checked by name and recording.
-          const sameName = (a: string, b: string) => a.normalize("NFC").toLocaleLowerCase() === b.normalize("NFC").toLocaleLowerCase();
-          const found = await recallDirectoryHandle(imageHandleKey("tiff", wss.fileName));
-          const remembered = found && sameName(found.name, tiffRecord.fileName) ? found : null;
-          if (remembered && (await ensurePermission(remembered as unknown as FileSystemFileHandle, "read"))) {
-            try {
-              const { attachTiffFolder } = await import("./imaging/attach");
-              const images = await attachTiffFolder({ folderName: remembered.name, handle: remembered, files: null }, entry.sample.fcs);
-              const saved = tiffRecord.naming;
-              if (
-                images.naming.prefix !== saved.prefix || images.naming.digits !== saved.digits ||
-                images.naming.suffix !== saved.suffix || images.naming.layout !== saved.layout
-              ) {
-                throw new Error(`${remembered.name} holds other files than the folder this workspace linked`);
-              }
-              entry.images = images;
-            } catch (cause) {
-              dataSetNotes.push(`cell images not attached to ${wss.fileName}: ${cause instanceof Error ? cause.message : String(cause)}`);
-            }
-          } else {
-            dataSetNotes.push(`cell images for ${wss.fileName} (${tiffRecord.fileName}) were not found; attach them again from Import`);
-          }
-        }
-        const imageRecord = wss.images?.find((record): record is CvwImageRecord => record.kind === "cvw");
-        if (imageRecord && !entry.images && !driveTarget) {
-          const beside = resolvedReferenceFcs.get(wss.dataPath)?.images ?? null;
-          let imageFile: File | null = beside?.file ?? null;
-          let imageHandle: FileSystemFileHandle | null = beside?.handle ?? null;
-          if (!imageFile) {
-            const remembered = await recallHandle(imageHandleKey("cvw", wss.fileName));
-            if (remembered && (await ensurePermission(remembered, "read"))) {
-              try {
-                const file = await remembered.getFile();
-                if (file.name.normalize("NFC").toLocaleLowerCase() === imageRecord.fileName.normalize("NFC").toLocaleLowerCase()) {
-                  imageFile = file;
-                  imageHandle = remembered;
-                }
-              } catch {
-                // The file is gone or unreadable: the note below says so.
-              }
-            }
-          }
-          if (imageFile) {
-            try {
-              const { attachCellImages } = await import("./imaging/attach");
-              const images = await attachCellImages(imageFile, imageHandle, entry.sample.fcs);
-              if (imageRecord.recordingId && images.recordingId && images.recordingId !== imageRecord.recordingId) {
-                throw new Error(`${imageFile.name} is another recording than the one this workspace linked`);
-              }
-              entry.images = images;
-              if (imageHandle) void rememberHandle(imageHandleKey("cvw", wss.fileName), imageHandle);
-            } catch (cause) {
-              dataSetNotes.push(`cell images not attached to ${wss.fileName}: ${cause instanceof Error ? cause.message : String(cause)}`);
-            }
-          } else {
-            dataSetNotes.push(`cell images for ${wss.fileName} (${imageRecord.fileName}) were not found; attach them again from Import`);
-          }
-        }
-        entries.push(entry);
-      }
-
-      if (rawVersion === WORKSPACE_VERSION_3) {
-        const contexts: WorkspaceV3SampleRestoreContexts = Object.freeze(
-          Object.fromEntries(ws.samples.map((wss, index) => [
-            wss.dataPath,
-            Object.freeze({
-              sampleChannels: entries[index].sample.channels,
-              instrumentKind: entries[index].sample.instrument,
-            }),
-          ])),
-        );
-        ws = await validateWorkspaceV3(raw, contexts);
-      }
-
-      // A channel key the workspace was saved with that no file has now -- because the file is
-      // read differently, as the MACSQuant FCS 3.1 export and UTF-8 labels are since 2026-09 -- is
-      // restated as the key the same FCS parameter has now (workspaceChannelKeys.ts), in the
-      // gates, the display channels and each file's channel settings. Axis ranges, divisions and
-      // figure settings saved under an old key are not restated and fall back to their defaults.
-      const savedGatingStates = readGatingStates(raw);
-      const savedChannelKeys = new Set<string>([
-        ...gateChannelKeys(ws.gating.gates),
-        ...gatingStatesChannelKeys(savedGatingStates),
-        ...(ws.gating.stored_hierarchies ?? []).flatMap((h) => [...gateChannelKeys(h.gates ?? {})]),
-        ws.display?.xChannel ?? "",
-        ws.display?.yChannel ?? "",
-        ...ws.samples.flatMap((wss) => [
-          ...Object.keys(wss.logicleW ?? {}),
-          ...Object.keys(wss.scatterCofactor ?? {}),
-          ...(wss.scatterLinear ?? []),
-          ...(wss.fluorArcsinh ?? []),
-          ...Object.keys(wss.fluorBiex ?? {}),
-          ...Object.keys(wss.fluorBiexRecorded ?? {}),
-          ...Object.keys(wss.labels ?? {}),
-        ]),
-      ]);
-      const channelKeyRemap = planChannelKeyRemap(savedChannelKeys, entries.map((entry) => entry.sample.channels));
-      const currentKey = (key: string): string => channelKeyRemap.get(key) ?? key;
-      const currentKeys = <T,>(record: Record<string, T>): Record<string, T> =>
-        Object.fromEntries(Object.entries(record).map(([key, value]) => [currentKey(key), value]));
-      if (channelKeyRemap.size > 0) {
-        ws = {
-          ...ws,
-          gating: {
-            ...ws.gating,
-            gates: remapGateChannels(ws.gating.gates, channelKeyRemap),
-            stored_hierarchies: ws.gating.stored_hierarchies?.map((h) =>
-              h.gates ? { ...h, gates: remapGateChannels(h.gates, channelKeyRemap) } : h),
-          },
-        } as LiveWorkspaceFile;
-      }
-
-      const pendingCompensation: (typeof entries)[number][] = [];
-      for (let index = 0; index < ws.samples.length; index++) {
-        const wss = ws.samples[index];
-        const entry = entries[index];
-        for (const [key, w] of Object.entries(currentKeys(wss.logicleW ?? {}))) {
-          const idx = entry.sample.index(key);
-          if (idx !== undefined && Number.isFinite(w)) entry.sample.setLogicleW(idx, w);
-        }
-        for (const [key, cofactor] of Object.entries(currentKeys(wss.scatterCofactor ?? {}))) {
-          const idx = entry.sample.index(key);
-          if (idx !== undefined && Number.isFinite(cofactor) && cofactor > 0) {
-            entry.sample.setScatterCofactor(idx, cofactor);
-          }
-        }
-        entry.sample.applyScatterLinearKeys((wss.scatterLinear ?? []).map(currentKey));
-        // After the W overrides above, so a channel restored to arcsinh still carries the W the
-        // user set for its logicle and switching back gives them the axis they saved.
-        entry.sample.applyFluorArcsinhKeys((wss.fluorArcsinh ?? []).map(currentKey));
-        entry.sample.applyFluorBiex(currentKeys(wss.fluorBiex ?? {}), currentKeys(wss.fluorBiexRecorded ?? {}));
-        entry.sample.applyLabelOverrides(currentKeys(wss.labels ?? {}));
-        if (wss.metadata && Object.keys(wss.metadata).length) nextMetadata[entry.id] = wss.metadata;
-        if (wss.hierarchyId) nextFileHierarchies[entry.id] = wss.hierarchyId;
-        if (wss.groupId) nextFileGroups[entry.id] = wss.groupId;
-        if (wss.division) {
-          const restoredCoordinateBinding = wss.division.coordinateBindingKey ??
-            (entry.sample.index(wss.division.channelKey) === undefined
-              ? `unavailable:${wss.division.channelKey}`
-              : entry.sample.displayCoordinateBindingKey(wss.division.channelKey));
-          nextDivision[entry.id] = {
-            ...wss.division,
-            coordinateBindingKey: restoredCoordinateBinding,
-          };
-        }
-        // Channels GateLab computed for the file, saved by value: back before any gate on them is
-        // evaluated. One that does not fit the file (relinked to another file) is left out, not fatal.
-        for (const record of wss.derived ?? []) {
-          try {
-            entry.sample.addDerivedChannel(decodeDerivedChannel(record, entry.sample.fcs.nEvents));
-          } catch (cause) {
-            console.warn(`${wss.fileName}: ${cause instanceof Error ? cause.message : String(cause)}`);
-          }
-        }
-        // The matrix the gates were drawn under, when it is not the file's own, before
-        // compensation is turned on: the file's own would evaluate every fluorescence gate on
-        // other values. One that no longer applies stops the open rather than falling back,
-        // and so does one that would leave out other parameters of the file than it did.
-        if (wss.externalSpillover) {
-          const { label, channels, matrix, leftOut } = wss.externalSpillover;
-          try {
-            entry.sample.installExternalSpillover({ channels, matrix }, label, { replaceEmbedded: true, leftOut: leftOut ?? [] });
-          } catch (cause) {
-            throw new Error(
-              `${wss.fileName} was compensated with the spillover matrix "${label}", saved with the workspace, ` +
-                `which cannot be applied to it: ${cause instanceof Error ? cause.message : String(cause)} ` +
-                "The current workspace was not changed.",
-            );
-          }
-          // Saved before a matrix other than the file's own had a key of its own, a Division fit
-          // on it carries the key the file's own matrix keeps; it was saved under this matrix,
-          // restored with it, so it is read as fitted on it, as it always was.
-          const division = nextDivision[entry.id];
-          if (division) {
-            nextDivision[entry.id] = {
-              ...division,
-              coordinateBindingKey: withLegacyMatrixBinding(division.coordinateBindingKey, entry.sample.legacyCompensatedBindingKey),
-            };
-          }
-        }
-        if (ws.version === 2 && "compensationOn" in wss && wss.compensationOn) {
-          entry.sample.setCompensation(true);
-          if (!entry.sample.compensationEnabled && entry.sample.spillover === null) pendingCompensation.push(entry);
-        }
-      }
-      compensationPendingRef.current = new Set(pendingCompensation.map((entry) => entry.id));
-
-      await checkpointCurrentWorkspace("before-workspace-open");
-      const nextWorkspaceId = ws.workspaceId ?? makeWorkspaceId();
-      compensationManagerRef.current!.resetWorkspace(nextWorkspaceId);
       compensationWorkspaceReset = true;
-      if (ws.version === WORKSPACE_VERSION_3) {
-        // The stored values of this workspace's own matrices are kept (Revert reopens the same
-        // workspace) and any other's let go; a bundle adds the ones it carries.
-        await storedAssaysRef.current.retainProfiles(new Set(
-          ws.compensation.lineages.flatMap(({ records }) => records.map(({ profileId }) => profileId)),
-        ));
-        if (envelope.storedAssays) storedAssaysRef.current.addBundle(envelope.storedAssays);
-        if (envelope.storedAssaysProblem) {
-          console.warn(`${envelope.storedAssaysProblem} The workspace opens without them; a matrix not in use is computed again when used.`);
-        }
-        if (envelope.portableAssays) {
-          const totalCompensatedEvents = ws.samples.reduce(
-            (total, workspaceSample, index) => total +
-              (workspaceSample.assay.compensatedLayer === null ? 0 : entries[index].sample.fcs.nEvents),
-            0,
-          );
-          const hasEmbeddedCompensation = totalCompensatedEvents > 0;
-          compensationApplyGuardRef.current = true;
-          compensationRestoreCancelledRef.current = false;
-          try {
-            const restoreBytes = await readEntriesBytes(ws.samples.map((_, index) => entries[index]));
-            const restored = await restorePortableAssayLayers(
-              envelope.portableAssays,
-              ws,
-              ws.samples.map((workspaceSample, index) => Object.freeze({
-                dataPath: workspaceSample.dataPath,
-                fcsBytes: restoreBytes[index],
-                sample: entries[index].sample,
-              })),
-              {
-                checkCancelled: () => {
-                  if (compensationRestoreCancelledRef.current) {
-                    throw new CompensationCancelledError("Workspace compensation restore cancelled.");
-                  }
-                },
-                onProgress: ({ processedBytes, totalBytes }) => {
-                  const fraction = totalBytes === 0 ? 1 : processedBytes / totalBytes;
-                  if (hasEmbeddedCompensation) {
-                    setCompensationApplyStatus({
-                      phase: "preparing",
-                      operation: "restore",
-                      profileName: "embedded compensated assays",
-                      fraction,
-                      processedEvents: Math.round(totalCompensatedEvents * fraction),
-                      totalEvents: totalCompensatedEvents,
-                    });
-                  }
-                  setStatusLine(
-                    `${hasEmbeddedCompensation ? "Restoring embedded compensation" : "Checking portable workspace data"}` +
-                      ` · ${Math.round(fraction * 100)}%`,
-                  );
-                },
-              },
-            );
-            for (let index = 0; index < ws.samples.length; index++) {
-              const binding = ws.samples[index].assay.compensatedLayer;
-              const fcsDigest = restored.sourceDigests[ws.samples[index].dataPath];
-              const fcsSource = entries[index].fcsSource;
-              if (fcsDigest && fcsSource) fcsDigestsRef.current.set(fcsSource, Promise.resolve(fcsDigest));
-              if (!binding || !fcsDigest || keepsNothingLocal()) continue;
-              void writeCachedCompensatedAssay(
-                fcsDigest,
-                entries[index].sample,
-                binding,
-              ).catch(() => "unavailable");
-            }
-          } finally {
-            compensationApplyGuardRef.current = false;
-            compensationRestoreCancelledRef.current = false;
-            setCompensationApplyStatus(null);
-          }
-        } else {
-          await restoreSavedWorkspaceCompensation(ws, entries);
-        }
-        void rememberInstalledLayers(entries).catch(() => undefined);
-      }
+      const {
+        raw, storage, entries, referenceRequirements, dataSetNotes, nextMetadata, nextDivision, nextFileHierarchies, nextFileGroups,
+        savedGatingStates, channelKeyRemap, currentKey, pendingCompensation, nextWorkspaceId,
+      } = prepared;
+      let { ws } = prepared;
       if (!driveTarget) queueCheckpoint("after-workspace-open");
       skipDirtyRef.current = true;
       ws = withLegacyPopulationColors(ws);
@@ -13165,87 +11851,24 @@ export default function App({ hostProposals = null }: {
       replaceScalesForNextNamespace(restoredScaleMaps);
       setSamples(entries);
       setPoolSelection(false);
-      setWorkspaceCompensation(
-        ws.version === WORKSPACE_VERSION_3
-          ? withDerivedActiveProfile(ws.compensation, ws.samples.map(({ assay }) => assay.compensatedLayer?.profileId ?? null))
-          : newEmptyWorkspaceCompensationState(),
-      );
+      const opened = sessionFromWorkspace(ws, entries, { activeIdx, identity: { workspaceId: nextWorkspaceId, wsHandle: wsH, driveTarget: driveTarget ?? null, wsName: wsFileName, wsStorage: storage }, from: { kind: "file", metadata: nextMetadata, divisionProfiles: nextDivision, fileHierarchies: nextFileHierarchies, fileGroups: nextFileGroups, currentKey } });
+      applySession({ ...opened.session, miflowcytAuthor: readMiflowcytAuthor(raw), titrationRecord: titrationRecordFromWorkspace(ws), minEvents: readMinEvents(raw), gatingStates: gatingStatesOnChannels(savedGatingStates, channelKeyRemap), tailoringReasons: withTransformCopyReasons(readTailoringReasons(raw), opened.transformCopies) });
       setActiveSampleId(entries[activeIdx].id);
-      setMetadata(nextMetadata);
-      setMetadataColumns(ws.metadataColumns ?? []);
-      setPopulationMetadata(ws.populationMetadata ?? {});
-      setPopulationMetaColumns(ws.populationMetaColumns ?? []);
       illustConfigRef.current = ws.illustration ?? null;
       strategyConfigRef.current = ws.strategy ?? null;
       // An opened workspace's tree is not the one an earlier FlowJo import's counts describe.
       setFlowJoReferences([]);
-      setIllustrationPresets(ws.illustrationPresets ?? []);
       setIllustVersion((v) => v + 1); // remount the Illustration and Strategy tabs so they re-read the restored configs
-      setLayoutWorkspace(normalizeLayoutWorkspace(ws.layout));
       setLayoutEpoch((epoch) => epoch + 1);
       layoutUndoSeedRef.current = null;
       clearPersistedTabState(); // drop old selections so a new workspace's tabs start clean
       restorePlottingCharts(workspacePlottingCharts(ws));
-      setFigureStyle(normalizeFigureStyle(ws.figureStyle));
-      setDivisionProfiles(nextDivision);
-      setLockScalesBetweenFiles(restoredScaleLock);
       setScaleCacheEpoch((epoch) => epoch + 1);
-      setInstrumentMode(active.instrumentMode);
-      setMode(ws.display?.mode ?? "pseudocolor");
-      setMaxEvents(ws.display?.maxEvents ?? 50000);
-      setContourThreshold(ws.display?.contourThreshold ?? 5);
-      setContourLevels(ws.display?.contourLevels ?? 10);
-      setDensityColorPower(normalizeDensityColorPower(ws.display?.densityColorPower));
-      setBranchGatesOnly(
-        (ws.display as { branchGatesOnly?: boolean } | undefined)?.branchGatesOnly !== false);
-      setShowUnownedGates(
-        (ws.display as { showUnownedGates?: boolean } | undefined)?.showUnownedGates !== false);
-      setColouredGates(restoredColouredGates((ws.display as { colouredGates?: unknown } | undefined)?.colouredGates));
-      setGateLineWidth(restoredGateLineWidth((ws.display as { gateLineWidth?: unknown } | undefined)?.gateLineWidth));
-      setGateLabelBackground(restoredGateLabelBackground((ws.display as { gateLabelBackground?: unknown } | undefined)?.gateLabelBackground));
-      setMatrixNumbers(restoredMatrixNumbers((ws.display as { matrixNumbers?: unknown } | undefined)?.matrixNumbers));
-      setPointAlpha(restoredPointAlpha(ws.display?.pointAlpha));
-      setPointSize(restoredPointSize(ws.display?.pointSize));
-      setGatingFontSizes({ ...DEFAULT_GATING_FONT_SIZES, ...ws.display?.fontSizes });
-      // The panes as the user left them; a saved right width is theirs, so the auto-fit stands down.
-      const panes = ws.display?.paneWidths;
-      if (panes?.left && Number.isFinite(panes.left)) setLeftWidth(Math.max(200, Math.min(900, panes.left)));
-      if (panes?.right && Number.isFinite(panes.right)) { setSideWidth(restoredSidePaneWidth(panes.right)); setAutoSizePopulations(false); }
       const [dx, dy] = active.defaultChannelIndices();
-      setXIdx(active.index(currentKey(ws.display?.xChannel ?? "")) ?? dx);
-      setYIdx(active.index(currentKey(ws.display?.yChannel ?? "")) ?? dy);
-      setXRange(null);
-      setYRange(null);
-      setWsHandle(wsH);
-      setDriveTarget(driveTarget ?? null);
-      setWsName(wsFileName);
-      setWsStorage(storage);
-      setWorkspaceId(nextWorkspaceId);
-      setMiflowcytAuthor(readMiflowcytAuthor(raw));
-      setTitrationRecord(titrationRecordFromWorkspace(ws));
       setTitrationOpen(false);
-      setMinEvents(readMinEvents(raw));
-      setGatingStates(gatingStatesOnChannels(savedGatingStates, channelKeyRemap));
-      setTailoringReasons(readTailoringReasons(raw));
       setDirty(false);
       noteRecentWorkspace(wsH, wsFileName);
-      dispatch({
-        type: "loadWorkspace",
-        gates: ws.gating.gates,
-        gate_order: ws.gating.gate_order,
-        populations: ws.gating.populations,
-        root_population_id: ws.gating.root_population_id,
-        active_population_id: ws.gating.active_population_id,
-        selected_gate_id: ws.gating.selected_gate_id,
-        hierarchies: ws.gating.hierarchies,
-        active_hierarchy_id: ws.gating.active_hierarchy_id,
-        stored_hierarchies: ws.gating.stored_hierarchies?.map(
-          (h) => restoreStoredHierarchy(h, ws.gating.gates)),
-        // A workspace saved with per-file hierarchies off meant every file on the first tree.
-        file_hierarchies: ws.gating.perFileHierarchies === true ? nextFileHierarchies : {},
-        groups: ws.gating.groups ?? [],
-        file_groups: nextFileGroups,
-      });
+      dispatch(opened.load);
       // Channel keys restated as the gates' are (workspaceChannelKeys.ts).
       const savedView = readWorkspaceViewState(raw);
       restoreWorkspaceViewState({
@@ -13429,21 +12052,18 @@ export default function App({ hostProposals = null }: {
     // saved as, else, as opening a workspace pairs them (resolveKnownReferenceFcs), a file of its
     // name whose acquisition its identity does not contradict, and confirms when the checkpoint
     // declares the name twice. A file is given to one declaration only.
-    const nameKey = (name: string) => name.normalize("NFC").toLocaleLowerCase();
-    const declaredNames = checkpoint.workspace.samples.map((declared) => nameKey(String(declared.fileName)));
+    const declaredNames = checkpoint.workspace.samples.map((declared) => fileNameKey(String(declared.fileName)));
     const takenLoaded = new Set<string>();
     const pairedByPath = new Map<string, SampleEntry>();
     const pairLoaded = (declared: (typeof checkpoint.workspace.samples)[number], index: number, bySampleId: boolean) => {
       if (pairedByPath.has(declared.dataPath)) return;
       const name = declaredNames[index];
       const duplicate = declaredNames.indexOf(name) !== declaredNames.lastIndexOf(name);
-      const verdict = (entry: SampleEntry) => declared.identity
-        ? compareIdentity(declared.identity, identityKeywords(entry.sample.fcs.keywords)).verdict
-        : null;
+      // identity/identity.ts: a name nominates, the recorded acquisition decides (PERS-3).
       const entry = samples.find((candidate) =>
-        candidate.fcsSource && !takenLoaded.has(candidate.id) && nameKey(candidate.name) === name && (bySampleId
-          ? candidate.id === declared.sampleId && verdict(candidate) !== "contradicted"
-          : duplicate ? verdict(candidate) === "confirmed" : verdict(candidate) !== "contradicted"));
+        candidate.fcsSource && !takenLoaded.has(candidate.id) && sameNameIgnoringCase(candidate.name, String(declared.fileName)) && (bySampleId
+          ? candidate.id === declared.sampleId && fileFitsDeclaration(declared.identity, candidate.sample.fcs.keywords)
+          : fileFitsDeclaration(declared.identity, candidate.sample.fcs.keywords, { duplicate })));
       if (!entry?.fcsSource) return;
       takenLoaded.add(entry.id);
       pairedByPath.set(declared.dataPath, entry);
@@ -13494,13 +12114,10 @@ export default function App({ hostProposals = null }: {
    * draws and edits the tree, where each pooled file is still counted under its own gates. The
    * stored tree itself, so it changes only when that tree does, not with every edit to the live one.
    */
-  const viewedOwnTreeId = useMemo((): string | null => {
-    if (!activeSampleId) return null;
-    const hid = hierarchyOfFile(activeSampleId);
-    if (hid === state.active_hierarchy_id) return null;
-    if (templateOf(hid, state.hierarchies)?.id !== templateOf(state.active_hierarchy_id, state.hierarchies)?.id) return null;
-    return state.stored_hierarchies[hid]?.root_population_id ? hid : null;
-  }, [activeSampleId, hierarchyOfFile, state.active_hierarchy_id, state.hierarchies, state.stored_hierarchies]);
+  const viewedOwnTreeId = useMemo(
+    (): string | null => (activeSampleId ? ownTreeIdOf(hierarchyOfFile(activeSampleId), state.active_hierarchy_id, state.hierarchies, state.stored_hierarchies) : null),
+    [activeSampleId, hierarchyOfFile, state.active_hierarchy_id, state.hierarchies, state.stored_hierarchies],
+  );
   const viewedOwnTree = viewedOwnTreeId ? state.stored_hierarchies[viewedOwnTreeId] ?? null : null;
 
   // Gate geometry and population membership are expensive over large FCS files, but neither
@@ -13534,9 +12151,9 @@ export default function App({ hostProposals = null }: {
   // gate within the file's own populations, and a gate read 791 events where the tree read 819.
   const viewGating = useMemo(
     () => ownTreeGating && viewedOwnTree?.root_population_id && activeSampleId
-      ? withOwnGateMasks(
-        gatingKeyedByLiveTree(sample, gatingState, ownTreeGating, viewedOwnTree.root_population_id, (popId) => populationIdInFileTree(activeSampleId, popId)),
-        ownTreeGating,
+      ? ownGatingKeyedByLiveTree(
+        sample, gatingState, { tree: viewedOwnTree, gating: ownTreeGating },
+        (popId) => populationIdInFileTree(activeSampleId, popId),
         liveGateIdsInFileTree(state, viewedOwnTree.id),
       )
       : gatingDerived ?? recomputeGating(sample, gatingState),
@@ -13711,7 +12328,9 @@ export default function App({ hostProposals = null }: {
         };
       });
     },
-    dispatch,
+    // The agent sends a gate edit through prepareAction first (agent/handler.ts), which routes it
+    // as dispatchGateEdit does (agentEditingRef.prepare).
+    dispatch: dispatchToReducer,
     commandGeometry: (next) => agentEditingRef.current.geometry(next),
     prepareAction: (next, action) => agentEditingRef.current.prepare(next, action),
     editTargetKey: () => agentEditingRef.current.key(),
@@ -14084,6 +12703,38 @@ export default function App({ hostProposals = null }: {
     gatingState,
   ]);
 
+  /**
+   * What the Import hierarchy dialog's QC builder counts and fits on: the viewed file, its events
+   * under the attach point (the gating's own mask, read only), and the loaded files that follow
+   * the tree the import goes into, whose events the thresholds can be fitted to pooled. Made
+   * again only when the file, the attach point or the gating change, not on every setting.
+   */
+  const barcodeImportOpen = barcodeImport !== null;
+  // A new tree takes the scheme under its own All events: every event of the file.
+  const barcodeAttachId = barcodeImport?.applyTo === "new" ? null : barcodeImport?.parentId ?? null;
+  const barcodeQcData = useMemo<QcBuilderData | null>(() => {
+    if (!barcodeImportOpen || !sample) return null;
+    const columnOf = (s: Sample) => (key: string): ArrayLike<number> | undefined => {
+      const ch = s.channels.find((c) => c.key === key);
+      return ch ? s.fcs.columns[ch.columnIndex] : undefined;
+    };
+    const tree = templateOf(state.active_hierarchy_id, state.hierarchies)?.id;
+    const viewed = samples.find((e) => e.id === activeSampleId);
+    // A new tree is followed by every loaded file.
+    const others = samples.filter((e) => e.id !== activeSampleId && (barcodeIntoNewTree || templateOf(hierarchyOfFile(e.id), state.hierarchies)?.id === tree));
+    const mask = barcodeAttachId && barcodeAttachId !== state.root_population_id ? viewGating.masks[barcodeAttachId] ?? null : null;
+    return {
+      fileName: viewed?.name ?? "",
+      nEvents: sample.fcs.nEvents,
+      cofactor: sample.arcsinhCofactor,
+      column: columnOf(sample),
+      gateData: sample.gateAssayData(),
+      attachMask: mask,
+      existingGates: barcodeIntoNewTree ? [] : Object.values(state.gates),
+      poolFiles: [{ name: viewed?.name ?? "", column: columnOf(sample) }, ...others.map((e) => ({ name: e.name, column: columnOf(e.sample) }))],
+    };
+  }, [barcodeImportOpen, barcodeAttachId, barcodeIntoNewTree, sample, samples, activeSampleId, state.active_hierarchy_id, state.hierarchies, state.root_population_id, state.gates, hierarchyOfFile, viewGating]);
+
   const derived = useMemo(
     () => derivePopulationView(sample, state, viewGating),
     // `viewGating` changes whenever gates/populations change; active/checked ids only select
@@ -14192,7 +12843,6 @@ export default function App({ hostProposals = null }: {
     try {
       const saved = await saveHostedWorkspace(
         "autosave",
-        workspaceEditRevisionRef.current,
       );
       // The dialog lists the live tree's populations. Each sample is read under the tree it is
       // gated under: a tailored file from its own copy, the others from the tree.
@@ -14552,7 +13202,7 @@ export default function App({ hostProposals = null }: {
   }, [derived.stats.event_count, state.populations, state.root_population_id]);
 
   // gate_list_click also switches the plot axes to the gate's channels (app.R:5030).
-  const uiDispatch = (a: Action) => {
+  const uiDispatch = (a: PlainAction) => {
     if (a.type === "selectGate" && a.gateId && sample) {
       const g = state.gates[a.gateId];
       if (g) {
@@ -15259,67 +13909,24 @@ export default function App({ hostProposals = null }: {
   const drawnGatesIn = (next: CoreState) => next === state ? viewedGates
     : viewedFileGates(next, activeSampleId ? fileHierarchyId(next.file_hierarchies[activeSampleId], next.hierarchies) : null);
   /** A pending scope's key: the file, and the gate's id at the root of the copy chain. */
-  const scopeKey = (fileId: string, gateId: string, next = state): string => {
-    const trees = workspaceTrees(next);
-    const live = trees[next.active_hierarchy_id];
-    return `${fileId}::${live ? canonicalGateId(gateId, live, trees) : gateId}`;
-  };
+  const scopeKey = (fileId: string, gateId: string, next = state): string => gateScopeKey(next, fileId, gateId);
+  /** Where an edit of a gate on the viewed file goes (gating/gatingFor.ts): the drawn gates are this render's when `next` is. */
+  const gateEditContext = (next: CoreState): GateEditContext => ({ fileId: activeSampleId, pendingScopes, drawn: next === state ? viewedGates : undefined });
   /** The scope the user asked for a gate on the viewed file and has not edited yet. */
   const pendingScopeOf = (gateId: string, next = state): "file" | "group" | null =>
-    activeSampleId ? pendingScopes[scopeKey(activeSampleId, gateId, next)] ?? null : null;
+    gatePendingScopeOf(next, gateEditContext(next), gateId);
+  /** Where a pending scope sends the next drag of a gate (gating/gatingFor.ts pendingTargetOf). */
+  const pendingTargetOf = (gateId: string, next = state): { hierarchyId: string; gateId: string } | null =>
+    gatePendingTargetOf(next, gateEditContext(next), gateId);
   /**
-   * Where a pending scope sends the next drag of a gate: the viewed file's copy, or its group's,
-   * unless the gate is tailored there already, when the drag goes to that version anyway.
+   * An edit made on the plot goes to the version of the gate in scope on the viewed file
+   * (routeGateEdit). A pending scope is used by the drag it was asked for; the gate is tailored
+   * from then on.
    */
-  const pendingTargetOf = (gateId: string, next = state): { hierarchyId: string; gateId: string } | null => {
-    const scope = pendingScopeOf(gateId, next);
-    if (!scope || !activeSampleId) return null;
-    const fileTreeId = fileHierarchyId(next.file_hierarchies[activeSampleId], next.hierarchies);
-    const tailored = drawnGatesIn(next).get(gateId)?.tailored;
-    if (tailored && (tailored.owner.kind === "file" || scope === "group")) return null;
-    const groupId = next.file_groups[activeSampleId];
-    const targetId = scope === "file" ? fileTreeId : groupId ? groupTreeRef(next, groupId)?.id : undefined;
-    const ref = targetId ? next.hierarchies.find((h) => h.id === targetId) : undefined;
-    if (!targetId || !ref || (scope === "file" ? ref.owner_sample_id !== activeSampleId : !ref.owner_group_id)) return null;
-    const trees = workspaceTrees(next);
-    const live = trees[next.active_hierarchy_id];
-    const gid = live && trees[targetId] ? correspondingHierarchyId(live, gateId, trees[targetId], trees, "gate") : null;
-    return gid ? { hierarchyId: targetId, gateId: gid } : null;
-  };
-  /**
-   * An edit made on the plot goes to the version of the gate in scope on the viewed file: a gate
-   * it tailors (or its group does) to that version, in the tree that holds it (editGateIn); a gate
-   * the user chose "Tailor for…" on to the file's copy or the group's, once; every other gate to
-   * the tree, which every file and group not tailoring it follows. A pool edits its clicked file's solid version.
-   */
-  const prepareGateEdit = (next: CoreState, edit: GateEditAction): { action: Action; applied?: () => void } => {
-    const usedPending: string[] = [];
-    const drawn = drawnGatesIn(next);
-    const elsewhere = (gateId: string): { hierarchyId: string; gateId: string } | null => {
-      const pending = pendingTargetOf(gateId, next);
-      if (pending) {
-        if (activeSampleId) usedPending.push(scopeKey(activeSampleId, gateId, next));
-        return pending;
-      }
-      const tailored = drawn.get(gateId)?.tailored;
-      return tailored && tailored.hierarchyId !== next.active_hierarchy_id ? tailored : null;
-    };
-    let action: Action = edit;
-    if (edit.type !== "editGates") {
-      const target = elsewhere(edit.gateId);
-      action = target ? { type: "editGateIn", hierarchyId: target.hierarchyId, edit: { ...edit, gateId: target.gateId } } : edit;
-    } else {
-      const groups = new Map<string, { gateId: string; vertices: [number, number][] }[]>();
-      for (const one of edit.edits) {
-        const target = elsewhere(one.gateId);
-        const hierarchyId = target?.hierarchyId ?? next.active_hierarchy_id;
-        const edits = groups.get(hierarchyId) ?? [];
-        edits.push({ ...one, gateId: target?.gateId ?? one.gateId });
-        groups.set(hierarchyId, edits);
-      }
-      if (groups.size) action = { type: "editGatesIn", groups: [...groups].map(([hierarchyId, edits]) => ({ hierarchyId, edits })) };
-    }
-    // A pending scope is used by the drag it was asked for; the gate is tailored from then on.
+  const prepareGateEdit = (next: CoreState, given: GateEditAction): { action: RoutedAction; applied?: () => void } => {
+    // A legacy CyTOF gate records the viewed file's transform with its edit (gating/cytofGateTransforms.ts).
+    const edit = withEditRecords(given, (gateId) => (sample ? editRecordFor(sample, drawnGatesIn(next).get(gateId)?.gate ?? next.gates[gateId]) : undefined));
+    const { action, usedPendingKeys: usedPending } = routeGateEdit(next, edit, gateEditContext(next));
     const applied = usedPending.length ? () => {
       const gateId = edit.type === "editGates" ? edit.edits[0]?.gateId : edit.gateId;
       const scope = gateId ? pendingScopeOf(gateId, next) : null;
@@ -15336,7 +13943,7 @@ export default function App({ hostProposals = null }: {
   };
   const dispatchGateEdit = (edit: GateEditAction) => {
     const prepared = prepareGateEdit(state, edit);
-    dispatch(prepared.action);
+    dispatchRouted(prepared.action);
     prepared.applied?.();
   };
   /** A gate move made on the plot: dispatched at once, its gating derived once the moves stop. */
@@ -15371,8 +13978,7 @@ export default function App({ hostProposals = null }: {
   };
   agentEditingRef.current = {
     geometry: agentGeometry,
-    prepare: (next, action) => ["editGate", "editGates", "moveEllipse", "moveQuadrantCenter", "setQuadrantCurl", "reshapeEllipse"].includes(action.type)
-      ? prepareGateEdit(next, action as GateEditAction) : { action },
+    prepare: (next, action) => isGateEditAction(action) ? prepareGateEdit(next, action) : { action },
     key: () => liveAgentTargetKey ??= JSON.stringify(agentGeometry(state).editing),
   };
 
@@ -15504,6 +14110,23 @@ export default function App({ hostProposals = null }: {
   /** The scope menu, from a gate's scope chip, its plot label's mark or its row. */
   /** The Gates header's ⋯ menu: what the unicode buttons above the list did, but Undo and Redo (the plot toolbar and keys have them). */
   const gatesStructureLocked = state.hierarchies.some((h) => h.id === state.active_hierarchy_id && h.structure_locked === true);
+  // Whether the tree holds the gates of a barcoding scheme, which "Refine barcode gates…" in the
+  // Gates header's ⋯ menu waits for. Read again only when gates or populations are added, removed or
+  // regrouped, not while a gate is dragged.
+  const barcodeStructure = sample
+    ? `${Object.values(state.gates).map((g) => `${g.gate_id}:${g.x_channel}:${g.y_channel}`).join("|")}#${Object.values(state.populations).map((p) => `${p.population_id}>${p.parent_id}:${p.gate_refs.map((ref) => ref.gate_id).join(",")}`).join("|")}`
+    : "";
+  const hasBarcodeGates = useMemo(
+    () => !!sample && !!state.root_population_id && refineGroups({ gates: state.gates, populations: state.populations, root_population_id: state.root_population_id }, sample).length > 0,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [barcodeStructure, sample],
+  );
+  /** Refine barcode gates, from the Gates header's ⋯ menu. */
+  const refineGatesEntry = {
+    title: t("Move barcode gates onto the events of their samples in the data in view: the highlighted gates, or every barcode gate when none of them is highlighted"),
+    disabled: !activeSampleId,
+    onClick: () => openRefineGates([...new Set([...(state.selected_gate_id ? [state.selected_gate_id] : []), ...state.selected_gate_ids])]),
+  };
   const gatesPaneMenu: MenuEntry[] = [
     { label: t("Sort A→Z"), className: "gl-gates-sort", title: t("Sort gates alphabetically"), disabled: state.gate_order.length < 2, onClick: () => dispatch({ type: "sortGatesAlpha" }) },
     {
@@ -15513,6 +14136,9 @@ export default function App({ hostProposals = null }: {
       onClick: () => { const g = state.selected_gate_id && state.gates[state.selected_gate_id]; if (g) setCrud({ kind: "renameGate", id: g.gate_id, initial: g.name }); },
     },
     { label: t("Clear selection"), className: "gl-gates-clear", title: t("Keep only the selected gate highlighted"), disabled: state.selected_gate_ids.length === 0, onClick: () => dispatch({ type: "clearGateSelection" }) },
+    { ...refineGatesEntry, label: t("Refine barcode gates…"), className: "gl-gates-refine" },
+    // The Display menu's "Coloured gates", the same setting.
+    { label: t("Coloured gates"), className: "gl-gates-coloured", checked: colouredGates, title: t("Draw each gate in its own colour, in every tab and list. Off, the default, draws every gate and its label in black, as for print; the gates keep their colours, and turning this on shows them again."), onClick: () => setColouredGates((on) => !on) },
     "separator",
     {
       label: state.selected_gate_ids.length ? t("Delete {count} selected…", { count: state.selected_gate_ids.length }) : t("Delete selected gate…"),
@@ -15529,12 +14155,16 @@ export default function App({ hostProposals = null }: {
   /** The Populations header's ⋯ menu: the population tree's former buttons, and how its gate badges line up. */
   const activePopulation = state.active_population_id && state.active_population_id !== state.root_population_id ? state.populations[state.active_population_id] : undefined;
   const populationsPaneMenu: MenuEntry[] = [
+    { label: t("Population review…"), className: "gl-pops-review", title: t("Compare the active population with its ancestors across selected files"), disabled: !activePopulation, onClick: () => setPopulationReviewOpen(true) },
+    "separator",
     { label: t("Sort A→Z"), className: "gl-pops-sort", title: t("Sort populations alphabetically"), disabled: Object.keys(state.populations).length < 3, onClick: () => dispatch({ type: "sortPopulationsAlpha" }) },
     { label: t("Edit active population…"), className: "gl-pops-edit", title: t("Edit active population (name, parent, gates)"), disabled: !activePopulation || gatesStructureLocked, onClick: () => { if (activePopulation) setCrud({ kind: "editPop", id: activePopulation.population_id }); } },
     { label: t("Duplicate {count} selected", { count: highlightedPopIds(state).length }), className: "gl-pops-duplicate", title: t("Duplicate the highlighted populations"), disabled: highlightedPopIds(state).length === 0 || gatesStructureLocked, onClick: () => dispatch({ type: "duplicateSelectedPopulations", popIds: highlightedPopIds(state) }) },
     { label: t("Bulk edit via CSV…"), className: "gl-pops-bulk", title: t("Bulk-edit population names and gate definitions via CSV"), disabled: Object.keys(state.populations).length < 2 || gatesStructureLocked, onClick: () => setCrud({ kind: "bulkRename" }) },
     "separator",
     { label: t("Align gates"), className: "gl-pops-align", checked: alignPopulationGates, title: t("Line the gate badges up in one column after the longest population name. Unchecked, each row's badges follow its own name."), onClick: () => setAlignPopulationGates((on) => !on) },
+    // The Display menu's "Coloured gates", the same setting.
+    { label: t("Coloured gates"), className: "gl-pops-coloured", checked: colouredGates, title: t("Draw each gate in its own colour, in every tab and list. Off, the default, draws every gate and its label in black, as for print; the gates keep their colours, and turning this on shows them again."), onClick: () => setColouredGates((on) => !on) },
     { label: t("Show population colours"), className: "gl-pops-colours", checked: showPopulationColours, title: t("Show each population's colour after its name. Click a colour to change it."), onClick: () => setShowPopulationColours((on) => !on) },
     { label: t("Mark siblings that share events"), className: "gl-pops-overlap", checked: showSiblingOverlap, title: t("Mark populations under one parent that hold some of the same events, as two gates drawn on separate plots can, with the number shared in the viewed file."), onClick: () => setShowSiblingOverlap((on) => !on) },
     // The tree has no row of its own: its rename, quadrant naming, ways back and legacy entries.
@@ -15694,6 +14324,12 @@ export default function App({ hostProposals = null }: {
         title: t("Highlight the populations that use any of these gates in the population tree"),
         onClick: () => showPopulationsUsing(ids),
       },
+      ...(hasBarcodeGates ? [{
+        label: t("Refine {count} gates…", { count: ids.length }), className: "gate-row-refine",
+        disabled: !activeSampleId,
+        title: t("Move these barcode gates onto the events of their samples in the data in view"),
+        onClick: () => openRefineGates(ids),
+      }] : []),
       "separator",
       {
         label: t("Delete {count} gates…", { count: ids.length }), className: "gate-row-delete", danger: true,
@@ -16737,6 +15373,191 @@ export default function App({ hostProposals = null }: {
     }
   }, [fitGate, activeSampleId, state.active_population_id, state.gate_version]);
 
+  // Refine gates (refine/refineTree.ts): the tree's barcode gates refined on the viewed file by
+  // the barcoding scheme, and written as an edit of the gates (David, 2026-12-15: "a simple tool to
+  // help the user refine their barcode gates a little"). Nothing is computed while the dialog is closed.
+  const [refineGates, setRefineGates] = useState<{
+    checked: string[]; settings: RefineSettings;
+    sampleId: string; gateVersion: number;
+    /** The plot's axes when the dialog opened: a plane on them is previewed the same way round. */
+    plotAxes: [string, string] | null;
+    /** Apply to the current tree, or to a new tree, a copy of it under `newTreeName` (David, 2026-12-16). */
+    applyTo: RefineApplyTo;
+    newTreeName: string;
+  } | null>(null);
+  const [refineResult, setRefineResult] = useState<{ key: string; result: RefineTreeResult } | null>(null);
+  /**
+   * The loaded files besides the viewed one that follow its tree: the fit pools their events with
+   * the viewed file's (David, 2026-12-15: "Yes pool the files").
+   */
+  const refinePoolIds = useMemo(() => {
+    if (!refineGates) return [];
+    const tree = templateOf(hierarchyOfFile(refineGates.sampleId), state.hierarchies)?.id;
+    return samples.filter((e) => e.id !== refineGates.sampleId && templateOf(hierarchyOfFile(e.id), state.hierarchies)?.id === tree).map((e) => e.id);
+  }, [refineGates, samples, state.hierarchies, hierarchyOfFile]);
+  /** The tree with each gate as the viewed file has it, under the live tree's ids. */
+  const refineTreeOfFile = useCallback((fileId: string): RefineTree | null => {
+    if (!state.root_population_id) return null;
+    const drawn = viewedFileGates(state, hierarchyOfFile(fileId));
+    const gates: Record<string, Gate> = {};
+    for (const id of Object.keys(state.gates)) gates[id] = drawn.get(id)?.gate ?? state.gates[id];
+    return { gates, populations: state.populations, root_population_id: state.root_population_id };
+  }, [state, hierarchyOfFile]);
+  const refineFileId = refineGates?.sampleId ?? null;
+  /** A channel's ticks on the viewed file, as the plot ticks it; null where the plot draws plain numbers. */
+  const refineAxisTicks = useCallback((channel: string, range: [number, number]) => {
+    const viewed = refineFileId ? samples.find((s0) => s0.id === refineFileId)?.sample : undefined;
+    const index = viewed?.index(channel);
+    const ticks = viewed && index !== undefined ? viewed.channelTicks(index, range) : null;
+    return ticks && ticks.major_pos.length >= 2
+      ? { major: ticks.major_pos.map((at, i) => ({ at, label: ticks.major_labels[i] ?? "" })), minor: ticks.minor_pos }
+      : null;
+  }, [refineFileId, samples]);
+  /** The viewed file's barcode gates by parent population and plane. */
+  const refineView = useMemo<RefineGatesGroup[]>(() => {
+    const entry = refineFileId ? samples.find((s0) => s0.id === refineFileId) : null;
+    const tree = refineFileId ? refineTreeOfFile(refineFileId) : null;
+    if (!entry || !tree) return [];
+    return refineGroups(tree, entry.sample).map((group) => ({
+      parentId: group.parentId,
+      parentName: tree.populations[group.parentId]?.name ?? "",
+      planes: group.planes.map((plane) => {
+        // As the Gating tab shows the plane: as on the plot when the plot is on it, else with its gates' own x channel along the bottom.
+        const axes = refineGates?.plotAxes ?? null;
+        const along = axes && axes.includes(plane.x) && axes.includes(plane.y) ? axes[0] === plane.y : tree.gates[plane.gateIds[0]]?.x_channel === plane.y;
+        const [x, y] = along ? [plane.y, plane.x] : [plane.x, plane.y];
+        return {
+          x, y,
+          xLabel: entry.sample.labelForKey(x),
+          yLabel: entry.sample.labelForKey(y),
+          gates: plane.gateIds.map((id) => ({ id, name: tree.gates[id].name, color: tree.gates[id].color })),
+          unused: (plane.unused ?? []).map((id) => ({ id, name: tree.gates[id].name, color: tree.gates[id].color })),
+        };
+      }),
+    }));
+  }, [refineFileId, refineTreeOfFile, samples, refineGates?.plotAxes]);
+  /** What a proposal was worked out for: the gates, the ticks and the settings. */
+  const refineKey = refineGates ? JSON.stringify([state.gate_version, refineGates.checked, refineGates.settings, refinePoolIds]) : "";
+  // Refine gates runs only when Start is pressed (David, 2026-12-16: each tick reran the whole
+  // refinement on the main thread). The run goes to a Web Worker, sent the barcode columns of the
+  // populations' events once for the files, the gates and the population they were taken under.
+  const refineRunner = useRef<RefineRunner | null>(null);
+  const [refineRun, setRefineRun] = useState<RefineRunView>({ status: "idle" });
+  useEffect(() => () => refineRunner.current?.dispose(), []);
+  const refineOpen = refineGates !== null;
+  useEffect(() => {
+    if (!refineOpen) {
+      refineRunner.current?.cancel();
+      setRefineRun({ status: "idle" });
+    }
+  }, [refineOpen]);
+  const startRefine = () => {
+    const d = refineGates;
+    if (!d) return;
+    const key = refineKey;
+    setRefineRun({ status: "preparing", progress: null });
+    // After a paint, so the status bar shows before the events are taken.
+    window.setTimeout(() => {
+      const entry = samples.find((s0) => s0.id === d.sampleId);
+      const tree = refineTreeOfFile(d.sampleId);
+      if (!entry || !tree) { setRefineRun({ status: "failed", message: "the file or its tree is no longer loaded" }); return; }
+      const chosen: Record<string, string[]> = {};
+      for (const k of d.checked) {
+        const [parentId, gateId] = k.split("\u0000");
+        (chosen[parentId] ??= []).push(gateId);
+      }
+      const others = refinePoolIds.flatMap((id) => {
+        const other = samples.find((s0) => s0.id === id), otherTree = refineTreeOfFile(id);
+        return other && otherTree ? [{ sample: other.sample, tree: otherTree }] : [];
+      });
+      const runner = (refineRunner.current ??= createRefineRunner());
+      const dataKey = JSON.stringify([state.gate_version, d.sampleId, refinePoolIds, sampleDataRevisionKey, scalesVersion]);
+      try {
+        if (runner.dataKey !== dataKey) {
+          const job = prepareRefineJob(tree, entry.sample, refineGroups(tree, entry.sample), others);
+          if (!job) { setRefineRun({ status: "failed", message: "a population's events could not be found on a file" }); return; }
+          runner.send(dataKey, job.data, job.transfer);
+        }
+      } catch (cause) {
+        setRefineRun({ status: "failed", message: cause instanceof Error ? cause.message : String(cause) });
+        return;
+      }
+      setRefineRun({ status: "running", progress: null });
+      runner.run({ tree, chosen, options: { ...d.settings, trace: true } }, (progress) => setRefineRun({ status: "running", progress }))
+        .then((result) => {
+          setRefineResult({ key, result });
+          setRefineRun({ status: "idle" });
+        })
+        .catch((cause) => {
+          if (cause instanceof RefineCancelled) setRefineRun({ status: "idle" });
+          else setRefineRun({ status: "failed", message: cause instanceof Error ? cause.message : String(cause) });
+        });
+    }, 30);
+  };
+  /**
+   * Open the dialog on the viewed file. The given barcode gates are ticked, each under the
+   * population it is used under (the one the active population lies under, where it is used under
+   * several); with none given, or none of them a barcode gate, every barcode gate is.
+   */
+  const openRefineGates = (gateIds: readonly string[] = []) => {
+    if (!sample || !activeSampleId || !state.root_population_id) return;
+    const tree = refineTreeOfFile(activeSampleId);
+    if (!tree) return;
+    const groups = refineGroups(tree, sample);
+    const lineage = new Set<string>();
+    for (let id: string | null | undefined = state.active_population_id; id; id = state.populations[id]?.parent_id) lineage.add(id);
+    const groupOf = (gateId: string) => {
+      const holding = groups.filter((g) => g.planes.some((p) => p.gateIds.includes(gateId)));
+      return holding.find((g) => lineage.has(g.parentId)) ?? holding[0] ?? null;
+    };
+    const checked: string[] = [];
+    for (const id of gateIds) { const group = groupOf(id); if (group) checked.push(gateKey(group.parentId, id)); }
+    if (!checked.length) {
+      const seen = new Set<string>();
+      for (const group of [...groups.filter((g) => lineage.has(g.parentId)), ...groups]) {
+        for (const plane of group.planes) for (const id of plane.gateIds) if (!seen.has(id)) { seen.add(id); checked.push(gateKey(group.parentId, id)); }
+      }
+    }
+    setRefineResult(null);
+    setRefineGates({
+      checked,
+      settings: { ...REFINE_DEFAULTS },
+      sampleId: activeSampleId,
+      gateVersion: state.gate_version,
+      plotAxes: sample.channels[xIdx] && sample.channels[yIdx] ? [sample.channels[xIdx].key, sample.channels[yIdx].key] : null,
+      applyTo: "tree",
+      // As Duplicate names its copy: after the tree, and no other tree's name.
+      newTreeName: uniqueHierarchyName(
+        t("{name} refined", { name: (templateOf(state.active_hierarchy_id, state.hierarchies) ?? activeHierarchy)?.name ?? "" }),
+        state.hierarchies.filter((h) => !isCopyRef(h)),
+      ),
+    });
+  };
+  const applyRefineGates = () => {
+    const worked = refineResult?.key === refineKey ? refineResult.result : null;
+    const target = refineGates;
+    setRefineGates(null);
+    setRefineResult(null);
+    if (!worked || !target) return;
+    // As one edit: one Undo step, each gate written where a hand edit of it would be written.
+    const edits = Object.entries(worked.proposed)
+      .filter(([, gate]) => gate.gate_type === "polygon" || gate.gate_type === "rectangle")
+      .map(([gateId, gate]) => ({ gateId, vertices: (gate as { vertices: [number, number][] }).vertices.map(([x, y]) => [x, y] as [number, number]) }));
+    if (!edits.length) return;
+    if (target.applyTo === "new") {
+      // The tree copied, made current and the gates moved in the copy, adopted as one Undo step.
+      const next = refinedIntoNewTree(state, target.newTreeName.trim(), edits, (on, edit) => prepareGateEdit(on, edit).action);
+      if (next) dispatch({ type: "adoptStrategy", base: state, next });
+      else setHierarchyActionMessage(t("The tree in view is a file's own tree, so the refined gates could not be put in a new tree. Nothing was changed."));
+      return;
+    }
+    dispatchGateEdit({ type: "editGates", edits });
+  };
+  // The proposal is for one state of the gates, on one file: a change to either closes the dialog.
+  useEffect(() => {
+    if (refineGates && (refineGates.sampleId !== activeSampleId || refineGates.gateVersion !== state.gate_version)) setRefineGates(null);
+  }, [refineGates, activeSampleId, state.gate_version]);
+
   // Transform changes fit only the channels whose display units changed. An explicit Fit
   // request omits the filter and still fits every axis shown on the current plot.
   const fitPlotAxes = useCallback((channelKeys?: ReadonlySet<string>) => {
@@ -17512,7 +16333,14 @@ export default function App({ hostProposals = null }: {
             ]}
           />
         )}
-        {sample && !(isSceHost && hostDatasetDescriptor) && (
+        {sample && !(isSceHost && hostDatasetDescriptor) && sample.storedCompensation && (
+          // A file whose values it states are already compensated has one layer: they are shown as
+          // stored and never compensated again.
+          <span className="gl-meta gl-header-assay-stored" title={storedCompensationRefusal(sample.storedCompensation)}>
+            {t("Compensated as stored")}
+          </span>
+        )}
+        {sample && !(isSceHost && hostDatasetDescriptor) && !sample.storedCompensation && (
           // Two layers, so both are shown and one click switches: Original | Compensated.
           <div
             className="gl-segmented gl-header-assay-switch"
@@ -17562,8 +16390,9 @@ export default function App({ hostProposals = null }: {
                     toggleCompensation(true);
                     return;
                   }
+                  const layersBefore = new Map(samples.map((entry) => [entry.id, entry.sample.activeLayer] as const));
                   if (compensationOn) toggleCompensation(false);
-                  void switchHostedAssay(value.slice("assay:".length));
+                  void switchHostedAssay(value.slice("assay:".length), layersBefore);
                 }}
               >
                 {hostDatasetDescriptor.assays.map((assay) => (
@@ -17582,6 +16411,11 @@ export default function App({ hostProposals = null }: {
             )}
           </label>
         )}
+        {sample && isSceHost && hostDatasetDescriptor && (() => {
+          // The drawn assay is not compensated while the object holds one that is (H-D3).
+          const note = hostedCompensatedAssayNote(hostDatasetDescriptor, hostDrawnAssayId, compensationOn, t);
+          return note && <span className="gl-header-assay-note" role="note">{hostWords(note)}</span>;
+        })()}
         {error && error.includes("\n") ? (
           // A list of notes (an import's, or an export's) is a chip that opens them, one line per
           // note in a box that scrolls, so the header no longer grows with every file.
@@ -18036,6 +16870,25 @@ export default function App({ hostProposals = null }: {
               </div>
             )}
             {importMsg && <div className="gl-hint gl-status-line" title={t(importMsgTitle ?? importMsg)}>{t(importMsg)}</div>}
+            {refineOffer && importMsg === refineOffer.message && refineOffer.sampleId === activeSampleId && refineOffer.gateIds.some((id) => state.gates[id]) && (
+              // The next step on the barcode import's result: its gates moved onto the events of their samples.
+              <div className="gl-side-status-row gl-refine-offer">
+                <button
+                  type="button"
+                  className="gl-mini-btn"
+                  title={t("Open Refine barcode gates with the barcode gates this import created ticked. Nothing moves until you apply.")}
+                  onClick={() => openRefineGates(refineOffer.gateIds.filter((id) => state.gates[id]))}
+                >
+                  {t("Refine barcode gates…")}
+                </button>
+              </div>
+            )}
+            {transformCopiesNote && (
+              <div className="gl-side-status-row gl-transform-copies-line">
+                <div className="gl-hint" title={transformCopiesNote}>{transformCopiesNote}</div>
+                <button type="button" className="gl-mini-btn" title={t("Hide this note")} onClick={() => setTransformCopiesNote(null)}>{t("Hide")}</button>
+              </div>
+            )}
             {flowJoCheckAtImport && flowJoCheckAtImport.compared > 0 && (() => {
               const said = flowJoCheckAtImport.exact === flowJoCheckAtImport.compared
                 ? t("At import, all {compared} populations compared counted exactly as the workspace recorded.", { compared: flowJoCheckAtImport.compared })
@@ -19091,14 +17944,8 @@ export default function App({ hostProposals = null }: {
                   // plotted channel's first: two channels the Panel tab gave one label sent a gate
                   // drawn on the second to the first, which keyForLabel finds first.
                   const gg = g as NewGate;
-                  const plottedKey = (label: string, first: number, second: number) => {
-                    for (const idx of [first, second]) {
-                      if (sample.channels[idx] && sample.channelLabel(idx) === label) return sample.channels[idx].key;
-                    }
-                    return sample.keyForLabel(label);
-                  };
-                  gg.x_channel = plottedKey(gg.x_channel, xIdx, yIdx);
-                  gg.y_channel = plottedKey(gg.y_channel, yIdx, xIdx);
+                  gg.x_channel = channelKeyForLabel(sample, gg.x_channel, [xIdx, yIdx]);
+                  gg.y_channel = channelKeyForLabel(sample, gg.y_channel, [yIdx, xIdx]);
                   if (!activeSampleId) return;
                   setPending({
                     gate: gg,
@@ -19224,7 +18071,7 @@ export default function App({ hostProposals = null }: {
                 onGateDeselect={() => dispatch({ type: "selectGate", gateId: null })}
                 onAxisLabelClick={(e) => {
                   if (!plotInteractionIsCurrent()) return;
-                  const idx = sample.index(sample.keyForLabel(e.selected));
+                  const idx = sample.index(channelKeyForLabel(sample, e.selected));
                   if (idx === undefined) return;
                   if (e.axis === "x") setXIdx(idx);
                   else setYIdx(idx);
@@ -19294,6 +18141,12 @@ export default function App({ hostProposals = null }: {
                         title: t("Redraw the gate around the events it holds on this file, as tight as you choose; the plot shows the fit while you set it"),
                         disabled: !activeSampleId,
                         onClick: () => openFitGate(g.gate_id, e.client, e.box),
+                      },
+                      {
+                        label: t("Refine barcode gates…"),
+                        title: t("Move this barcode gate, and any others you tick, onto the events of their samples in the data in view"),
+                        disabled: !activeSampleId,
+                        onClick: () => openRefineGates([g.gate_id]),
                       },
                       "separator",
                       // The gate's own actions, the edge tools among them.
@@ -19762,6 +18615,7 @@ export default function App({ hostProposals = null }: {
                   hostedCompensationMatrix={hostDatasetDescriptor?.compensationMatrix}
                   compensationOn={compensationOn}
                   onApplyProfile={applyCompensationProfile}
+                  hostApplyNotes={hostApplyNotes}
                   otherEmbeddedLayerFiles={embeddedLayerEntries().filter((entry) => entry.id !== activeSampleId).map((entry) => entry.name)}
                   onRemoveProfile={isSceHost ? undefined : async () => {
                     await removeCompensationProfile();
@@ -19905,15 +18759,11 @@ export default function App({ hostProposals = null }: {
             grow
             menu={populationsPaneMenu}
             actions={<>
+              <span className="gl-pane-tree-label">{t("Tree:")}</span>
               <button type="button" className="gl-mini-btn gl-pane-tree-name"
                 title={t("Trees: make one current, add, duplicate, rename, export, import or delete one")}
                 onClick={() => setTreeManagerOpen(true)}>
                 {(templateOf(state.active_hierarchy_id, state.hierarchies) ?? activeHierarchy)?.name ?? ""}
-              </button>
-              <button type="button" className="gl-mini-btn" aria-label={t("Open population review")}
-                title={t("Compare the active population with its ancestors across selected files")}
-                disabled={!activePopulation} onClick={() => setPopulationReviewOpen(true)}>
-                {t("Review")}
               </button>
               <button
                 type="button"
@@ -20064,9 +18914,9 @@ export default function App({ hostProposals = null }: {
 
       {pending && sample && state.root_population_id && (
         <GateModals
-          // CyTOF keeps its legacy space for now; the distinction is a flow problem (every CyTOF
-          // channel is arcsinh at cofactor 5, so both spaces would read the same badge forever).
-          gateSpace={sample?.instrument === "cytof" ? null : newGateSpace}
+          // A CyTOF gate is drawn in the display and records the file's transform, so it holds one
+          // raw region on every file, whatever each file's cofactor (gating/cytofGateTransforms.ts).
+          gateSpace={sample?.instrument === "cytof" ? "display" : newGateSpace}
           pending={pending.gate}
           sample={sample}
           populations={state.populations}
@@ -20100,7 +18950,7 @@ export default function App({ hostProposals = null }: {
           populations={state.populations}
           activePopId={state.active_population_id}
           rootPopId={state.root_population_id}
-          gateSpace={sample.instrument === "cytof" ? null : newGateSpace}
+          gateSpace={sample.instrument === "cytof" ? "display" : newGateSpace}
           onCancel={() => setPendingBisector(null)}
           onConfirm={(a) => {
             if (
@@ -21234,6 +20084,38 @@ export default function App({ hostProposals = null }: {
           </div>
         </div>
       )}
+      {refineGates && (
+        <RefineGatesModal
+          fileNames={[refineGates.sampleId, ...refinePoolIds].map((id) => samples.find((entry) => entry.id === id)?.name ?? "")}
+          groups={refineView}
+          axisTicks={refineAxisTicks}
+          checked={new Set(refineGates.checked)}
+          settings={refineGates.settings}
+          applyTo={refineGates.applyTo}
+          newTreeName={refineGates.newTreeName}
+          treeNames={state.hierarchies.filter((h) => !isCopyRef(h)).map((h) => h.name)}
+          onApplyToChange={(applyTo) => setRefineGates((d) => (d ? { ...d, applyTo } : d))}
+          onNewTreeNameChange={(newTreeName) => setRefineGates((d) => (d ? { ...d, newTreeName } : d))}
+          result={refineResult?.key === refineKey ? refineResult.result : null}
+          run={refineRun}
+          onStart={startRefine}
+          onStopRun={() => refineRunner.current?.cancel()}
+          onToggle={(parentId, ids, on) => setRefineGates((d) => {
+            if (!d) return d;
+            // A gate used under two populations is refined under one of them.
+            const rest = d.checked.filter((key) => !ids.includes(key.split("\u0000")[1]));
+            return { ...d, checked: on ? [...rest, ...ids.map((id) => gateKey(parentId, id))] : rest };
+          })}
+          onSettingsChange={(settings) => setRefineGates((d) => (d ? { ...d, settings } : d))}
+          onExportDiagnostics={() => {
+            const shown = refineResult?.key === refineKey ? refineResult.result : null;
+            const tree = refineFileId ? refineTreeOfFile(refineFileId) : null;
+            if (shown && tree) saveRefineDiagnostics(shown, tree);
+          }}
+          onApply={applyRefineGates}
+          onCancel={() => { setRefineGates(null); setRefineResult(null); }}
+        />
+      )}
       {barcodeImport && barcodeScheme && sample && (
         <BarcodeSchemeImportModal
           draft={barcodeImport}
@@ -21243,15 +20125,16 @@ export default function App({ hostProposals = null }: {
           canLearn={learnedBarcodeTemplate !== null}
           qcPreview={barcodeQcPreview}
           reusePreview={barcodeReusePreview}
-          onPlanesChange={(planes) => setBarcodeImport((d) => (d ? { ...d, planes } : d))}
+          qcData={barcodeQcData}
           onParentChange={(parentId) => setBarcodeImport((d) => (d ? { ...d, parentId } : d))}
-          onQcChange={(qc) => setBarcodeImport((d) => (d ? { ...d, qc } : d))}
           onReuseChange={(reuse) => setBarcodeImport((d) => (d ? { ...d, reuse } : d))}
-          onTemplateDefault={() => setBarcodeImport((d) => (d ? { ...d, template: DEFAULT_BARCODE_TEMPLATE, templateLabel: "GateLab default" } : d))}
+          onTemplateDefault={() => setBarcodeImport((d) => (d ? { ...d, template: DEFAULT_BARCODE_TEMPLATE, templateLabel: "GateLab default", templateKind: "default", qcGateSettings: {} } : d))}
           onTemplateLearn={() => {
             if (!learnedBarcodeTemplate) return;
             setBarcodeImport((d) => (d ? {
               ...d,
+              templateKind: "learned",
+              qcGateSettings: {},
               template: learnedBarcodeTemplate.template,
               templateLabel: `learned from this workspace (${learnedBarcodeTemplate.planes.length} plane(s)${learnedBarcodeTemplate.qcNames.length ? `, QC chain ${learnedBarcodeTemplate.qcNames.join(" → ")}` : ", no QC chain"})`,
             } : d));
@@ -21262,6 +20145,11 @@ export default function App({ hostProposals = null }: {
           onImport={() => applyBarcodeImport()}
           qcOnlyProblems={barcodeQcOnlyScheme?.problems ?? null}
           onImportQcOnly={() => applyBarcodeImport(true)}
+          onBelowZeroChange={(belowZero) => setBarcodeImport((d) => (d ? { ...d, belowZero } : d))}
+          treeNames={state.hierarchies.filter((h) => !isCopyRef(h)).map((h) => h.name)}
+          // A new tree has its own All events with the QC chain beneath it.
+          onApplyToChange={(applyTo) => setBarcodeImport((d) => (d ? { ...d, applyTo, ...(applyTo === "new" ? { qc: true } : {}) } : d))}
+          onNewTreeNameChange={(newTreeName) => setBarcodeImport((d) => (d ? { ...d, newTreeName } : d))}
         />
       )}
       {groupModal?.mode === "fromMetadata" && (

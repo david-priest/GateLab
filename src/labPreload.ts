@@ -11,6 +11,7 @@
 
 import compensationWorkerUrl from "./workers/compensation.worker.ts?worker&url";
 import cvwWorkerUrl from "./imaging/cvw.worker.ts?worker&url";
+import refineWorkerUrl from "./refine/refine.worker.ts?worker&url";
 
 /** How long after start-up the preload begins, so it does not compete with the first paint. */
 export const LAB_PRELOAD_DELAY_MS = 5000;
@@ -32,7 +33,7 @@ const CHUNKS: readonly (() => Promise<unknown>)[] = [
   () => import("svg2pdf.js"),
 ];
 
-const WORKERS: readonly string[] = [compensationWorkerUrl, cvwWorkerUrl];
+const WORKERS: readonly string[] = [compensationWorkerUrl, cvwWorkerUrl, refineWorkerUrl];
 
 /**
  * Load each chunk and fetch each worker script, one after another. A failure is passed over: the

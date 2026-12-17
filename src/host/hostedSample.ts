@@ -74,6 +74,41 @@ export function drawableHostedAssay(assay: GateLabHostAssayDescriptor): boolean 
 export class HostedAssayNotArcsinhError extends Error {}
 
 /**
+ * A mass-cytometry assay taken as linear whose values all lie within an arcsinh's range: it holds
+ * transformed values under a linear name (a `logcounts` of arcsinh values), and drawing it
+ * through the instrument arcsinh would transform it a second time. The reverse of
+ * HostedAssayNotArcsinhError.
+ */
+export class HostedAssayNotLinearError extends Error {}
+
+/**
+ * The largest magnitude a linear assay may hold throughout and still be refused as transformed:
+ * GateLabR places an assay its name does not describe in display space when its values are at
+ * most 20 (host_bridge.R, .gatelabr_assay_space_from_values), as asinh of any count a cytometer
+ * records is below 20.
+ */
+export const HOSTED_DISPLAY_RANGE = 20;
+
+/**
+ * The smallest and largest finite values over every column when all of them lie within
+ * HOSTED_DISPLAY_RANGE of 0; null as soon as one lies outside it, or when there are none.
+ */
+function extentWithinDisplayRange(columns: readonly Float32Array[]): { min: number; max: number } | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const column of columns) {
+    for (let index = 0; index < column.length; index += 1) {
+      const value = column[index];
+      if (!Number.isFinite(value)) continue;
+      if (Math.abs(value) > HOSTED_DISPLAY_RANGE) return null;
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
+  }
+  return min <= max ? { min, max } : null;
+}
+
+/**
  * The assay the samples are drawn from: the one named, else the host's default when it can be
  * drawn (an SCE's `exprs` is drawn as stored), else the linear assay.
  */
@@ -313,8 +348,10 @@ export async function loadHostedDataset(
     throw new Error(`Dataset '${dataset.label}' has no channels.`);
   }
   const assay = chooseHostedAssay(dataset, assayId);
+  const linearExtents: ({ min: number; max: number } | null)[] = [];
+  let instrument: FcsFile["instrument"] | null = null;
 
-  return mapInOrder(dataset.samples, HOSTED_SAMPLES_IN_FLIGHT, async (sampleDescriptor) => {
+  const loaded = await mapInOrder(dataset.samples, HOSTED_SAMPLES_IN_FLIGHT, async (sampleDescriptor) => {
     const [assayPayload, eventIndexPayload] = await Promise.all([
       port.readAssay(dataset.id, sampleDescriptor.id, assay.id, signal),
       port.readEventIndex(dataset.id, sampleDescriptor.id, signal),
@@ -346,6 +383,11 @@ export async function loadHostedDataset(
           `metadata(sce)$gatelabr_assay_coordinate_spaces <- list(${assay.id} = "linear").`,
         );
       }
+    } else {
+      // The reverse, judged over the whole assay below: a sample's extent while all its values
+      // lie within an arcsinh's range.
+      linearExtents.push(extentWithinDisplayRange(stored));
+      if (instrument === null) instrument = hostedFcs(dataset, sampleDescriptor, stored).instrument;
     }
     // A loop into a preallocated array: the same values as Float32Array.from with a callback,
     // which took most of a large load's time.
@@ -370,7 +412,9 @@ export async function loadHostedDataset(
         asStoredSample(
           new Sample(hostedFcs(dataset, sampleDescriptor, columns), {
             ...(nominal ? { cytofCofactor: nominal.cofactor } : {}),
-            hostedAssay: { id: assay.id, space: assay.coordinateSpace },
+            // The role travels with the assay: values the host calls compensated are never
+            // compensated again, by the host's matrix or any other (Sample.storedCompensation).
+            hostedAssay: { id: assay.id, space: assay.coordinateSpace, role: assay.role },
             channelTransforms: Object.fromEntries(dataset.channels.flatMap((channel) =>
               channel.transform ? [[channel.id, channel.transform] as const] : [])),
           }),
@@ -383,4 +427,23 @@ export async function loadHostedDataset(
       metadata: sampleDescriptor.metadata,
     };
   });
+  // Mass-cytometry counts are drawn through the instrument arcsinh, and an assay taken as linear
+  // whose values all lie within an arcsinh's range, in every sample, holds transformed values
+  // already. Refused, naming the assay and its range, rather than transformed a second time.
+  // Judged over the whole assay, as GateLabR judges an assay its name does not place: one small
+  // sample of low counts is not evidence.
+  if (instrument === "cytof" && linearExtents.length > 0 && linearExtents.every((extent) => extent !== null)) {
+    const extents = linearExtents as { min: number; max: number }[];
+    const min = Math.min(...extents.map((extent) => extent.min));
+    const max = Math.max(...extents.map((extent) => extent.max));
+    const format = (value: number) => (Math.round(value * 100) / 100).toLocaleString("en-US");
+    throw new HostedAssayNotLinearError(
+      `'${assay.id}' is taken as linear by its name, but every value it holds lies between ` +
+      `${format(min)} and ${format(max)}, within an arcsinh's range (at most ${HOSTED_DISPLAY_RANGE} ` +
+      "either side of 0): it holds transformed values, and GateLab will not draw it through an " +
+      "arcsinh a second time. Declare its space in R: " +
+      `metadata(sce)$gatelabr_assay_coordinate_spaces <- list(${assay.id} = "display").`,
+    );
+  }
+  return loaded;
 }

@@ -33,14 +33,17 @@ import {
   type BarcodeStateKey,
   type BarcodeTemplate,
   type LearnedBarcodeTemplate,
+  type QcFitTails,
   type QcGateTemplate,
   type QcPopulationTemplate,
 } from "./barcodeTemplate";
 import { populationTreeOrder } from "./populations";
+import { isCytofRawChannel } from "./transforms";
 import { UNBOUNDED, rectangleRule, type RectangleBounds } from "./models";
 import { transformFromSpec } from "./sample";
 import { exactRawRange, nextRawValue, type RawPrecision } from "./float32Bounds";
 import { transformPhrase } from "./gateSpaceBadge";
+import { gateRefused, gateWritten, unhandledGate, type GateRefusal, type GateRefusalReason, type GateResult } from "./gateExportResult";
 
 /**
  * Gate names use the mass alone ("194+195-"), as the lab's workspaces and barcode strings do. A
@@ -687,13 +690,44 @@ export function resolveBarcodeScheme(
       ...(sampleIdCol >= 0 ? [h[sampleIdCol]] : []),
       ...(barcodeCol >= 0 ? [h[barcodeCol]] : []),
     ],
-    gateDeclarations: table.gateDeclarations,
+    gateDeclarations: linearOnLinearChannels(table.gateDeclarations, channels, notes),
     populationDeclarations: table.populationDeclarations,
     samplesUnder: table.samplesUnder,
     hierarchyOnly: table.hierarchyOnly,
     problems: [...problems, ...layout.problems],
     notes: [...notes, ...layout.notes],
   };
+}
+
+/**
+ * The declarations, with an arcsinh axis read linear where its channel is one GateLab shows on its
+ * raw values (Time, Event_length, Cell_length, File_number, by $PnN: transforms.ts
+ * isCytofRawChannel), each such gate named in a note. A "display" or "asinh" scale states the axes'
+ * display units, and these channels' display is linear; read through an arcsinh, a Time range
+ * 0..1200 held no event (TI-3). GateLab's own writer writes "linear" on these axes.
+ */
+function linearOnLinearChannels(declarations: GateDeclaration[], channels: BarcodeChannelLike[], notes: string[]): GateDeclaration[] {
+  return declarations.map((d) => {
+    if (d.space !== "display") return d;
+    const linear = (["x", "y"] as const).filter((axis) => {
+      if (d.transforms[axis] !== "asinh") return false;
+      const key = resolveQcChannel(d[axis], channels);
+      const channel = key === null ? undefined : channels.find((c) => c.key === key);
+      return channel !== undefined && isCytofRawChannel(channel.pnn || channel.key);
+    });
+    if (!linear.length) return d;
+    const names = linear.map((axis) => d[axis]);
+    notes.push(`Line ${d.line}: gate "${d.name}" is read on the linear values of ${names.join(" and ")}, as GateLab shows ${names.length === 1 ? "that channel" : "those channels"}, not through an arcsinh.`);
+    const transforms = { ...d.transforms };
+    const cofactors = { ...d.cofactors };
+    for (const axis of linear) {
+      transforms[axis] = "identity";
+      delete cofactors[axis];
+    }
+    const { cofactors: _written, ...rest } = d;
+    void _written;
+    return { ...rest, transforms, ...(Object.keys(cofactors).length ? { cofactors } : {}) };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -728,10 +762,32 @@ export interface BarcodeGatingResult {
   unusedDeclarations: string[];
   /** QC populations created above the samples, outermost first, and anything left out. */
   qc: QcChainPreview;
+  /**
+   * The QC gates whose y thresholds were fitted to the sample (BarcodeBuildOptions.qcFit), and
+   * those that kept the template's because the sample could not be fitted. Absent when no fit
+   * was asked for.
+   */
+  qcFit?: QcFitReport;
+}
+
+export interface QcFitReport {
+  /** The import's coverage; a gate with its own (QcGateTemplate.yFitCoverage) reports that one. */
+  coverage: number;
+  /**
+   * Raw thresholds, the number of finite events they were taken from, and the share and tails
+   * each gate was fitted with.
+   */
+  fitted: { name: string; channel: string; lo: number; hi: number; events: number; coverage: number; tails: QcFitTails }[];
+  /** The template's raw thresholds, kept, and why. */
+  kept: { name: string; channel: string; lo: number; hi: number; reason: string }[];
 }
 
 export interface QcChainPreview {
-  populations: { name: string; parent?: string; gates: { name: string; x: string; y: string }[] }[];
+  /**
+   * `fit` marks a gate the template marks for fitting its y thresholds to the sample
+   * (QcGateTemplate.yFit); a gate reused from the workspace is never marked, as it keeps its own.
+   */
+  populations: { name: string; parent?: string; gates: { name: string; x: string; y: string; fit?: boolean }[] }[];
   /** Gates or populations left out because a channel could not be matched. */
   skipped: string[];
 }
@@ -753,6 +809,92 @@ export interface BarcodeBuildOptions {
    */
   existingGates?: readonly Gate[];
   reuse?: boolean;
+  /**
+   * Fit the y thresholds of the QC gates the template marks yFit to this sample: each gate this
+   * build creates from such an entry holds the central `coverage` of the sample's events on its
+   * y channel (qcCentralRange), all of the file's events counted, not the previous gate's
+   * survivors. `column` gives a channel's raw values by key. A reused gate, and a gate from a
+   * "# gate:" line or a learned template (no yFit), keeps its own thresholds. Without this
+   * option the template's thresholds are used, as in the dialog's dry build. A gate's own
+   * yFitCoverage and yFitTails override `coverage` and the default "both" (qcFitRange).
+   * `sorted`, when given, supplies a channel's finite values already in ascending order
+   * (qcSortedFinite), which is used instead of sorting `column`: the import dialog sorts each
+   * channel once and refits on every change of setting from it.
+   */
+  qcFit?: {
+    coverage: number;
+    column: (channelKey: string) => ArrayLike<number> | undefined;
+    sorted?: (channelKey: string) => Float64Array | undefined;
+  };
+}
+
+/**
+ * Fewer finite events than this on a channel, and a fitted QC gate keeps the template's
+ * thresholds: at 95% coverage each 2.5% tail of 100 events is two or three events, and below that
+ * one stray event would set the threshold.
+ */
+export const QC_FIT_MIN_EVENTS = 100;
+
+export type QcCentralRange = { lo: number; hi: number; events: number } | { reason: string; events: number };
+
+/** A channel's finite values in ascending order, NaN and infinite values left out. */
+export function qcSortedFinite(values: ArrayLike<number>): Float64Array {
+  let n = 0;
+  for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) n++;
+  const sorted = new Float64Array(n);
+  for (let i = 0, j = 0; i < values.length; i++) if (Number.isFinite(values[i])) sorted[j++] = values[i];
+  sorted.sort();
+  return sorted;
+}
+
+/**
+ * The y thresholds of a fitted QC gate from a channel's n finite values in ascending order
+ * (qcSortedFinite), exactly (none sampled).
+ *
+ * - "both": the central `coverage`. `lo` is the (k+1)th smallest value and `hi` the (k+1)th
+ *   largest, k = round(n * (1 - coverage) / 2), so k events lie below `lo` and k above `hi`, and a
+ *   closed rectangle on [lo, hi] holds n - 2k events, within one event of coverage * n (more where
+ *   values tie at an edge).
+ * - "low": the low tail alone. `lo` is the (k+1)th smallest value, k = round(n * (1 - coverage)),
+ *   so k events lie below it; `hi` spans the sample as a full axis does (qcGateFor): the largest
+ *   value plus 2% of the values' range. The rectangle holds the n - k events from `lo` up.
+ * - "high" mirrors "low": `hi` the (k+1)th largest value, `lo` the smallest value less 2% of the
+ *   range, n - k events held.
+ *
+ * Too few events, or a rectangle of no height (every value it would hold equal), gives a reason
+ * instead.
+ */
+export function qcFitRange(sorted: Float64Array, coverage: number, tails: QcFitTails = "both"): QcCentralRange {
+  if (!(coverage > 0 && coverage <= 1)) throw new Error(`The fitted share of events must be above 0 and at most 100% (got ${coverage * 100}%).`);
+  const n = sorted.length;
+  if (n < QC_FIT_MIN_EVENTS) return { reason: `${n.toLocaleString("en-US")} event${n === 1 ? "" : "s"} with a finite value, fewer than the ${QC_FIT_MIN_EVENTS} a fit needs`, events: n };
+  const share = `${Math.round(coverage * 1000) / 10}%`;
+  if (tails === "both") {
+    const k = Math.round((n * (1 - coverage)) / 2);
+    const lo = sorted[k];
+    const hi = sorted[n - 1 - k];
+    if (!(lo < hi)) return { reason: `the central ${share} of its events all have the value ${lo}`, events: n };
+    return { lo, hi, events: n };
+  }
+  const k = Math.round(n * (1 - coverage));
+  const pad = (sorted[n - 1] - sorted[0]) * 0.02;
+  const lo = tails === "low" ? sorted[k] : sorted[0] - pad;
+  const hi = tails === "low" ? sorted[n - 1] + pad : sorted[n - 1 - k];
+  if (!(lo < hi)) return { reason: `all of its events have the value ${sorted[0]}`, events: n };
+  return { lo, hi, events: n };
+}
+
+/**
+ * The central `coverage` of a channel's finite values, exactly (sorted, none sampled): `lo` is the
+ * (k+1)th smallest value and `hi` the (k+1)th largest, k = round(n * (1 - coverage) / 2) of the n
+ * finite values, so k events lie below `lo` and k above `hi`, and a closed rectangle on [lo, hi]
+ * holds n - 2k events, within one event of coverage * n (more where values tie at an edge).
+ * NaN and infinite values are left out of n. Too few events, or every central value equal (a
+ * rectangle of no height), gives a reason instead. `tails` other than "both": see qcFitRange.
+ */
+export function qcCentralRange(values: ArrayLike<number>, coverage: number, tails: QcFitTails = "both"): QcCentralRange {
+  if (!(coverage > 0 && coverage <= 1)) throw new Error(`The fitted share of events must be above 0 and at most 100% (got ${coverage * 100}%).`);
+  return qcFitRange(qcSortedFinite(values), coverage, tails);
 }
 
 /** The role words a QC gate may name its channel by (resolveQcChannel), as punctuationInsensitive gives them. */
@@ -888,7 +1030,7 @@ export function previewQcChain(qc: QcPopulationTemplate[], channels: BarcodeChan
         skipped.push(`${pop.name} / ${g.name}: no channel matches ${!x ? g.x : g.y}.`);
         continue;
       }
-      gates.push({ name: g.name, x, y });
+      gates.push({ name: g.name, x, y, ...(g.yFit && !g.yFull ? { fit: true } : {}) });
     }
     if (gates.length) populations.push({ name: pop.name, ...(pop.parent ? { parent: pop.parent } : {}), gates });
     else skipped.push(`${pop.name}: none of its gates could be placed, so the population is left out.`);
@@ -950,6 +1092,41 @@ export function buildBarcodeGating(
   /** A gate created by this build, by name and channels: a second population referencing it shares it. */
   const createdQc = new Map<string, string>();
   const effective = effectiveQcChain(scheme, template);
+  const qcFit: QcFitReport | undefined = options.qcFit ? { coverage: options.qcFit.coverage, fitted: [], kept: [] } : undefined;
+  /** A channel's sorted finite values, sorted once however many gates and settings fit it. */
+  const sortedByChannel = new Map<string, Float64Array | null>();
+  const fitByChannel = new Map<string, QcCentralRange>();
+  /**
+   * The sample's thresholds for a gate this build creates, when the template marks it yFit, at
+   * the gate's own share and tails when it has them.
+   */
+  const fitFor = (g: QcGateTemplate, y: string): { lo: number; hi: number } | undefined => {
+    if (!options.qcFit || !qcFit || !g.yFit || g.yFull) return undefined;
+    const coverage = g.yFitCoverage ?? options.qcFit.coverage;
+    const tails: QcFitTails = g.yFitTails ?? "both";
+    const key = `${y}\u0000${coverage}\u0000${tails}`;
+    let fit = fitByChannel.get(key);
+    if (!fit) {
+      let sorted = sortedByChannel.get(y);
+      if (sorted === undefined) {
+        sorted = options.qcFit.sorted?.(y) ?? null;
+        if (!sorted) {
+          const column = options.qcFit.column(y);
+          sorted = column ? qcSortedFinite(column) : null;
+        }
+        sortedByChannel.set(y, sorted);
+      }
+      fit = sorted ? qcFitRange(sorted, coverage, tails) : { reason: "its values could not be read", events: 0 };
+      fitByChannel.set(key, fit);
+    }
+    if ("reason" in fit) {
+      const ys = g.vertices.map((v) => v[1]);
+      qcFit.kept.push({ name: g.name, channel: y, lo: Math.min(...ys), hi: Math.max(...ys), reason: fit.reason });
+      return undefined;
+    }
+    qcFit.fitted.push({ name: g.name, channel: y, lo: fit.lo, hi: fit.hi, events: fit.events, coverage, tails });
+    return fit;
+  };
   for (const m of effective.missing) qcPreview.skipped.push(`${m}: no "# gate:" line in the file and no gate of that name in the template.`);
   if (options.qc && effective.chain.length) {
     const channels = options.channels ?? [];
@@ -972,18 +1149,19 @@ export function buildBarcodeGating(
         }
         const createdKey = `${g.name}\u0000${x}\u0000${y}`;
         const already = createdQc.get(createdKey);
+        const fitMark = g.yFit && !g.yFull ? { fit: true } : {};
         if (already) {
           ids.push(already);
-          placed.push({ name: g.name, x, y });
+          placed.push({ name: g.name, x, y, ...fitMark });
           continue;
         }
-        const gate = qcGateFor(g, x, y, cofactor, options.ranges);
+        const gate = qcGateFor(g, x, y, cofactor, options.ranges, fitFor(g, y));
         gate.color = QC_COLORS[qcColor++ % QC_COLORS.length];
         gates[gate.gate_id] = gate;
         gate_order.push(gate.gate_id);
         createdQc.set(createdKey, gate.gate_id);
         ids.push(gate.gate_id);
-        placed.push({ name: gate.name, x, y });
+        placed.push({ name: gate.name, x, y, ...fitMark });
       }
       if (ids.length) {
         qcGateIds.push(ids);
@@ -1192,16 +1370,21 @@ export function buildBarcodeGating(
     reusedGateIds,
     unusedDeclarations,
     qc: qcPreview,
+    ...(qcFit && (qcFit.fitted.length || qcFit.kept.length) ? { qcFit } : {}),
   };
 }
 
-/** A QC gate on this sample: resolved channels, the sample's cofactor, and a full Time span. */
+/**
+ * A QC gate on this sample: resolved channels, the sample's cofactor, a full Time span, and the
+ * y thresholds fitted to the sample when `yFit` gives them (raw values).
+ */
 function qcGateFor(
   g: QcGateTemplate,
   x: string,
   y: string,
   cofactor: number,
   ranges: Record<string, [number, number]> | undefined,
+  yFit?: { lo: number; hi: number },
 ): PolyRectGate {
   // A rectangle's coordinates written at another cofactor are rescaled to this sample's: the
   // same raw values, as every file before 2026-09 was read. "Save hierarchy CSV" therefore never
@@ -1246,6 +1429,18 @@ function qcGateFor(
   };
   if (g.xFull) full(0, x);
   if (g.yFull) full(1, y);
+  // Fitted y thresholds replace the template's lower and upper y, brought into the axis's units
+  // as a full axis's range is. The default's fitted gates are raw, where they are the very values
+  // of the events at the edges, so the closed rectangle counts exactly the events qcCentralRange
+  // says it holds.
+  if (yFit && !g.yFull) {
+    const inUnits = (v: number): number =>
+      g.space === "display" && (g.transforms?.y ?? "asinh") === "asinh" ? Math.asinh(v / cofactor) : v;
+    const ys = vertices.map((v) => v[1]);
+    const yMin = Math.min(...ys);
+    const yMax = Math.max(...ys);
+    vertices = vertices.map(([vx, vy]) => [vx, vy <= yMin ? inUnits(yFit.lo) : vy >= yMax ? inUnits(yFit.hi) : vy]);
+  }
   const display = g.space === "display";
   const spec = (kind: "identity" | "asinh", axis: "x" | "y") => (kind === "identity"
     ? { kind: "identity" as const }
@@ -1472,6 +1667,8 @@ export interface HierarchyCsvExport {
   nPopulations: number;
   /** Gates and references the grammar cannot carry (quadrants, ellipses, non-arcsinh display spaces). */
   notes: string[];
+  /** The gates left out, each with its note. */
+  gateRefusals: GateRefusal[];
 }
 
 export interface HierarchyCsvOptions {
@@ -1505,16 +1702,30 @@ export function exportHierarchyCsv(
   // 0.001 in arcsinh units is a tenth of a percent of the raw value.
   const fmt = (v: number): string => String(Number(v.toPrecision(7)));
   const label = (ch: string): string => massLabel(ch) ?? ch;
-  const written = new Map<string, string>();
-  for (const g of gates) {
-    if (g.gate_type !== "polygon" && g.gate_type !== "rectangle") {
-      notes.push(`${g.name}: a ${g.gate_type} gate cannot be written as a "# gate:" line.`);
-      continue;
+  const gateRefusals: GateRefusal[] = [];
+  const refuse = (g: { gate_id: string; name: string }, reason: GateRefusalReason, note: string): { refused: GateRefusal } => {
+    notes.push(note);
+    const out = gateRefused(g, reason, note);
+    gateRefusals.push(out.refused);
+    return out;
+  };
+  /** One gate's "# gate:" line, or why it has none; a note on what the line approximates goes into the notes. */
+  const gateLine = (g: Gate): GateResult<string> => {
+    switch (g.gate_type) {
+      case "polygon":
+      case "rectangle":
+        break;
+      case "quadrant":
+      case "ellipse":
+        return refuse(g, "kind", `${g.name}: a ${g.gate_type} gate cannot be written as a "# gate:" line.`);
+      default: {
+        const unknown: { gate_id: string; name: string } = g;
+        return refuse(unknown, "kind", `${unknown.name}: a ${unhandledGate(g)} gate cannot be written as a "# gate:" line.`);
+      }
     }
     const unreadable = unreadableGateName(g.name);
     if (unreadable) {
-      notes.push(`"${g.name}": ${unreadable}; rename the gate to write it.`);
-      continue;
+      return refuse(g, "form", `"${g.name}": ${unreadable}; rename the gate to write it.`);
     }
     const resolved = resolveGateSpace(g, options.context, cofactor);
     let scale: string;
@@ -1535,8 +1746,7 @@ export function exportHierarchyCsv(
       else {
         const unnamed = [resolved.x, resolved.y].find((spec) => spec.kind !== "identity" && spec.kind !== "asinh");
         if (g.gate_type !== "rectangle") {
-          notes.push(`${g.name}: a polygon on ${transformPhrase(unnamed!)}, which the file cannot name.`);
-          continue;
+          return refuse(g, "form", `${g.name}: a polygon on ${transformPhrase(unnamed!)}, which the file cannot name.`);
         }
         // Any monotone transform maps a rectangle to a rectangle, so raw units are exact: each
         // edge is written as the raw value that selects the same events, those lying on the
@@ -1573,11 +1783,15 @@ export function exportHierarchyCsv(
     if (g.gate_type === "rectangle") {
       const xs = vertices.map((v) => v[0]);
       const ys = vertices.map((v) => v[1]);
-      written.set(g.gate_id, `# gate: ${g.name} | rectangle | ${chans} | ${scale} | x ${rangeText(Math.min(...xs), Math.max(...xs), rule)} | y ${rangeText(Math.min(...ys), Math.max(...ys), rule)}`);
-    } else {
-      // Every digit a vertex needs: one rounded to seven digits moves an edge past events lying on it.
-      written.set(g.gate_id, `# gate: ${g.name} | polygon | ${chans} | ${scale} | ${vertices.map(([x, y]) => `(${exactFmt(x)},${exactFmt(y)})`).join(" ")}`);
+      return gateWritten(`# gate: ${g.name} | rectangle | ${chans} | ${scale} | x ${rangeText(Math.min(...xs), Math.max(...xs), rule)} | y ${rangeText(Math.min(...ys), Math.max(...ys), rule)}`);
     }
+    // Every digit a vertex needs: one rounded to seven digits moves an edge past events lying on it.
+    return gateWritten(`# gate: ${g.name} | polygon | ${chans} | ${scale} | ${vertices.map(([x, y]) => `(${exactFmt(x)},${exactFmt(y)})`).join(" ")}`);
+  };
+  const written = new Map<string, string>();
+  for (const g of gates) {
+    const line = gateLine(g);
+    if ("written" in line) written.set(g.gate_id, line.written);
   }
   const gateById = new Map(gates.map((g) => [g.gate_id, g]));
   const order = rootPopulationId ? populationTreeOrder(populations, rootPopulationId).map((r) => r.popId) : Object.keys(populations);
@@ -1640,7 +1854,7 @@ export function exportHierarchyCsv(
     ...populationLines,
     "",
   ];
-  return { csv: lines.join("\n"), nGates: written.size, nPopulations, notes };
+  return { csv: lines.join("\n"), nGates: written.size, nPopulations, notes, gateRefusals };
 }
 
 export function barcodeSchemeTemplateCsv(): string {

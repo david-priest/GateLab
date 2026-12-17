@@ -54,6 +54,7 @@ import { strategyStructureKey } from "./tailoredImport";
 import { isScatterChannel } from "./transforms";
 import { FLOWJO11_CURLY_QUAD_CURL } from "./flowjo11Workbench";
 import { refuseCompensationProfile } from "./flowjoExport";
+import { gateRefused, gateWritten, unhandledGate, type GateRefusal, type GateResult } from "./gateExportResult";
 
 /** One loaded file and the tree it is gated under. */
 export interface FlowJo11ExportSample {
@@ -85,6 +86,8 @@ export interface FlowJo11ExportResult {
   analysis: Record<string, unknown>;
   /** Everything approximated, added or left out, in the order met. */
   warnings: string[];
+  /** Each gate left out, in the order met, with the warning that says so. */
+  gateRefusals: GateRefusal[];
   /** Each sample's count per population, by GateLab population id, as written. */
   counts: Array<Record<string, number>>;
 }
@@ -531,7 +534,7 @@ function quadrantJson(ctx: GateContext, gate: QuadrantGate): GateJson | null {
  * still placed otherwise are named per file (spiderDifference). A spider that cannot be written so
  * is refused by name.
  */
-function spiderJson(ctx: GateContext, gate: QuadrantGate): GateJson | { refused: string } {
+function spiderJson(ctx: GateContext, gate: QuadrantGate): GateResult<GateJson> {
   const arms = gate.arms!;
   const [x0, x1, y0, y1] = spiderBox(arms);
   const corners: Vertex[] = [[x0, y0], [x1, y1]];
@@ -547,7 +550,7 @@ function spiderJson(ctx: GateContext, gate: QuadrantGate): GateJson | { refused:
   for (const [k, p] of placed.entries()) {
     if (!p) {
       const channel = k === 0 ? gate.x_channel : gate.y_channel;
-      return { refused: `The spider quadrant "${gate.name}" is on a ${channel} axis the workbench cannot declare, so its leaning arms cannot be written straight.` };
+      return gateRefused(gate, "form", `The spider quadrant "${gate.name}" is on a ${channel} axis the workbench cannot declare, so its leaning arms cannot be written straight.`);
     }
   }
   const top = (p: NonNullable<typeof ax>): number =>
@@ -564,10 +567,10 @@ function spiderJson(ctx: GateContext, gate: QuadrantGate): GateJson | { refused:
     if (!e.onEdges) {
       const channel = k === 0 ? gate.x_channel : gate.y_channel;
       const at = (v: number) => (Math.round(v * 100) / 100).toString();
-      return {
-        refused: `The spider quadrant "${gate.name}" ends its arms at display ${at(e.dlo)} and ${at(e.dhi)} of its ${channel} axis (0 to ${e.t}); ` +
+      return gateRefused(gate, "form",
+        `The spider quadrant "${gate.name}" ends its arms at display ${at(e.dlo)} and ${at(e.dhi)} of its ${channel} axis (0 to ${e.t}); ` +
           "FlowJo 11's spider quadrant ends every arm on its plot's edges, so it cannot hold it.",
-      };
+      );
     }
   }
   const [tx, ty] = [edges[0].t, edges[1].t];
@@ -577,13 +580,13 @@ function spiderJson(ctx: GateContext, gate: QuadrantGate): GateJson | { refused:
   const fy = (v: number) => ay!.fromSpace(v) + dy;
   // An end slides along its edge, kept within it.
   const along = (v: number, t: number) => Math.min(Math.max(v, 0), t);
-  return {
+  return gateWritten({
     type: "spiderQuad",
     xAxis: axisJson(ctx, gate.x_channel, ax!.axis),
     yAxis: axisJson(ctx, gate.y_channel, ay!.axis),
     xVertices: [fx(gate.center[0]), along(fx(arms.down[0]), tx), tx, along(fx(arms.up[0]), tx), 0],
     yVertices: [fy(gate.center[1]), 0, along(fy(arms.right[1]), ty), ty, along(fy(arms.left[1]), ty)],
-  };
+  });
 }
 
 /**
@@ -620,10 +623,13 @@ const FJ11_QUADRANT: Record<number, number> = { 1: 2, 2: 3, 3: 1, 4: 0 };
 /** GateLab's quadrant for FlowJo 11's population number 0 to 3. */
 const GATELAB_QUADRANT = [4, 3, 1, 2];
 
-/** One gate as FlowJo 11 stores it, or the reason it cannot be. */
-function gateJson(ctx: GateContext, gate: Gate): GateJson | { refused: string } {
+/**
+ * One gate as FlowJo 11 stores it, or the reason it cannot be. A refusal's message is the start of
+ * the warning the export gives (exportFlowJo11Workbench adds what was left out with it).
+ */
+function gateJson(ctx: GateContext, gate: Gate): GateResult<GateJson> {
   for (const ch of [gate.x_channel, gate.y_channel]) {
-    if (!ctx.ch.name.has(ch)) return { refused: `"${gate.name}" is on ${ch}, which the file does not have.` };
+    if (!ctx.ch.name.has(ch)) return gateRefused(gate, "missing-channel", `"${gate.name}" is on ${ch}, which the file does not have.`);
   }
   // A Gating-ML boundMin or boundMax holds a value at the bound before the gate is tested; a
   // FlowJo 11 axis has no such thing, so the gate would select other events there (as the FlowJo
@@ -632,20 +638,26 @@ function gateJson(ctx: GateContext, gate: Gate): GateJson | { refused: string } 
     const spec = spaceOf(ctx.sample, gate, ch);
     return "bounds" in spec && spec.bounds !== undefined && (spec.bounds.min !== undefined || spec.bounds.max !== undefined);
   });
-  if (bounded) return { refused: `"${gate.name}" holds ${bounded} to a Gating-ML bound, which a FlowJo 11 workbench cannot carry.` };
+  if (bounded) return gateRefused(gate, "bound", `"${gate.name}" holds ${bounded} to a Gating-ML bound, which a FlowJo 11 workbench cannot carry.`);
   switch (gate.gate_type) {
     case "rectangle":
-      return rectangleJson(ctx, gate);
+      return gateWritten(rectangleJson(ctx, gate));
     case "polygon":
-      return polygonJson(ctx, gate, gate.vertices, `The polygon "${gate.name}"`);
+      return gateWritten(polygonJson(ctx, gate, gate.vertices, `The polygon "${gate.name}"`));
     case "ellipse":
-      return ellipseJson(ctx, gate);
-    case "quadrant":
+      return gateWritten(ellipseJson(ctx, gate));
+    case "quadrant": {
       if (gate.arms) return spiderJson(ctx, gate);
-      return quadrantJson(ctx, gate) ?? {
-        refused: `The quadrant gate "${gate.name}" has curved arms the workbench cannot hold (only a curly quadrant's ` +
+      const quad = quadrantJson(ctx, gate);
+      return quad ? gateWritten(quad) : gateRefused(gate, "form",
+        `The quadrant gate "${gate.name}" has curved arms the workbench cannot hold (only a curly quadrant's ` +
           "bend can be written); straighten it, or redraw it as a curly quadrant, to export it.",
-      };
+      );
+    }
+    default: {
+      const unknown: { gate_id: string; name: string } = gate;
+      return gateRefused(unknown, "kind", `"${unknown.name}" is a gate of a kind (${unhandledGate(gate)}) the workbench export does not write.`);
+    }
   }
 }
 
@@ -1235,6 +1247,8 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
   link(acquired, rootDef);
 
   const refusals = new Map<string, string>();
+  /** The gates left out, with the warning that says so. */
+  const gateRefusals: GateRefusal[] = [];
   const plans = planTree(lead, warnings, refusals);
   for (const [, why] of refusals) note(`${why} It and the populations below it were left out.`);
 
@@ -1284,7 +1298,7 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
   };
 
   const sampleChans = samples.map((s) => sampleChannels(s.sample, warnings));
-  const gateJsonFor = (fileIndex: number, gate: Gate): GateJson | { refused: string } =>
+  const gateJsonFor = (fileIndex: number, gate: Gate): GateResult<GateJson> =>
     gateJson({ sample: samples[fileIndex].sample, ch: sampleChans[fileIndex], note: (m) => note(`${samples[fileIndex].fileName}: ${m}`) }, gate);
 
   const sampleIds = samples.map(() => uuid());
@@ -1297,27 +1311,39 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
     let definition: Json;
     if (plan.kind === "gate" || plan.kind === "quad") {
       const id = uuid();
-      const versions: Array<GateJson | { refused: string }> = samples.map((_, i) => {
+      // The lead's gate, by which a refusal names it (a quad's names are its four populations').
+      const leadGate = { gate_id: plan.gateId ?? plan.key, name: lead.gates[plan.gateId ?? ""]?.name ?? plan.names[0] };
+      const results: Array<GateResult<GateJson>> = samples.map((_, i) => {
         const g = gateIn(i, plan);
-        return g ? gateJsonFor(i, g) : { refused: `${samples[i].fileName} has no gate for "${plan.names[0]}".` };
+        return g ? gateJsonFor(i, g) : gateRefused(leadGate, "no-gate", `${samples[i].fileName} has no gate for "${plan.names[0]}".`);
       });
-      const refused = versions.find((v): v is { refused: string } => "refused" in v);
+      const refused = results.find((v): v is { refused: GateRefusal } => "refused" in v);
       if (refused) {
-        note(`${refused.refused} It and the populations below it were left out.`);
+        const message = `${refused.refused.message} It and the populations below it were left out.`;
+        note(message);
+        gateRefusals.push({ ...refused.refused, message });
         continue;
       }
-      const shared = versions[0] as GateJson;
-      writtenGates.set(plan.key, versions as GateJson[]);
+      const versions = results.map((v) => (v as { written: GateJson }).written);
+      const shared = versions[0];
+      writtenGates.set(plan.key, versions);
       const gateDefinition = (g: GateJson) => ({ uuid: id, ...g, recalcVersion: -1, magnetic: false });
       const desyncTable: Record<string, Json> = {};
       versions.forEach((v, i) => {
-        if (i > 0 && JSON.stringify(v) !== JSON.stringify(shared)) desyncTable[sampleIds[i]] = gateDefinition(v as GateJson);
+        if (i > 0 && JSON.stringify(v) !== JSON.stringify(shared)) desyncTable[sampleIds[i]] = gateDefinition(v);
       });
       definition = {
         name: plan.names, type: QUAD_TYPES.has(shared.type) ? shared.type : "gate", kind: "general",
         gateDefinition: gateDefinition(shared), desyncTable,
       };
-      if (plan.kind === "quad" && !QUAD_TYPES.has(shared.type)) continue;
+      if (plan.kind === "quad" && !QUAD_TYPES.has(shared.type)) {
+        // Not met: a quadrant gate is written as one of QUAD_TYPES or refused (gateJson). Were it
+        // written as another type, its four populations would have no definition to hang on.
+        const message = `The quadrant gate "${leadGate.name}" was not written as a quadrant (${shared.type}); it and the populations below it were left out.`;
+        note(message);
+        gateRefusals.push({ ...leadGate, reason: "form", message });
+        continue;
+      }
       defNode.set(plan.key, node("populationDefinitions", definition, { uuid: id }));
     } else {
       const operands = plan.operands ?? [];
@@ -1841,5 +1867,5 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
     [`${dir}/analysis-${analysisId}.json`]: strToU8(JSON.stringify(analysis)),
     [`${dir}/analysis-${analysisId}_manifest.txt`]: strToU8("[]"),
   });
-  return { bytes, analysis, warnings, counts: counts.map((c) => c.out) };
+  return { bytes, analysis, warnings, gateRefusals, counts: counts.map((c) => c.out) };
 }

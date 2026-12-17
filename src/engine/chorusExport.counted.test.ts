@@ -157,3 +157,50 @@ describe("the .cef export of a rectangle with an open side, counted", () => {
     });
   }
 });
+
+describe("the .cef export of a gate in display space with no recorded transform (T-D4), counted", () => {
+  // A legacy mass cytometry gate: its vertices are asinh(x / 5) values, read through the file's
+  // gating column. On two channels Chorus shows linear, the written vertices are raw, 5 sinh(v).
+  const asinh5: TransformSpec = { kind: "asinh", cofactor: 5 };
+  const legacy = (gate_type: "rectangle" | "polygon", vertices: [number, number][]): Gate =>
+    ({ gate_id: `legacy-${gate_type}`, name: `Legacy ${gate_type}`, gate_type, x_channel: "FSC-A", y_channel: "SSC (Imaging)-A", vertices, color: "#377eb8", label_offset: null, space: "display" }) as Gate;
+  /** Events at raw values, held by the legacy gate as GateLab counts it: through asinh(x / 5). */
+  const counted = (gate: Gate, points: [number, number][]) => members({ ...gate, transforms: { "FSC-A": asinh5, "SSC (Imaging)-A": asinh5 } } as Gate, points);
+
+  it("writes such a gate as before where the file reads its axes raw (flow)", () => {
+    const source = cefBytes();
+    const kw = keywords();
+    const base = importTree(source, kw);
+    const gate = legacy("rectangle", [[200, 100], [500, 100], [500, 400], [200, 400]]);
+    const tree = withGate(base, gate, [{ id: "pop-legacy", name: "Legacy" }]);
+    const input = { source, channels, keywords: kw, gates: tree.gates, populations: tree.populations, root_population_id: base.root_population_id };
+    const result = exportChorusExperiment({ ...input, unrecordedTransform: () => ({ kind: "identity" }) });
+    const points: [number, number][] = [[300, 200], [100, 200], [300, 450], [499, 399]];
+    expect(members(gateOf(importTree(result.bytes, kw), "Legacy"), points)).toEqual([1, 0, 0, 1]);
+  });
+
+  for (const [kind, vertices] of [
+    ["rectangle", [[2, 1], [5, 1], [5, 4], [2, 4]]],
+    ["polygon", [[2, 1], [6, 1.5], [5, 4], [2.5, 3.5]]],
+  ] as const) {
+    it(`holds the events GateLab counts in a legacy ${kind}, and is left out, named, without the file's reading`, () => {
+      const source = cefBytes();
+      const kw = keywords();
+      const gate = legacy(kind, vertices.map((v) => [v[0], v[1]] as [number, number]));
+      const base = importTree(source, kw);
+      const tree = withGate(base, gate, [{ id: "pop-legacy", name: "Legacy" }]);
+      const input = { source, channels, keywords: kw, gates: tree.gates, populations: tree.populations, root_population_id: base.root_population_id };
+      const refused = exportChorusExperiment(input);
+      expect(refused.skipped).toContainEqual({ name: "Legacy", why: expect.stringMatching(/Legacy \w+.*records no transform/) });
+      const result = exportChorusExperiment({ ...input, unrecordedTransform: (channel) => (channel === "FSC-A" || channel === "SSC (Imaging)-A" ? asinh5 : { kind: "identity" }) });
+      expect(result.skipped.map((k) => k.name)).not.toContain("Legacy");
+      // Raw events spread over the gate and around it, away from its edges.
+      const points: [number, number][] = [];
+      for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) points.push([5 * Math.sinh(1.25 + i * 0.3125 + 0.07), 5 * Math.sinh(0.5 + j * 0.25 + 0.05)]);
+      const want = counted(gate, points);
+      expect(want.filter(Boolean).length).toBeGreaterThan(10);
+      expect(want.filter((v) => !v).length).toBeGreaterThan(10);
+      expect(members(gateOf(importTree(result.bytes, kw), "Legacy"), points)).toEqual(want);
+    });
+  }
+});

@@ -17,7 +17,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import { isDeleteShortcut } from "./historyShortcuts";
-import type { CoreState, Derived, Action } from "../store";
+import type { CoreState, Derived } from "../store";
+import type { PlainAction } from "../gating/gatingFor";
 import { wouldCreateCycle, type Gate, type GateRef } from "../engine/models";
 import { TreeConnectors } from "./TreeConnectors";
 import { useI18n, type TranslationValues } from "./i18n";
@@ -77,7 +78,7 @@ export interface TreeControlsProps {
 interface Props {
   state: CoreState;
   derived: Derived;
-  dispatch: (a: Action) => void;
+  dispatch: (a: PlainAction) => void;
   perFile?: TreeControlsProps;
   /** Render the tree controls here; false when App places them above the gate list. */
   showHierarchyControls?: boolean;

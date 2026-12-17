@@ -62,7 +62,7 @@ describe("the lab build's preload", () => {
 
   it("fetches every worker script", () => {
     const used = new Set(files.flatMap(workers));
-    expect(used.size).toBe(2);
+    expect(used.size).toBe(3);
     expect([...used].sort()).toEqual([...preloadedWorkers].sort());
   });
 });

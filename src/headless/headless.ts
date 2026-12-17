@@ -361,7 +361,7 @@ export function importGatingOnto(sample: Sample, fileName: string, text: string,
     }
   }
   if (profileLayer?.action === "activate") sample.setActiveLayer("compensated");
-  restoreGatingMLScaleState(sample, res.scales, res.cytof_cofactor);
+  restoreGatingMLScaleState(sample, res.scales);
 
   // The store's own import, replacing any tree, as applyGatingImport dispatches it.
   const state = coreReducer(initialCoreState(), {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { parseFcs, type FcsFile } from "./fcs";
-import { Sample } from "./sample";
+import { DisplayValuesFcsError, Sample } from "./sample";
 import {
   exportPopulationFcs,
   exportPopulationFcsCombined,
@@ -929,5 +929,38 @@ describe("exportPopulationFcsCombined — a float channel stating a log $PnE", (
     ]));
     expect(differentRange.keywords["$P2E"]).toBe("0,0");
     expect(differentRange.keywords["$P2G"]).toBeUndefined();
+  });
+});
+
+describe("GateLab's display export opened again (T-D1)", () => {
+  // Synthetic mass cytometry: Time, Event_length and three metals.
+  const n = 40;
+  const metal = (k: number) => Float32Array.from({ length: n }, (_, i) => ((i * 37 + k * 11) % 50) * 20 - 5);
+  const columns = [
+    Float32Array.from({ length: n }, (_, i) => i * 25),
+    Float32Array.from({ length: n }, (_, i) => 10 + (i % 30)),
+    metal(1), metal(2), metal(3),
+  ];
+  const names = ["Time", "Event_length", "In113Di", "Pr141Di", "Nd142Di"];
+  const bytes = writeFcs(columns, names.map((name) => ({ name, desc: "", range: 1024 })), { keywords: [["$FIL", "D1.fcs"]] });
+  const open = (b: Uint8Array) => new Sample(parseFcs(toAB(b)));
+
+  it("is refused as a sample, naming GATELAB_ASSAY=display; an original export opens", () => {
+    const s = open(bytes);
+    expect(s.instrument).toBe("cytof");
+    const display = exportPopulationFcs(s, null, "display");
+    expect(parseFcs(toAB(display)).keywords.GATELAB_ASSAY).toBe("display");
+    expect(() => open(display)).toThrow(DisplayValuesFcsError);
+    expect(() => open(display)).toThrow(/GATELAB_ASSAY=display/);
+    const back = open(exportPopulationFcs(s, null, "original"));
+    expect(back.fcs.keywords.GATELAB_ASSAY).toBe("original");
+    expect(Array.from(back.displayColumn(back.index("Pr141Di")!))).toEqual(Array.from(s.displayColumn(s.index("Pr141Di")!)));
+  });
+
+  it("is refused when written for several samples combined", () => {
+    const a = open(bytes), b = open(bytes);
+    const all = new Uint8Array(n).fill(1);
+    const combined = exportPopulationFcsCombined([{ sample: a, mask: all }, { sample: b, mask: all }], "display");
+    expect(() => open(combined)).toThrow(/GATELAB_ASSAY=display/);
   });
 });

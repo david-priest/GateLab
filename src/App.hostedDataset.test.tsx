@@ -844,6 +844,8 @@ describe("hosted assay choice", () => {
   const values = {
     counts: { "sample-0": [5, 10, 20, 25], "sample-1": [15, 30] },
     exprs: { "sample-0": exprsOf([5, 10, 20, 25]), "sample-1": exprsOf([15, 30]) },
+    // counts compensated by the host with the matrix of the CI-5 test below.
+    compcounts: { "sample-0": [4, 9, 19.5, 24.5], "sample-1": [13.5, 29.25] },
   } as const;
   // The payload is Float32, so values agree with a double computation to four decimals, not six.
   const sorted = (xs: readonly number[]) => [...xs].sort((a, b) => a - b).map((x) => Math.round(x * 1e4) / 1e4);
@@ -880,7 +882,7 @@ describe("hosted assay choice", () => {
     revision: request.expectedRevision + 1, clientRevision: request.clientRevision, savedAt: "2026-07-25T00:00:00Z",
   })), hosted: GateLabHostDatasetDescriptor = twoAssays) => {
     const readAssay = vi.fn(async (_datasetId: string, sampleId: string, assayId: string) =>
-      bufferOf(new Float32Array(values[assayId as "exprs" | "counts"][sampleId as "sample-0" | "sample-1"])));
+      bufferOf(new Float32Array(values[assayId as keyof typeof values][sampleId as "sample-0" | "sample-1"])));
     const host: GateLabHostAdapter = {
       contractVersion: GATELAB_HOST_CONTRACT_VERSION,
       id: "test-r-host", kind: "r-sce", label: "Test R host",
@@ -1062,5 +1064,34 @@ describe("hosted assay choice", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
     expect([...assaySelect().options].map((o) => o.value)).toEqual(["assay:exprs", "assay:counts", "compensated"]);
+  });
+
+  // CI-5: canUseCompensatedAssay checks the drawn assay's role as well as its space.
+  it("offers no compensated layer while an assay the host calls compensated is drawn (CI-5)", async () => {
+    await mountHost(null, undefined, {
+      ...twoAssays,
+      instrument: "flow",
+      assays: [
+        { id: "counts", label: "counts", role: "counts", coordinateSpace: "linear", revision: 1, encoding: "channel-major-float32-le" },
+        { id: "compcounts", label: "compcounts", role: "compensated", coordinateSpace: "linear", revision: 1, encoding: "channel-major-float32-le" },
+      ],
+      defaultAssayId: "counts",
+      compensationMatrix: {
+        kind: "flow-spillover",
+        name: "metadata(sce)$spillover_matrix",
+        sourceChannels: ["Nd142Di", "Eu151Di"],
+        receiverChannels: ["Nd142Di", "Eu151Di"],
+        matrix: [[1, 0.1], [0.05, 1]],
+      },
+    });
+    expect(assaySelect().value).toBe("assay:counts");
+    expect([...assaySelect().options].map((o) => o.value)).toEqual(["assay:counts", "assay:compcounts", "compensated"]);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(assaySelect(), "assay:compcounts");
+      assaySelect().dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(assaySelect().value).toBe("assay:compcounts");
+    expect([...assaySelect().options].map((o) => o.value)).toEqual(["assay:counts", "assay:compcounts"]);
   });
 });

@@ -329,10 +329,17 @@ interface ExportSource {
   columns: NumericColumn[];
   /** Source storage per exported channel, which decides the written precision. */
   sourceColumns: NumericColumn[];
+  /** The assay GATELAB_ASSAY names: "compensated" for a source's stored values the source states
+   *  compensated (Sample.storedCompensation), else the assay requested. */
+  stated: FcsExportAssay;
 }
 
 function exportSource(sample: Sample, indices: readonly number[], assay: FcsExportAssay): ExportSource {
   const kw = sample.fcs.keywords;
+  // Stored values the source states are already compensated are written as compensated values,
+  // with no matrix to apply to them: written as "original" beside the source's $SPILLOVER, they
+  // reopened as raw and were compensated again.
+  const storedCompensated = sample.storedCompensation !== null;
   const byParam = new Map<number, [string, string][]>();
   const fileKeywords: [string, string][] = [];
   // Source parameter number → its number in the export.
@@ -349,7 +356,7 @@ function exportSource(sample: Sample, indices: readonly number[], assay: FcsExpo
     // compensated or display values must not be compensated again.
     const dfc = /^(\$?)DFC(\d+)TO(\d+)$/i.exec(key);
     if (dfc) {
-      if (assay !== "original") continue;
+      if (assay !== "original" || storedCompensated) continue;
       const i = exportedNumber.get(parseInt(dfc[2], 10));
       const j = exportedNumber.get(parseInt(dfc[3], 10));
       if (i !== undefined && j !== undefined) fileKeywords.push([`${dfc[1]}DFC${i}TO${j}`, value]);
@@ -434,7 +441,7 @@ function exportSource(sample: Sample, indices: readonly number[], assay: FcsExpo
 
   let spillover: string | null = null;
   let spilloverLabel: string | null = null;
-  if (assay === "original") {
+  if (assay === "original" && !storedCompensated) {
     // The matrix in force: one supplied from outside the file and installed over its own (a FlowJo
     // workspace's) where there is one, else the file's own. The file's own, written over an
     // installed workspace matrix, named a matrix GateLab was not compensating with (often
@@ -463,7 +470,8 @@ function exportSource(sample: Sample, indices: readonly number[], assay: FcsExpo
       }
     }
   }
-  return { channels, fileKeywords: keepKeywords, spillover, spilloverLabel, columns, sourceColumns };
+  const stated: FcsExportAssay = assay === "original" && storedCompensated ? "compensated" : assay;
+  return { channels, fileKeywords: keepKeywords, spillover, spilloverLabel, columns, sourceColumns, stated };
 }
 
 /** Every value of the column at or below `range`: values a log $PnE on that range can describe
@@ -592,7 +600,7 @@ export function exportPopulationFcs(
   return writeFcs(columns, source.channels, {
     datatype: double ? "D" : "F",
     keywords: [
-      ...assayKeywords(assay, unmodified, sample.fcs.keywords["$ORIGINALITY"]),
+      ...assayKeywords(source.stated, unmodified, sample.fcs.keywords["$ORIGINALITY"]),
       ...layerKeywords(sample, assay, mask !== null),
       ...(source.spillover ? [["$SPILLOVER", source.spillover] as [string, string]] : []),
       ...(source.spillover && source.spilloverLabel ? [["GATELAB_SPILLOVER", source.spilloverLabel] as [string, string]] : []),
@@ -772,6 +780,16 @@ export function exportPopulationFcsCombined(
     };
   });
   const spillover = parts.every(({ source }) => source.spillover === ref.spillover) ? ref.spillover : null;
+  // One file holds one kind of values: compensated values of some files beside raw values of
+  // others could be stated as neither.
+  const stated = new Set(parts.map(({ source }) => source.stated));
+  if (stated.size > 1) {
+    throw new Error(
+      "Cannot combine FCS export: some of the files hold values already compensated (their FCS keyword " +
+        "GATELAB_ASSAY or GATELABR_COMPENSATED_VALUES says so) and the others do not. No file was written. " +
+        "Export them separately.",
+    );
+  }
   const spilloverLabel = spillover && parts.every(({ source }) => source.spilloverLabel === ref.spilloverLabel) ? ref.spilloverLabel : null;
 
   // One layer for the pooled file only when every source was gated on it; a profile is named only
@@ -785,7 +803,7 @@ export function exportPopulationFcsCombined(
   return writeFcs(columns, channels, {
     datatype: double ? "D" : "F",
     keywords: [
-      ...assayKeywords(assay, false),
+      ...assayKeywords(ref.stated, false),
       ...layerKw,
       ...(spillover ? [["$SPILLOVER", spillover] as [string, string]] : []),
       ...(spilloverLabel ? [["GATELAB_SPILLOVER", spilloverLabel] as [string, string]] : []),

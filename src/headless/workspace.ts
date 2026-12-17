@@ -8,12 +8,14 @@
 // the store as its loadWorkspace action does. Each file is then gated under the tree the app gates
 // it under (fileHierarchyId), as the Statistics tab tabulates it.
 //
-// A compensated layer saved by reference to a compensation profile is computed by the app's
-// compensation manager on a worker, which is not here; such a workspace is refused, by sample,
-// unless it is a portable bundle that carries the compensated values (restorePortableAssayLayers).
+// A compensated layer saved by reference to a compensation profile is computed as the app computes
+// it when it reopens such a workspace (App.tsx restoreCompensationBindings): by the compensation
+// manager, profile by profile, through the app's compensation worker runtime, run here in this
+// process rather than on a thread of its own. A portable bundle that carries the compensated values
+// is given those values instead (restorePortableAssayLayers), as the app gives them.
 
 import { parseFcs, parseFcsDataSetFileName, extractNamedFcsDataSet, extractFcsDataSet, readFcsKeywords, FcsMultipleDataSetsError } from "../engine/fcs";
-import { Sample } from "../engine/sample";
+import { Sample, storedCompensationRefusal } from "../engine/sample";
 import {
   readWorkspaceEnvelope,
   migrateWorkspaceToV2,
@@ -28,15 +30,24 @@ import {
   type WorkspaceV3SampleRestoreContexts,
 } from "../engine/workspaceV3";
 import { restorePortableAssayLayers } from "../engine/workspacePortableAssays";
-import { planWorkspaceFcsRelink, type WorkspaceFcsRequirement } from "../engine/workspaceRelink";
-import { compareIdentity, describeContradiction, identityKeywords, type RecordedIdentity } from "../engine/fileIdentity";
+import { CompensationManager, type CompensationWorkerLike } from "../engine/compensationManager";
+import { compensatedBindingSignature } from "../engine/compensationCache";
+import { FLOW_SOLVER_VERSION } from "../engine/flowCompensationEngine";
+import { CYTOF_NNLS_SOLVER_VERSION } from "../engine/cytofCompensationEngine";
+import type { CompensationWorkerRequest, CompensationWorkerResponse } from "../workers/compensationProtocol";
+import { createCompensationWorkerRuntime } from "../workers/compensationWorkerRuntime";
+import {
+  compareIdentity, dataSetContradiction, describeContradiction, identityKeywords, planWorkspaceFcsRelink,
+  type RecordedIdentity, type WorkspaceFcsRequirement,
+} from "../identity/identity";
 import { planChannelKeyRemap, gateChannelKeys, remapGateChannels } from "../engine/workspaceChannelKeys";
 import { decodeDerivedChannel } from "../engine/derivedChannels";
 import { ChannelScales } from "../engine/channelScales";
 import { restoreChannelScales } from "../engine/restoreChannelScales";
 import { fileHierarchyId, referencedGateIds, type StoredHierarchy } from "../engine/hierarchies";
 import type { Gate } from "../engine/models";
-import { coreReducer, initialCoreState, type CoreState } from "../store";
+import { coreReducer, initialCoreState, type Action, type CoreState } from "../store";
+import { fileGateTransforms, recordLegacyCytofTransforms } from "../gating/cytofGateTransforms";
 import { HeadlessError, type GatedFile, type GatingTree, type OpenOptions } from "./headless";
 
 type LiveWorkspaceFile = WorkspaceFile | WorkspaceFileV3;
@@ -49,7 +60,7 @@ export interface FcsInput {
   bytes: Uint8Array;
 }
 
-/** A parked hierarchy's tree with its own gates, as App.tsx restoreStoredHierarchy rebuilds it. */
+/** A parked hierarchy's tree with its own gates, as restoreStoredHierarchy in workflows/workspaceSession.ts rebuilds it. */
 function restoreStoredHierarchy(stored: WorkspaceStoredHierarchy, sharedGates: Record<string, Gate>): StoredHierarchy {
   if (stored.gates) {
     return { ...stored, gates: stored.gates, gate_order: stored.gate_order ?? Object.keys(stored.gates), selected_pop_ids: [] } as StoredHierarchy;
@@ -84,9 +95,9 @@ function readSample(bytes: Uint8Array, declaredName: string, linked: boolean, no
   // app does with a recalled file. A same-named file of another acquisition is refused, as a single
   // file of another acquisition is.
   if (dataSet && identity) {
-    const comparison = compareIdentity(identity, identityKeywords(readFcsKeywords(ab)));
-    if (comparison.verdict === "contradicted") {
-      throw new Error(describeContradiction(`the workspace's ${declaredName}`, comparison.differ, `data set ${dataSet.index + 1} of ${dataSet.fileName}`) + "; it is another acquisition");
+    const differ = dataSetContradiction(identity, readFcsKeywords(ab));
+    if (differ) {
+      throw new Error(describeContradiction(`the workspace's ${declaredName}`, differ, `data set ${dataSet.index + 1} of ${dataSet.fileName}`) + "; it is another acquisition");
     }
   }
   try {
@@ -113,6 +124,75 @@ function readSample(bytes: Uint8Array, declaredName: string, linked: boolean, no
     }
     notes.push(`${declaredName} holds ${count} data sets and this workspace uses the first, as it was saved.`);
     return new Sample(parseFcs(ab, { dataSet: 0 }));
+  }
+}
+
+/** The app's compensation worker (workers/compensation.worker.ts) run in this process: its runtime, on no thread of its own. */
+class InProcessCompensationWorker implements CompensationWorkerLike {
+  onmessage: ((event: MessageEvent<CompensationWorkerResponse>) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  private readonly runtime = createCompensationWorkerRuntime({
+    emit: (response) => this.onmessage?.({ data: response } as MessageEvent<CompensationWorkerResponse>),
+  });
+  postMessage(message: CompensationWorkerRequest): void {
+    this.runtime.dispatch(message);
+  }
+  terminate(): void {}
+}
+
+/**
+ * Each sample's compensated layer bound to a profile, computed from that profile as the app does on
+ * reopening the workspace (App.tsx restoreCompensationBindings, the recomputation for what no cache
+ * holds): one manager Apply per profile over the samples bound to it, each left on the layer it was
+ * saved on. The layer computed must be the one the workspace saved, binding for binding.
+ */
+async function computeProfileLayers(ws: WorkspaceFileV3, samples: readonly Sample[], workspacePath: string): Promise<void> {
+  const profiles = new Map(ws.compensation.lineages.flatMap(({ records }) => records).map((profile) => [profile.profileId, profile]));
+  const byProfile = new Map<string, number[]>();
+  ws.samples.forEach((wss, index) => {
+    const binding = wss.assay.compensatedLayer;
+    if (binding === null) return;
+    if (!profiles.has(binding.profileId)) {
+      throw new HeadlessError(`${workspacePath}: ${wss.fileName} is compensated with the profile "${binding.profileId}", which the workspace does not hold.`);
+    }
+    byProfile.set(binding.profileId, [...(byProfile.get(binding.profileId) ?? []), index]);
+  });
+  const manager = new CompensationManager({ workspaceKey: `headless:${workspacePath}`, workerFactory: () => new InProcessCompensationWorker() });
+  try {
+    for (const [profileId, indices] of byProfile) {
+      const profile = profiles.get(profileId)!;
+      const solver = profile.scientific.solverVersion;
+      if (solver !== FLOW_SOLVER_VERSION && solver !== CYTOF_NNLS_SOLVER_VERSION) {
+        // Values another solver computed (GateLabR's, for one): the app does not recompute them
+        // either, and takes them from the host or a portable bundle. A layer kept only to switch
+        // back to is left out; one the gates are evaluated on is refused.
+        const active = indices.filter((index) => ws.samples[index].assay.activeLayer === "compensated").map((index) => ws.samples[index].fileName);
+        if (active.length) {
+          throw new HeadlessError(
+            `${workspacePath} gates ${active.join(", ")} on a compensated layer kept by reference to a compensation profile ("${profile.name}", solver ${solver}) ` +
+            "whose values GateLab's engine does not compute. Save a portable workspace from the app (it carries the compensated values) and run that.");
+        }
+        continue;
+      }
+      let result: Awaited<ReturnType<CompensationManager["apply"]>>;
+      try {
+        result = await manager.apply({
+          profile,
+          targets: indices.map((index) => ({ sample: samples[index], activeLayer: ws.samples[index].assay.activeLayer })),
+        });
+      } catch (cause) {
+        throw new HeadlessError(`${workspacePath}: the compensation profile "${profile.name}" could not be applied to ${indices.map((i) => ws.samples[i].fileName).join(", ")}: ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+      for (const index of indices) {
+        const saved = ws.samples[index].assay.compensatedLayer!;
+        const computed = result.targets.find((target) => target.sample === samples[index]);
+        if (!computed || compensatedBindingSignature(computed.binding) !== compensatedBindingSignature(saved)) {
+          throw new HeadlessError(`${workspacePath}: ${ws.samples[index].fileName} was saved on a compensated layer of "${profile.name}" that applying the profile to it does not give again (its channels or the profile differ).`);
+        }
+      }
+    }
+  } finally {
+    manager.dispose();
   }
 }
 
@@ -292,7 +372,14 @@ export async function openWorkspaceState(bytes: Uint8Array, workspacePath: strin
       }
     }
     if (ws.version === 2 && "compensationOn" in wss && wss.compensationOn) {
-      sample.setCompensation(true);
+      if (sample.storedCompensation) {
+        throw new HeadlessError(`${wss.fileName} was saved compensated: ${storedCompensationRefusal(sample.storedCompensation)}`);
+      }
+      try {
+        sample.setCompensation(true);
+      } catch (cause) {
+        throw new HeadlessError(`${wss.fileName} was saved compensated, and its compensation could not be turned on: ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
       if (!sample.compensationEnabled) throw new HeadlessError(`${wss.fileName} was saved compensated, and its compensation could not be turned on.`);
     }
   }
@@ -309,10 +396,9 @@ export async function openWorkspaceState(bytes: Uint8Array, workspacePath: strin
         fcsBytes: fcsByPath?.[wss.dataPath] ?? resolved.get(wss.dataPath)!.bytes,
         sample: samples[index],
       })));
-    } else if (active.length) {
-      throw new HeadlessError(
-        `${workspacePath} gates ${active.join(", ")} on a compensated layer kept by reference to a compensation profile, which the app ` +
-        "recomputes on a worker and the headless runner does not. Save a portable workspace from the app (it carries the compensated values) and run that.");
+    } else if (bound) {
+      await computeProfileLayers(v3, samples, workspacePath);
+      if (active.length) notes.push(`Compensated from the workspace's compensation profiles, as the app recomputes them on opening: ${active.join(", ")}.`);
     }
   }
 
@@ -327,7 +413,7 @@ export async function openWorkspaceState(bytes: Uint8Array, workspacePath: strin
     if (wss.hierarchyId) fileHierarchies[fileIds[index]] = wss.hierarchyId;
     if (wss.groupId) fileGroups[fileIds[index]] = wss.groupId;
   });
-  const state = coreReducer(initialCoreState(), {
+  const saved: Extract<Action, { type: "loadWorkspace" }> = {
     type: "loadWorkspace",
     gates: ws.gating.gates,
     gate_order: ws.gating.gate_order,
@@ -342,7 +428,12 @@ export async function openWorkspaceState(bytes: Uint8Array, workspacePath: strin
     file_hierarchies: ws.gating.perFileHierarchies === true ? fileHierarchies : {},
     groups: ws.gating.groups ?? [],
     file_groups: fileGroups,
-  });
+  };
+  // Legacy CyTOF gates record the transform their files read them in, as the app's open does
+  // (workflows/workspaceSession.ts sessionFromWorkspace; gating/cytofGateTransforms.ts).
+  const migrated = recordLegacyCytofTransforms(saved, samples.map((sample, index) => fileGateTransforms(fileIds[index], ws.samples[index].fileName, sample)));
+  if (migrated.note) notes.push(migrated.note);
+  const state = coreReducer(initialCoreState(), migrated.load);
 
   return { workspace: ws, saved: raw, storage, samples, fileIds, state, channelKeyRemap: remap, notes };
 }

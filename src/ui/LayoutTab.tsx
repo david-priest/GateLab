@@ -112,6 +112,7 @@ import { buildMultiStrategyPayload, computeMultiPopStrategy, flowLayout, tidyLay
 import { computePooledGatingStrategy, computePooledMultiPopStrategy } from "../engine/pooledStrategy";
 import { drawStrategyArrows, reserveArrowGutters, strategyArrowGap, strategyArrowRowGap, strategyArrows } from "./strategyArrows";
 import { strategyFrames } from "./strategyFrames";
+import { markPerPanelShares } from "./strategyShareScope";
 import { populationTreeOrder } from "../engine/populations";
 import { loadMiniPlots } from "../plots/loadPlots";
 import { composeSheetPages, writeComposedPages, type ComposedPage, type ExportReport, type LayoutExportFormat } from "../plots/layoutExport";
@@ -677,7 +678,9 @@ function LayoutPlotSurface({
           ? computePooledMultiPopStrategy(strategyPoolMembers(recipe, samples, trees, templateSource?.tree.id), recipe.populationIds, templateSource?.tree.id ?? tree.id, trees, { maxEvents: style.maxEvents, globalScales: frames }).nodes
           : computeMultiPopStrategy(source.sample, tree.gates, tree.populations, rootId, source.derived.masks, ids, { maxEvents: style.maxEvents, globalScales: frames });
         const columnsAsked = Math.max(1, recipe.columns ?? 4);
-        const nodes = recipe.layout === "flow" ? flowLayout(computed, columnsAsked, tree.populations) : tidyLayout(computed, tree.populations);
+        // Labels marked as on the Strategy tab where a share is one panel's gate's (STRAT-5).
+        const marked = markPerPanelShares(computed, tree.populations);
+        const nodes = recipe.layout === "flow" ? flowLayout(marked, columnsAsked, tree.populations) : tidyLayout(marked, tree.populations);
         if (!nodes.length) {
           host.textContent = `${source.name} has none of the strategy's populations.`;
           host.className = "gl-layout-plot-host is-missing";

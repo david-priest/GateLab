@@ -273,6 +273,36 @@ describe("coloured gates, gate line width and label background", () => {
   });
 });
 
+describe("Coloured gates in the Gates and Populations ⋯ menus", () => {
+  it("switches the one setting from either menu, and the Display menu shows it", async () => {
+    await workspace();
+    /** The menu behind a pane's ⋯, its "Coloured gates" item read and clicked, then the menu closed. */
+    const item = (pane: string) => {
+      const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${pane} actions"]`)!;
+      act(() => trigger.click());
+      const entry = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')].find((b) => b.textContent?.trim() === "Coloured gates")!;
+      return { checked: entry.getAttribute("aria-checked") === "true", click: () => act(() => entry.click()), close: () => { if (host.contains(entry)) act(() => trigger.click()); } };
+    };
+    expect(colouredSwitch().checked).toBe(false);
+    const gates = item("Gates");
+    expect(gates.checked).toBe(false);
+    gates.click(); gates.close(); await settle();
+    expect(colouredSwitch().checked).toBe(true);
+    const pops = item("Populations");
+    expect(pops.checked).toBe(true);
+    pops.click(); pops.close(); await settle();
+    expect(colouredSwitch().checked).toBe(false);
+    const again = item("Gates");
+    expect(again.checked).toBe(false);
+    again.close();
+    // The Display menu's switch moves the menus' ticks too.
+    act(() => colouredSwitch().click()); await settle();
+    const ticked = item("Populations");
+    expect(ticked.checked).toBe(true);
+    ticked.close();
+  });
+});
+
 describe("the plot toolbar's \"?\"", () => {
   it("opens the pan and stretch hint on a click", async () => {
     await workspace();

@@ -165,7 +165,7 @@ describe("imaging geometry features", () => {
     expect(back.scales?.["Size (FSC)"]?.cofactor).toBeUndefined();
 
     const dest = s8Sample();
-    const restored = restoreGatingMLScaleState(dest, back.scales, back.cytof_cofactor);
+    const restored = restoreGatingMLScaleState(dest, back.scales);
     expect(restored.transformsChanged).toBe(true);
     expect(dest.featureScale(dest.index("Eccentricity (FSC)")!)).toBe("arcsinh");
     expect(dest.currentScatterCofactor(dest.index("Eccentricity (FSC)")!)).toBe(20);

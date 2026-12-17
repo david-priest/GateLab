@@ -2,8 +2,8 @@
 //
 // On the public demonstration workspace and on a synthetic workspace of two hierarchies, every
 // membership it returns is compared, event by event, with the store's own evaluation of that
-// sample under that tree and with the headless runner's --membership bits; a sample gated on a
-// compensated layer kept by profile reference is refused as the runner refuses it. When the embed
+// sample under that tree and with the headless runner's --membership bits, including a sample
+// gated on a compensated layer kept by profile reference, computed on opening. When the embed
 // build is present (npm run build:embed), the same evaluation is run from dist-embed in a plain
 // node process and compared with the one made here.
 
@@ -282,20 +282,14 @@ describe("evaluateWorkspaceArchive", () => {
     await expect(evaluateWorkspaceArchive({ workspace: linkedBytes, fcs })).rejects.toThrow(/D2\.fcs: not among the FCS files given/);
   });
 
-  it("refuses a sample gated on a compensated layer kept by profile reference, as the headless runner refuses it", async () => {
+  it("evaluates a sample gated on a compensated layer kept by profile reference, as the headless runner does", async () => {
+    // Counted on known events in evaluate.compensated.counted.test.ts; here, agreement only.
     const bytes = await profileReferencedWorkspace();
     const path = join(dir, "profile.gatelab");
     writeFileSync(path, bytes);
-    const runner = await runnerBits(path, join(dir, "profile"));
-    expect(runner.status).toBe(1);
-    expect(runner.report.error).toMatch(/gates F1\.fcs on a compensated layer kept by reference to a compensation profile/);
-    let message = "";
-    try {
-      await evaluateWorkspaceArchive({ workspace: bytes, path });
-    } catch (e) {
-      message = e instanceof Error ? e.message : String(e);
-    }
-    expect(message).toBe(runner.report.error);
+    const ev = await evaluateWorkspaceArchive({ workspace: bytes, path });
+    expect(ev.samples[0].compensation).toBe(true);
+    await expectAgreement(ev, bytes, path, join(dir, "profile"));
   });
 
   it.runIf(existsSync(EMBED))("gives the same evaluation from the embed build, in a plain node process", async () => {

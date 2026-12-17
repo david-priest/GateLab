@@ -33,6 +33,12 @@ import {
 } from "./workspace";
 import { assertKnownWorkspaceFeatures, stampWorkspaceV3 } from "./workspaceFeatures";
 import { fitsInZip, formatByteSize, storedZipBytes, ZIP_MAX_BYTES } from "./flowjoExportFolder";
+import {
+  SAMPLE_V3_ALLOWED_KEYS,
+  SAMPLE_V3_REQUIRED_KEYS,
+  WORKSPACE_V3_ALLOWED_KEYS,
+  WORKSPACE_V3_REQUIRED_KEYS,
+} from "./workspaceKeys";
 
 export const WORKSPACE_VERSION_3 = 3 as const;
 
@@ -125,98 +131,10 @@ function cloneJson<T>(value: T): T {
   }
 }
 
-const WORKSPACE_V3_REQUIRED_KEYS = [
-  "format",
-  "version",
-  "savedAt",
-  "app",
-  "samples",
-  "activeSample",
-  "gating",
-  "scales",
-  "display",
-  "compensation",
-] as const;
-
-const WORKSPACE_V3_ALLOWED_KEYS = [
-  ...WORKSPACE_V3_REQUIRED_KEYS,
-  "workspaceId",
-  "illustration",
-  "illustrationPresets",
-  // The Strategy tab's controls (workspace.ts). Left off this list, a workspace with a
-  // compensation profile refused to reopen once the Strategy tab had been opened.
-  "strategy",
-  "layout",
-  "metadataColumns",
-  "populationMetadata",
-  "populationMetaColumns",
-  // The Plotting tab's saved state (#217). Every top-level key the saver writes must be listed
-  // here, or a workspace with a compensation profile refuses to reopen with "Unexpected: …".
-  "plotting",
-  // The Plotting tab's named charts (workspace.ts WorkspacePlottingCharts).
-  "plottingCharts",
-  // The workspace's figure style (figureStyle.ts), written only when it is not the defaults.
-  // Display only: nothing in gating reads it.
-  "figureStyle",
-  // What the workspace needs of the GateLab that opens it (workspaceFeatures.ts). GateLab 0.8.3
-  // does not list it, and so refuses a workspace it would otherwise misread.
-  "requiredFeatures",
-  // The SCE assay a hosted workspace was drawn from (workspace.ts). Left off this list, a hosted
-  // workspace with a compensation lineage was refused on reopening and then overwritten.
-  "hostedAssayId",
-  "hostedChannelTransforms",
-  // The MIFlowCyt items only the author can supply (reports/miflowcytAuthor.ts). Report text
-  // only: nothing in gating reads it.
-  "miflowcytAuthor",
-  // The count below which Statistics and the population tree grey a population
-  // (reports/populationChecks.ts). Display only: nothing in gating reads it.
-  "minEvents",
-  // Why each tailored gate was tailored, as the user gave it (reports/tailoringReport.ts). Text
-  // only: nothing in gating reads it.
-  "tailoringReasons",
-  // The gating saved by name, to return to (gatingStates.ts, Workspace → Gating states…). Read
-  // back by readGatingStates; nothing in this workspace's gating reads it. Left off this list, a
-  // workspace with a compensation profile and a saved state refused to reopen (2026-11-26).
-  "gatingStates",
-  // How the app was being looked at when saved: the tab, pooling, selection, colouring and the
-  // Gating tab's further plots (workspaceViewState.ts). Display only: nothing in gating reads it.
-  // The saver writes it on every save; left off this list, every workspace with a compensation
-  // profile saved by 0.11.3 or 0.11.4 refused to reopen ("Unexpected: viewState").
-  "viewState",
-] as const;
-
-const SAMPLE_V3_REQUIRED_KEYS = ["fileName", "dataPath", "logicleW", "assay"] as const;
-// Every key the saver writes per sample (App.tsx buildWorkspaceFile) must be listed here, or a
-// workspace saved by the app refuses to reopen: `scatterLinear` and `fluorArcsinh` were added to
-// the saver and to validateWorkspace() in 0.7.0 but not to this list, so a workspace saved from
-// 0.7.0 onwards failed with "sample 1 has an invalid field set. Unexpected: scatterLinear,
-// fluorArcsinh" (nPhos4, 2026-09-03). Their shape is checked by validateWorkspace() below.
-const SAMPLE_V3_ALLOWED_KEYS = [
-  ...SAMPLE_V3_REQUIRED_KEYS,
-  "sampleId",
-  "scatterCofactor",
-  "scatterLinear",
-  "fluorArcsinh",
-  "fluorBiex",
-  "fluorBiexRecorded",
-  "cytofCofactor",
-  "instrumentMode",
-  "labels",
-  "metadata",
-  "division",
-  "hierarchyId",
-  // A file's group (#236). Missed here when the saver gained it, so a workspace with a group
-  // refused to reopen: "sample 1 has an invalid field set. Unexpected: groupId" (2026-09-16).
-  "groupId",
-  // The file's acquisition keywords, which relinking checks a same-named file against.
-  "identity",
-  // A matrix the file is compensated with that is not its own (WorkspaceSample.externalSpillover).
-  "externalSpillover",
-  // Channels GateLab computed for the file, and its attached cell images (workspaceRecords.ts).
-  // Left off this list, a workspace with either refused to reopen: "Unexpected: derived".
-  "derived",
-  "images",
-] as const;
+// The keys the reader requires and accepts, top level and per sample, are derived from the one
+// registry the saver is typed against (workspaceKeys.ts). Each time the saver gained a key a
+// hand-kept list here did not, every workspace with a compensation profile refused to reopen
+// ("Unexpected: …"); the history of each key is recorded in the registry.
 
 /**
  * Convert an already validated v2 workspace without changing any non-compensation JSON value.

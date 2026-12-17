@@ -460,7 +460,7 @@ describe("GatingML export → import round-trip (Aria III flow)", () => {
         // A fresh file opens its scatter linear; the entry's cofactor says the axis was arcsinh.
         const destination = new Sample(parseFcs(loadArrayBuffer(ARIA_SMALL)));
         expect(destination.scatterScale(destination.index(chKey)!)).toBe("linear");
-        const restored = restoreGatingMLScaleState(destination, back2.scales, back2.cytof_cofactor);
+        const restored = restoreGatingMLScaleState(destination, back2.scales);
         expect(destination.scatterScale(destination.index(chKey)!)).toBe("arcsinh");
         expect(destination.currentScatterCofactor(destination.index(chKey)!)).toBe(300);
         expect(restored.ranges[chKey][0]).toBeCloseTo(displayRange[0], 6);
@@ -482,7 +482,7 @@ describe("GatingML export → import round-trip (Aria III flow)", () => {
         expect(back2.scales?.[chKey]?.raw_lo).toBeCloseTo(rawRange[0], 6);
         const destination = new Sample(parseFcs(loadArrayBuffer(ARIA_SMALL)));
         destination.setScatterScale(destination.index(chKey)!, "arcsinh");
-        const restored = restoreGatingMLScaleState(destination, back2.scales, back2.cytof_cofactor);
+        const restored = restoreGatingMLScaleState(destination, back2.scales);
         expect(restored.transformsChanged).toBe(true);
         expect(destination.scatterScale(destination.index(chKey)!)).toBe("linear");
         expect(restored.ranges[chKey][0]).toBeCloseTo(rawRange[0], 6);
@@ -512,7 +512,7 @@ describe("GatingML CyTOF cofactor/display fidelity", () => {
     ],
   };
 
-  it("restores the producer's cofactor before evaluating imported display-space gates", () => {
+  it("keeps the file's cofactor, and imported display-space gates count in the producer's (COMP-2)", () => {
     const source = new Sample(fcs, { cytofCofactor: 10 });
     const root = newRootPopulation();
     const gate: Gate = {
@@ -534,14 +534,17 @@ describe("GatingML CyTOF cofactor/display fidelity", () => {
     const imported = importGatingML(xml, source.channelNames(),
       Object.fromEntries(source.channels.map((c) => [c.pnn, c.key])));
     const destination = new Sample(fcs); // deliberately starts at the default cofactor 5
-    const restored = restoreGatingMLScaleState(destination, imported.scales, imported.cytof_cofactor);
+    const restored = restoreGatingMLScaleState(destination, imported.scales);
 
     expect(imported.cytof_cofactor).toBe(10);
-    expect(destination.arcsinhCofactor).toBe(10);
-    expect(restored.ranges.CD3[0]).toBeCloseTo(displayRange[0], 6);
-    expect(restored.ranges.CD3[1]).toBeCloseTo(displayRange[1], 6);
+    // The import does not set the file's cofactor: the gate carries the producer's transform.
+    expect(destination.arcsinhCofactor).toBe(5);
     const importedGate = Object.values(imported.gates)[0];
-    expect(Array.from(getGateMask(importedGate, destination.gatingData())))
+    expect(importedGate.transforms?.CD3).toEqual({ kind: "asinh", cofactor: 10 });
+    // The axis frames the same raw values as the producer's, drawn at the file's own cofactor.
+    expect(restored.ranges.CD3[0]).toBeCloseTo(Math.asinh(10 * Math.sinh(displayRange[0]) / 5), 6);
+    expect(restored.ranges.CD3[1]).toBeCloseTo(Math.asinh(10 * Math.sinh(displayRange[1]) / 5), 6);
+    expect(Array.from(getGateMask(importedGate, destination.gatingDataFor(importedGate))))
       .toEqual(Array.from(getGateMask(gate, source.gatingData())));
   });
 });

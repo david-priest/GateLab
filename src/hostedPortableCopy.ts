@@ -41,7 +41,7 @@ export interface HostedCopySample {
 }
 
 export interface HostedPortableCopyInput {
-  /** The workspace as the session builds it for a save (App.tsx buildWorkspaceFile). */
+  /** The workspace as the session builds it for a save (workflows/buildWorkspace.ts buildWorkspaceFile). */
   workspace: LiveWorkspaceFile;
   samples: readonly HostedCopySample[];
   /** The live session's memberships: every population of every hierarchy over every sample (buildHostedMemberships). */

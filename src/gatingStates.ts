@@ -14,7 +14,8 @@ import { gateChannelKeys, remapGateChannels } from "./engine/workspaceChannelKey
 import type { StoredHierarchy } from "./engine/hierarchies";
 import type { Gate, PopulationMap } from "./engine/models";
 import type { WorkspaceFile } from "./engine/workspace";
-import { coreReducer, type CoreState } from "./store";
+import { coreReducer, type Action, type CoreState } from "./store";
+import { recordLegacyCytofTransforms, type FileGateTransforms, type TailoredForTransform } from "./gating/cytofGateTransforms";
 import { workspaceGatingRecord } from "./workspaceRecords";
 
 /** The top-level workspace JSON field the saved states are written under. */
@@ -73,6 +74,21 @@ export function captureGatingState(
  * whose owner is not one of its files.
  */
 export function restoredGatingState(state: CoreState, saved: SavedGatingState, loadedFileIds: readonly string[]): CoreState {
+  return restoredGatingStateOn(state, saved, loadedFileIds).state;
+}
+
+/**
+ * restoredGatingState, with each legacy CyTOF gate of the saved state given the transform the
+ * loaded `files` read it in when it is restored (gating/cytofGateTransforms.ts): the cofactors the
+ * restore would have read it at, so it counts what it counted restored before. `note` and
+ * `tailored` say which files were given a copy of their own.
+ */
+export function restoredGatingStateOn(
+  state: CoreState,
+  saved: SavedGatingState,
+  loadedFileIds: readonly string[],
+  files?: readonly FileGateTransforms[],
+): { state: CoreState; note: string | null; tailored: TailoredForTransform[] } {
   const gating = structuredClone(saved.gating);
   const known = new Set(saved.files);
   const assignments = (then: Record<string, string>, now: Record<string, string>) =>
@@ -80,7 +96,7 @@ export function restoredGatingState(state: CoreState, saved: SavedGatingState, l
       const to = known.has(fileId) ? then[fileId] : now[fileId];
       return to ? [[fileId, to]] : [];
     }));
-  const restored = coreReducer(state, {
+  const load: Extract<Action, { type: "loadWorkspace" }> = {
     type: "loadWorkspace",
     gates: gating.gates,
     gate_order: gating.gate_order,
@@ -100,11 +116,17 @@ export function restoredGatingState(state: CoreState, saved: SavedGatingState, l
     file_hierarchies: assignments(saved.file_hierarchies, state.file_hierarchies),
     groups: gating.groups ?? [],
     file_groups: assignments(saved.file_groups, state.file_groups),
-  });
+  };
+  const migrated = files ? recordLegacyCytofTransforms(load, files) : { load, note: null, tailored: [] };
+  const restored = coreReducer(state, migrated.load);
   const loaded = new Set(loadedFileIds);
   const absentOwners = [...new Set(restored.hierarchies.flatMap((tree) =>
     tree.owner_sample_id !== undefined && !loaded.has(tree.owner_sample_id) ? [tree.owner_sample_id] : []))];
-  return absentOwners.length > 0 ? coreReducer(restored, { type: "removeFiles", fileIds: absentOwners }) : restored;
+  return {
+    state: absentOwners.length > 0 ? coreReducer(restored, { type: "removeFiles", fileIds: absentOwners }) : restored,
+    note: migrated.note,
+    tailored: migrated.tailored,
+  };
 }
 
 /** Keys sorted, so two records holding the same values read the same whatever built them. */
@@ -136,8 +158,8 @@ function gatingGraph(state: CoreState, loadedFileIds: readonly string[]): string
 }
 
 /** Whether restoring `saved` would change no gate, population, tree, group or file assignment. */
-export function gatingStateIsCurrent(state: CoreState, saved: SavedGatingState, loadedFileIds: readonly string[]): boolean {
-  return gatingGraph(state, loadedFileIds) === gatingGraph(restoredGatingState(state, saved, loadedFileIds), loadedFileIds);
+export function gatingStateIsCurrent(state: CoreState, saved: SavedGatingState, loadedFileIds: readonly string[], files?: readonly FileGateTransforms[]): boolean {
+  return gatingGraph(state, loadedFileIds) === gatingGraph(restoredGatingStateOn(state, saved, loadedFileIds, files).state, loadedFileIds);
 }
 
 /** What a saved state holds, for the list: the gates and populations of the tree that was shown, and the trees. */

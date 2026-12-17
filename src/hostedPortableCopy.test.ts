@@ -400,7 +400,7 @@ describe("Save Portable Copy from a hosted session", () => {
       expect(h.sample.compensationEnabled).toBe(true);
     }
     manager.dispose();
-    // The workspace as the app saves it then (App.tsx buildWorkspaceFile): version 3, each sample's
+    // The workspace as the app saves it then (workflows/buildWorkspace.ts buildWorkspaceFile): version 3, each sample's
     // layer bound to the R profile in place of compensationOn.
     const s = session(hosted, (state) => flowGating(state));
     const { version: _v, samples: legacySamples, ...common } = s.workspace;

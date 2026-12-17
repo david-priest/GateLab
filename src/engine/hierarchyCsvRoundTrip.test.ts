@@ -182,6 +182,41 @@ describe("hierarchy CSV membership round trip", () => {
       ["B", { x: "asinh", y: "asinh" }, { x: 5, y: 5 }],
     ]);
   });
+
+  it("reads an arcsinh scale linear on Time and Event_length, says so, and holds the events of the raw ranges (TI-3)", () => {
+    const csv = [
+      "# gate: Early | rectangle | Time x Event_length | display | x 0..1200 | y 20..40",
+      "# gate: Amp | rectangle | Time x Amplitude | asinh(5) | x 100..3500 | y 2..6",
+      "# gate: Len | rectangle | Event_length x Amplitude | asinh, asinh | x 15..50 | y 1..5",
+      "# population: P_early = Early",
+      "# population: P_amp < P_early = Amp",
+      "# population: P_len < P_early = Len",
+      "",
+    ].join("\n");
+    const s = resolveBarcodeScheme(parseBarcodeTable(csv), sample.channels);
+    expect(s.problems).toEqual([]);
+    expect(s.gateDeclarations.map((g) => [g.name, g.transforms, g.cofactors])).toEqual([
+      ["Early", { x: "identity", y: "identity" }, undefined],
+      ["Amp", { x: "identity", y: "asinh" }, { y: 5 }],
+      ["Len", { x: "identity", y: "asinh" }, undefined],
+    ]);
+    expect(s.notes).toEqual([
+      'Line 1: gate "Early" is read on the linear values of Time and Event_length, as GateLab shows those channels, not through an arcsinh.',
+      'Line 2: gate "Amp" is read on the linear values of Time, as GateLab shows that channel, not through an arcsinh.',
+      'Line 3: gate "Len" is read on the linear values of Event_length, as GateLab shows that channel, not through an arcsinh.',
+    ]);
+    const built = buildBarcodeGating(s, bareTemplate(), sample.arcsinhCofactor, { qc: true, channels: sample.channels });
+    const got = membership(Object.values(built.gates), built.populations, built.root_population_id, sample);
+    const raw = (name: string) => sample.fcs.columns[CHANNELS.findIndex((c) => c.name === name)];
+    const t = raw("Time"), len = raw("Event_length"), amp = raw("Amplitude");
+    const want = (inside: (i: number) => boolean) => Uint8Array.from({ length: N }, (_, i) => (inside(i) ? 1 : 0));
+    const early = (i: number) => t[i] >= 0 && t[i] <= 1200 && len[i] >= 20 && len[i] <= 40;
+    const a = (i: number) => Math.fround(Math.asinh(amp[i] / 5));
+    expect(Array.from(got.P_early)).toEqual(Array.from(want(early)));
+    expect(count(got.P_early)).toBeGreaterThan(0);
+    expect(Array.from(got.P_amp)).toEqual(Array.from(want((i) => early(i) && t[i] >= 100 && a(i) >= 2 && a(i) <= 6)));
+    expect(Array.from(got.P_len)).toEqual(Array.from(want((i) => early(i) && len[i] >= 15 && len[i] <= 50 && a(i) >= 1 && a(i) <= 5)));
+  });
 });
 
 describe("barcode scheme membership round trip", () => {
