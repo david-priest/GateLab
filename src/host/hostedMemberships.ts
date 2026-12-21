@@ -114,8 +114,9 @@ export interface HostedMembershipReader {
   gating(index: number, tree: HierarchyTree): TreeGating;
   /**
    * Sample `index`'s membership of `populationId` in `tree`, read under the tree it is gated
-   * under; null when it is not evaluated (see `source`), undefined when the gating has no mask
-   * for it, which is an error.
+   * under; null when it is not evaluated (see `source`, or a count of null: a gate the population
+   * refers to, here or above, uses a channel the file lacks), undefined when the gating has no
+   * mask for it, which is an error.
    */
   mask(index: number, tree: HierarchyTree, populationId: string): Uint8Array | null | undefined;
   /** Why `mask` is null for sample `index`: names the file, the population and the file's tree. */
@@ -178,12 +179,20 @@ export function hostedMembershipReader(
     gating,
     mask(index, tree, populationId) {
       const from = source(index, tree, populationId);
-      return from ? gating(index, from.tree).masks[from.populationId] : null;
+      if (!from) return null;
+      const gated = gating(index, from.tree);
+      // Not available on this file: an all-false mask would read in R as "these events are outside".
+      if (gated.stats.event_count[from.populationId] === null) return null;
+      return gated.masks[from.populationId];
     },
     notEvaluatedNote(index, tree, populationId) {
       const sample = samples[index];
       const own = treeById.get(sample.hierarchyId);
       const name = tree.populations[populationId]?.name ?? populationId;
+      if (source(index, tree, populationId)) {
+        return `'${name}' of '${tree.name}' was not evaluated for ${sample.name ?? "a sample"}: ` +
+          `a gate it refers to, or one above it, uses a channel the file lacks.`;
+      }
       return `'${name}' of '${tree.name}' was not evaluated for ${sample.name ?? "a sample"}: ` +
         `the tree it is gated under, '${own?.name ?? sample.hierarchyId}', has no such population.`;
     },

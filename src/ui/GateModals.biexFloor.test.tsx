@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The "Name this gate" dialog stores a rectangle, or a range, drawn from below the floor of a
-// biex axis so that it holds the events drawn on the floor (second code review, GATE-1).
+// The "Name this gate" dialog stores a rectangle, a range or a raw polygon drawn from below the
+// floor of a biex axis so that it holds the events drawn on the floor (second code review, GATE-1).
 //
 // Synthetic flow file D1: CD4 on FITC-A on FlowJo's commonest biex, whose 4096-channel table
 // starts near raw -1,636; FSC-A linear.
@@ -97,6 +97,17 @@ describe("GateModals: a rectangle drawn from below a biex floor", () => {
       gate_type: "rectangle", vertices: [[-5, -5], [80, -5], [80, 80], [-5, 80]], x_channel: "CD4", y_channel: "CD4", label_offset: [0, 0],
     } as NewGate);
     const gate = { ...newGate("CD4_negative", "rectangle", "CD4", "CD4", action.vertices), space: "raw" as const };
+    expect(Array.from(getGateMask(gate, s.gatingDataFor(gate)))).toEqual([1, 1, 1, 1, 1, 1, 0, 0]);
+  });
+
+  it("and a polygon drawn with an edge on the floor, through the slab under that edge", () => {
+    const s = d1();
+    // A quadrilateral from display -5 (below the floor) to 80 on CD4, over every FSC-A value.
+    const action = confirmDrawn(s, {
+      gate_type: "polygon", vertices: [[-5, 0], [80, 0], [80, 100000], [-5, 100000]], x_channel: "CD4", y_channel: "FSC-A", label_offset: [0, 0],
+    } as NewGate);
+    expect(action.vertices).toHaveLength(6);
+    const gate = { ...newGate("CD4_negative", "polygon", "CD4", "FSC-A", action.vertices), space: "raw" as const };
     expect(Array.from(getGateMask(gate, s.gatingDataFor(gate)))).toEqual([1, 1, 1, 1, 1, 1, 0, 0]);
   });
 });

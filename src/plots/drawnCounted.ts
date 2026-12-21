@@ -31,9 +31,9 @@
 
 import cytofSrc from "../../vendor/GateLabR/inst/app/www/cytof_plot.js?raw";
 import { patchCytofForGateLab } from "./loadPlots";
-import { buildPlotGates, ellipseMeanFromPlot, gateVerticesFromPlot, type PlotGate } from "./gatePayload";
+import { buildPlotGates, ellipseMeanFromPlot, gateVerticesFromPlot, polygonFromDisplay, quadrantCenterFromPlot, rectangleSideFromDisplay, type PlotGate } from "./gatePayload";
 import { plotGateInterval } from "./HistogramPlot";
-import type { Sample } from "../engine/sample";
+import type { GateSpaceRef, Sample } from "../engine/sample";
 import { getGateMask, type AssayData } from "../engine/gates";
 import { validArms, type Gate, type QuadrantGate } from "../engine/models";
 
@@ -144,6 +144,34 @@ export function drawnMembership(
   ys: ArrayLike<number>,
   frames: Frames,
   opts: DrawnOptions = {},
+): DrawnMembership {
+  const out = drawnInShape(pg, xs, ys, frames, opts);
+  const floors = pg.flog_floor;
+  if (!floors) return out;
+  // A gate held on Gating-ML 2.0's standard flog is drawn at or above the display place of raw 0
+  // on that axis (gatePayload flog_floor): the renderer clips a rectangle or polygon there, and a
+  // straight quadrant's lines stop there, on the box they span. An event below it is outside the
+  // drawing. An event on it (raw 0, flog −Infinity) is set apart: the plot draws it on the edge,
+  // and the count holds it in a rectangle open on that side and in the lower quadrants, but not in
+  // a polygon or a closed rectangle.
+  const [[x0, x1], [y0, y1]] = frames;
+  const fu = floors[0] === null ? null : (floors[0] - x0) / (x1 - x0);
+  const fv = floors[1] === null ? null : (floors[1] - y0) / (y1 - y0);
+  for (let i = 0; i < xs.length; i++) {
+    const u = (xs[i] - x0) / (x1 - x0), v = (ys[i] - y0) / (y1 - y0);
+    if ((fu !== null && u < fu - EXACT_TOL) || (fv !== null && v < fv - EXACT_TOL)) out.inside[i] = 0;
+    if ((fu !== null && Math.abs(u - fu) <= EXACT_TOL) || (fv !== null && Math.abs(v - fv) <= EXACT_TOL)) out.near[i] = 1;
+  }
+  return out;
+}
+
+/** drawnMembership before the flog floor: the shape the payload draws. */
+function drawnInShape(
+  pg: PlotGate,
+  xs: ArrayLike<number>,
+  ys: ArrayLike<number>,
+  frames: Frames,
+  opts: DrawnOptions,
 ): DrawnMembership {
   const { quadrant, edgesDecided = true } = opts;
   const n = xs.length;
@@ -304,21 +332,32 @@ export function applyGateEdit(sample: Sample, gate: Gate, vertices: Pt[]): Gate 
 }
 
 /**
- * App.tsx onQuadrantMove, replayed (the conversion lives inline in App): the centre handle's drop
- * point, in display units, converted per axis with displayToGate; then the store's
- * moveQuadrantCenter, which refuses a spider centre outside its box. The renderer sends the
- * handle's position on mouse-up even when it did not move.
+ * GateModals' new polygon, replayed: the vertices drawn on the plot, in display units, stored in
+ * the gate's space by polygonFromDisplay, with a slab under each edge drawn on a biex floor or
+ * ceiling of a raw-space gate.
+ */
+export function drawnPolygonVertices(sample: Sample, fields: GateSpaceRef, xCh: string, yCh: string, drawn: Pt[]): Pt[] {
+  return polygonFromDisplay(sample, { ...fields, x_channel: xCh, y_channel: yCh }, drawn);
+}
+
+/**
+ * App.tsx onQuadrantMove, replayed: the centre handle's drop point, in display units, converted
+ * per axis by App's own quadrantCenterFromPlot (an unmoved axis keeps its stored coordinate, and a
+ * straight raw quadrant's divider dropped on a biex floor stays below every event drawn there); then
+ * the store's moveQuadrantCenter, which refuses a spider centre outside its box. The renderer
+ * sends the handle's position on mouse-up even when it did not move.
  */
 export function applyQuadrantMove(sample: Sample, gate: QuadrantGate, center: Pt): QuadrantGate {
-  const c: Pt = [sample.displayToGate(gate, gate.x_channel, center[0]), sample.displayToGate(gate, gate.y_channel, center[1])];
+  const c: Pt = quadrantCenterFromPlot(sample, gate, center);
   if (gate.arms && !validArms(c, gate.arms)) return gate;
   return { ...gate, center: c };
 }
 
 /**
  * App.tsx onRangeEdit, replayed (the conversion lives inline in App): an end the histogram drag
- * moved comes back in display units and is converted with displayToGate; an end it did not move
- * keeps its stored value. HistogramPlot sends nothing for a click, and never moves an open end.
+ * moved comes back in display units and is converted with rectangleSideFromDisplay; an end it did
+ * not move keeps its stored value. HistogramPlot sends nothing for a click, and never moves an
+ * open end.
  */
 export function applyRangeEdit(sample: Sample, gate: Gate, edit: { lo?: number; hi?: number }): Gate {
   if (gate.gate_type !== "rectangle" || gate.x_channel !== gate.y_channel) throw new Error("not a range");
@@ -327,8 +366,8 @@ export function applyRangeEdit(sample: Sample, gate: Gate, edit: { lo?: number; 
   const ys = gate.vertices.map((v) => v[1]);
   let lo = Math.max(Math.min(...xs), Math.min(...ys));
   let hi = Math.min(Math.max(...xs), Math.max(...ys));
-  if (edit.lo !== undefined) lo = sample.displayToGate(gate, ch, edit.lo);
-  if (edit.hi !== undefined) hi = sample.displayToGate(gate, ch, edit.hi);
+  if (edit.lo !== undefined) lo = rectangleSideFromDisplay(sample, gate, ch, edit.lo);
+  if (edit.hi !== undefined) hi = rectangleSideFromDisplay(sample, gate, ch, edit.hi);
   if (lo > hi) [lo, hi] = [hi, lo];
   return { ...gate, vertices: [[lo, lo], [hi, lo], [hi, hi], [lo, hi]] };
 }

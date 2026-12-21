@@ -283,7 +283,7 @@ function layoutData(test: boolean, empty = false): ChartData {
         { sampleId: "D6", name: "D6.fcs", group: "treated", value: 2210 },
       ];
   const groups = groupPoints(points);
-  return { points, groups, test: test ? testGroups(groups) : null, population: "CD4_positive", axis: "% of parent", missing: empty ? ["D1.fcs"] : [], noChannel: [] };
+  return { points, groups, test: test ? testGroups(groups) : null, population: "CD4_positive", axis: "% of parent", missing: empty ? ["D1.fcs"] : [], noChannel: [], notAvailable: [] };
 }
 
 const layoutRecipe = (over: Partial<LayoutChartRecipe> = {}): LayoutChartRecipe =>

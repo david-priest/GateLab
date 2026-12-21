@@ -16,7 +16,8 @@ import type { DriveTarget } from "../drive/types";
 import { FcsMultipleDataSetsError } from "../engine/fcs";
 import type { Sha256Digest } from "../engine/compensationProfile";
 import { decodeDerivedChannel } from "../engine/derivedChannels";
-import { storedCompensationRefusal, type Sample } from "../engine/sample";
+import type { Sample } from "../engine/sample";
+import { storedCompensatedOpenWarning } from "../storedCompensatedOpen";
 import { imageHandleKey } from "../engine/sidecarNames";
 import {
   migrateWorkspaceToV2,
@@ -144,6 +145,15 @@ export interface OpenWhere {
   wsH: FileSystemFileHandle | null;
   /** The lab Drive file the workspace was opened from: no cell images, nothing cached here. */
   driveTarget?: DriveTarget;
+}
+
+/**
+ * The one-line notice for a file a version 2 workspace saved compensated that opens uncompensated,
+ * its matrix not applicable to it now (C-D3): the file and the reason. The headless reader gives
+ * the same line among its notes (src/headless/workspace.ts).
+ */
+export function savedCompensatedOpensUncompensated(fileName: string, reason: string): string {
+  return `${fileName} was saved compensated and opens uncompensated, so its gates count the stored values: ${reason}`;
 }
 
 /** A workspace ready to commit: the samples built, the checkpoint taken, compensation restored. */
@@ -531,32 +541,29 @@ export async function prepareOpenedWorkspace<Entry extends OpenedEntry>(
           };
         }
       }
-      if (ws.version === 2 && "compensationOn" in wss && wss.compensationOn) {
-        if (entry.sample.storedCompensation) {
-          throw new Error(
-            `${wss.fileName} was saved compensated: ${storedCompensationRefusal(entry.sample.storedCompensation)} ` +
-              "The current workspace was not changed.",
-          );
-        }
+      const stored = entry.sample.storedCompensation;
+      if (ws.version === 2 && "compensationOn" in wss && wss.compensationOn && stored) {
+        // Saved by an earlier GateLab over values the file states are compensated: opened as
+        // stored, said, and not compensated again (David, 2026-12-16, decision 7). Turning
+        // compensation on stays refused (Sample.setCompensation). The headless reader says the same.
+        dataSetNotes.push(storedCompensatedOpenWarning(wss.fileName, stored));
+      } else if (ws.version === 2 && "compensationOn" in wss && wss.compensationOn) {
         // Saved compensated: compensated now, or pending a matrix the file does not carry. A file
-        // that has a matrix and cannot be compensated with it stops the open, naming the file, as
-        // the headless reader does; it used to open on its stored values unsaid (C-D3).
+        // that has a matrix and cannot be compensated with it opens on its stored values, and a
+        // one-line notice names the file and the reason (David, 2026-12-16, decision 5); it used
+        // to open so unsaid (C-D3). Sample.setCompensation still throws; the throw is caught here.
+        let refused: string | null = null;
         try {
           entry.sample.setCompensation(true);
         } catch (cause) {
-          throw new Error(
-            `${wss.fileName} was saved compensated, and its compensation could not be turned on: ` +
-              `${cause instanceof Error ? cause.message : String(cause)} Its gates would count other events. ` +
-              "The current workspace was not changed.",
-          );
+          refused = cause instanceof Error ? cause.message : String(cause);
         }
-        if (!entry.sample.compensationEnabled) {
-          if (entry.sample.spillover !== null) {
-            throw new Error(
-              `${wss.fileName} was saved compensated, and its compensation could not be turned on. Its gates would count other events. ` +
-                "The current workspace was not changed.",
-            );
-          }
+        if (refused === null && !entry.sample.compensationEnabled && entry.sample.spillover !== null) {
+          refused = "Its spillover matrix could not be applied.";
+        }
+        if (refused !== null) {
+          dataSetNotes.push(savedCompensatedOpensUncompensated(wss.fileName, refused));
+        } else if (!entry.sample.compensationEnabled) {
           pendingCompensation.push(entry);
         }
       }

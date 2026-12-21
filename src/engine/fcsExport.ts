@@ -35,8 +35,9 @@
 //     GATELAB_COMP_METHOD (layerKeywords).
 //   • TEXT in UTF-8, as FCS 3.1 requires; offsets are byte offsets of the encoded text.
 
-import type { Sample } from "./sample";
+import { DISPLAY_TRANSFORM_KEYWORD, displayTransformToken, type Sample } from "./sample";
 import { parseSpilloverKeyword, statesLogAmplification, type NumericColumn } from "./fcs";
+import { chooseTextDelimiter, COMPENSATION_KEYWORDS, encodeTextSegment, spilloverKeywordOf } from "./codecs/fcsText";
 
 export type FcsExportAssay = "original" | "compensated" | "display";
 
@@ -96,32 +97,6 @@ export function passesPopulationFcsExportThreshold(
   return eventCount > threshold;
 }
 
-/**
- * TEXT delimiters, in order of preference: every one is written by some instrument in the
- * FlowRepository corpus ("\f" by most BD software, "\r" by the FACSDiscover S8), so every reader
- * already meets it. The first that no keyword or value contains is used.
- *
- * FCS lets a value contain the delimiter by doubling it, but flowCore's read.FCS, by default
- * (emptyValue = TRUE), takes a doubled delimiter for an empty value and then refuses the file with
- * "Empty keyword name detected". A BD FACSChorus file's BDCHORUSDATARECORD is JSON containing "|",
- * "/" and "\\", so with a fixed "|" every original export of an S8 file failed flowCore's default
- * read, the call GateLabR's fcs_import.R makes.
- */
-const DELIM_CANDIDATES = ["|", "\f", "/", "\\", "\r", "\t", "\n"] as const;
-/**
- * Further delimiters, tried only when a TEXT contains every one of DELIM_CANDIDATES. FCS 3.1
- * §2.2.15 allows any single ASCII byte from 0x01 to 0x7E. These are the ones no reader treats
- * specially: flowio splits the TEXT with a regular expression built from the delimiter, escaping
- * only "|", "\\" and "*", so a regex metacharacter ("." "^" "$" "+" "?" "(" ")" "[" "]" "{" "}")
- * or "-" would break its split. Letters, digits, "$", ",", "." and "-" also appear in the
- * structural keywords and numbers the writer adds after the delimiter is chosen, so they are
- * never candidates. Doubling the delimiter, which flowCore's default read refuses, is left for a
- * TEXT containing every one of these as well.
- */
-const DELIM_FALLBACKS: readonly string[] = [
-  ..."~!#%&;:@_`'\"<>=",
-  ...Array.from({ length: 31 }, (_, i) => String.fromCharCode(i + 1)).filter((c) => !DELIM_CANDIDATES.includes(c as never)),
-];
 /** HEADER offsets are 8 ASCII digits; a segment reaching past this is located by TEXT alone. */
 const HEADER_OFFSET_MAX = 99_999_999;
 
@@ -131,38 +106,6 @@ const STRUCTURAL = new Set([
   "$BYTEORD", "$DATATYPE", "$MODE", "$NEXTDATA", "$PAR", "$TOT",
 ]);
 const WRITER_PARAM_SUFFIXES = new Set(["N", "B", "E", "R", "S", "DATATYPE"]);
-
-/** The first delimiter, preferred candidates before fallbacks, that occurs in no keyword or value;
- *  "|", to be doubled wherever it occurs, when every one does. */
-function chooseDelimiter(kw: readonly [string, string][]): string {
-  const all = [...DELIM_CANDIDATES, ...DELIM_FALLBACKS];
-  const free = new Set<string>(all);
-  for (const [k, v] of kw) {
-    for (const c of all) {
-      if (free.has(c) && (k.includes(c) || v.includes(c))) free.delete(c);
-    }
-    if (free.size === 0) break;
-  }
-  return all.find((c) => free.has(c)) ?? DELIM_CANDIDATES[0];
-}
-
-function escDelim(s: string, delim: string): string {
-  return s.split(delim).join(delim + delim);
-}
-
-/**
- * The TEXT segment. A keyword whose value is empty is left out: FCS 3 forbids an empty value, and
- * written as two delimiters in a row it reads as one escaped delimiter, so the reader joined it to
- * the keyword after it and lost both (a source's empty $SRC took $TIMESTEP with it).
- */
-function buildText(kw: [string, string][], delim: string): string {
-  let t = delim;
-  for (const [k, v] of kw) {
-    if (v === "") continue;
-    t += escDelim(k, delim) + delim + escDelim(v, delim) + delim;
-  }
-  return t;
-}
 
 /** Right-justify an integer in an 8-char ASCII header field. 0 if it won't fit. */
 function headerField(n: number): string {
@@ -229,7 +172,7 @@ export function writeFcs(
   const perParam = paramKeywords();
   // The structural keywords are ASCII letters, digits, "$" and ",", none of them a candidate, so
   // the delimiter depends only on these and stays fixed while the offsets converge below.
-  const delim = chooseDelimiter([...fileKeywords, ...perParam]);
+  const delim = chooseTextDelimiter([...fileKeywords, ...perParam]);
 
   // $BEGINDATA/$ENDDATA feed back into TEXT length → converge the offsets. Lengths are in
   // BYTES of the UTF-8 encoding: a label such as "IFN-γ" is one character and two bytes.
@@ -258,7 +201,7 @@ export function writeFcs(
     // The delimiter is chosen (and, failing that, escaped) in the TEXT string before encoding.
     // UTF-8 never encodes a non-ASCII character with an ASCII byte, so no label can produce a
     // stray delimiter; the old byte-truncating writer turned "ż" (U+017C) into 0x7C, which is "|".
-    textBytes = encoder.encode(buildText(kw, delim));
+    textBytes = encoder.encode(encodeTextSegment(kw, delim));
     // An empty DATA segment ends one byte before it begins, as flowCore's write.FCS writes it;
     // 0/0 declared a one-byte segment, which flowio and FlowKit refuse.
     const nb = textStart + textBytes.length;
@@ -303,7 +246,7 @@ export function writeFcs(
 }
 
 /** Spillover keywords: written anew as $SPILLOVER on an original export, never copied. */
-const SPILLOVER_KEYS = new Set(["$SPILLOVER", "SPILLOVER", "$SPILL", "SPILL", "$COMP"]);
+const SPILLOVER_KEYS = COMPENSATION_KEYWORDS;
 /** Histogram peak keywords name a parameter by number in a form of their own; not renumbered. */
 const PEAK_KEYWORD = /^\$PKN?\d+$/;
 /** Per-parameter keywords whose value describes the scale of the STORED values, which a display
@@ -420,8 +363,13 @@ function exportSource(sample: Sample, indices: readonly number[], assay: FcsExpo
       // "shall not be used together with" log amplification).
       if (p.suffix === "G" && (src?.logAmp || assay === "display" || (logStated && !restated))) return false;
       if (assay === "display" && SCALE_SUFFIXES.has(p.suffix)) return false;
+      // The transform a display export recorded is written anew, on a display export only.
+      if (p.suffix === DISPLAY_TRANSFORM_KEYWORD) return false;
       return true;
     });
+    // A display export records the transform each channel's values are in, so GateLab can draw
+    // them as stored when the file is opened again (decision 6, 2026-12-16; Sample constructor).
+    if (assay === "display") own.push([`P{n}${DISPLAY_TRANSFORM_KEYWORD}`, displayTransformToken(sample.transformSpec(ch.key))]);
     // Otherwise $PnE is written 0,0 (writeFcs), because every value written is linear: a
     // log-amplified INTEGER channel is written decoded. Carrying a float channel's log $PnE with a
     // $PnR raised to cover the data told flowio and FlowKit to decode it on another range: the
@@ -457,7 +405,7 @@ function exportSource(sample: Sample, indices: readonly number[], assay: FcsExpo
     const pnnOfKey = new Map(sample.channels.map((c) => [c.key, c.pnn || c.key] as const));
     const matrix = inForce
       ? { channels: inForce.channels.map((key) => pnnOfKey.get(key) ?? key), matrix: inForce.matrix }
-      : parseSpilloverKeyword(kw["$SPILLOVER"] || kw["$SPILL"] || kw["SPILL"] || kw["SPILLOVER"]);
+      : parseSpilloverKeyword(spilloverKeywordOf(kw)?.value);
     if (matrix) {
       const keep = matrix.channels.map((c, i) => [c, i] as const).filter(([c]) => exportedPnn.includes(c));
       if (keep.length > 0) {

@@ -47,31 +47,40 @@ export function aggregatePopulationTreeStats(
   const percent_of_parent: Record<string, number | null> = {};
   const percent_of_total: Record<string, number | null> = {};
 
+  // A population not available on one of the files (its count null: a gate it refers to uses a
+  // channel that file lacks) has no pooled count: the others' sum would be a count over fewer files
+  // than the pooled total. Percentages of no events, or of no count, are not available either.
   for (const popId of Object.keys(populations)) {
-    event_count[popId] = inputs.reduce((total, stats) => {
+    let total: number | null = 0;
+    for (const stats of inputs) {
       const count = stats.event_count[popId];
-      return total + (typeof count === "number" && Number.isFinite(count) ? count : 0);
-    }, 0);
+      if (count === null) { total = null; break; }
+      if (typeof count === "number" && Number.isFinite(count)) total += count;
+    }
+    event_count[popId] = total;
   }
 
   const rootCount = rootPopulationId ? event_count[rootPopulationId] ?? 0 : 0;
   const round2 = (value: number) => Math.round(value * 100) / 100;
   for (const [popId, population] of Object.entries(populations)) {
-    const count = event_count[popId] ?? 0;
+    const count = event_count[popId];
+    if (count === null || rootCount <= 0) {
+      percent_of_parent[popId] = null;
+      percent_of_total[popId] = null;
+      continue;
+    }
     if (popId === rootPopulationId) {
       percent_of_parent[popId] = 100;
       percent_of_total[popId] = 100;
       continue;
     }
     const parentCount = population.parent_id
-      ? event_count[population.parent_id] ?? 0
+      ? event_count[population.parent_id]
       : rootCount;
-    percent_of_parent[popId] = parentCount > 0
+    percent_of_parent[popId] = parentCount != null && parentCount > 0
       ? round2((count / parentCount) * 100)
-      : 0;
-    percent_of_total[popId] = rootCount > 0
-      ? round2((count / rootCount) * 100)
-      : 0;
+      : null;
+    percent_of_total[popId] = round2((count / rootCount) * 100);
   }
 
   return { event_count, percent_of_parent, percent_of_total };
@@ -103,7 +112,8 @@ export function aggregateGateCounts(
     0,
   );
   const round2 = (value: number) => Math.round(value * 100) / 100;
-  const percent = (count: number) => (parentCount > 0 ? round2((count / parentCount) * 100) : 0);
+  // Of no events, a percentage is not available (null), not 0.
+  const percent = (count: number) => (parentCount > 0 ? round2((count / parentCount) * 100) : null);
   const inside = (key: string): number => inputs.reduce((total, input) => {
     const gateMask = input.gateMasks[key];
     if (!gateMask) return total;

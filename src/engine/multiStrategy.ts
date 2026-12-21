@@ -55,7 +55,7 @@ export interface MultiStrategyGate {
   /** A spider quadrant's label places in the cell's screen order (quadrantOverlayShape). */
   quadrant_anchors?: [number, number][];
   quadrant_events?: number[];
-  quadrant_pcts?: number[];
+  quadrant_pcts?: (number | null)[];
   quadrant_label_offsets?: ([number, number] | null)[];
 }
 
@@ -484,7 +484,7 @@ export function finishMultiStrategyNode(
       ...(shape.arms ? { arms: shape.arms } : {}),
       ...(shape.anchors ? { quadrant_anchors: shape.anchors } : {}),
       quadrant_events: [...counts],
-      quadrant_pcts: counts.map((count) => (nEvents > 0 ? round1((count / nEvents) * 100) : 0)),
+      quadrant_pcts: counts.map((count) => (nEvents > 0 ? round1((count / nEvents) * 100) : null)),
       ...(gate.quadrant_label_offsets ? { quadrant_label_offsets: gate.quadrant_label_offsets } : {}),
     };
   }

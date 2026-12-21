@@ -4,45 +4,31 @@
 // throws. App gathers the input record from the current render's values and refs at each call,
 // so the function reads what it read in place.
 //
-// The input is grouped as the plan proposes ({ session, entries, core, compensation, hosted }).
-// `BuildWorkspaceSession` names its fields as `WorkspaceSession` (workflows/workspaceSession.ts,
-// App split PR 3) does, so it can be replaced by that type, with the view state and the readers
-// beside it, once both are in master.
+// The input is grouped as the plan proposes ({ session, live, entries, core, compensation, hosted }).
+// `session` is the `WorkspaceSession` the open gives (workflows/workspaceSession.ts), so what the
+// save writes and what the open reads are one type; `live` holds what the save reads beside it.
 
 import pkg from "../../package.json";
 import type { CompanionPlotView } from "../plots/companionPlotPayload";
 import { workspaceTrees } from "../plots/tailoredGates";
-import { isDefaultFigureStyle, type FigureStyle } from "../engine/figureStyle";
-import type { LayoutWorkspace } from "../engine/layout";
-import { SAMPLE_ID_FIELD, type MetadataColumn } from "../engine/metadata";
+import { isDefaultFigureStyle } from "../engine/figureStyle";
+import { SAMPLE_ID_FIELD } from "../engine/metadata";
 import type { PaletteName } from "../engine/palettes";
-import type { DisplayMode, Sample } from "../engine/sample";
-import type {
-  GatingFontSizes,
-  IllustrationConfig,
-  IllustrationPreset,
-  WorkspaceFile,
-  WorkspacePlottingCharts,
-} from "../engine/workspace";
-import {
-  SAMPLE_ASSAY_BINDING_SCHEMA,
-  type SampleAssayBinding,
-  type WorkspaceCompensationState,
-} from "../engine/workspaceCompensation";
+import type { Sample } from "../engine/sample";
+import type { IllustrationConfig, WorkspaceFile, WorkspacePlottingCharts } from "../engine/workspace";
+import { SAMPLE_ASSAY_BINDING_SCHEMA, type SampleAssayBinding } from "../engine/workspaceCompensation";
 import { registeredWorkspaceKeys } from "../engine/workspaceKeys";
 import { WORKSPACE_VERSION_3, type WorkspaceFileV3 } from "../engine/workspaceV3";
-import { GATING_STATES_FIELD, type SavedGatingState } from "../gatingStates";
+import { GATING_STATES_FIELD } from "../gatingStates";
 import { isEmptyMiflowcytAuthor, MIFLOWCYT_AUTHOR_FIELD } from "../reports/miflowcytAuthor";
-import type { MiflowcytAuthorInput } from "../reports/miflowcytReport";
 import { MIN_EVENTS_FIELD } from "../reports/populationChecks";
-import { savedTailoringReasons, TAILORING_REASONS_FIELD, type TailoringReasons } from "../reports/tailoringReport";
+import { savedTailoringReasons, TAILORING_REASONS_FIELD } from "../reports/tailoringReport";
 import type { CoreState } from "../store";
-import type { MatrixNumbers } from "../ui/compensationLibrary";
-import type { DivisionProfile } from "../ui/DivisionTab";
 import type { GatingPlots } from "../ui/gatingPlotViews";
 import type { StrategyConfig } from "../ui/StrategyTab";
 import type { GlobalScales } from "../ui/useContextualGlobalScales";
 import { VIEW_STATE_FIELD, type ColourByKind, type WorkspaceViewState } from "../workspaceViewState";
+import type { WorkspaceSession } from "./workspaceSession";
 import { workspaceGatingRecord, workspaceSampleRecord, type WorkspaceSampleSource } from "../workspaceRecords";
 
 /**
@@ -71,34 +57,49 @@ export interface BuildWorkspaceView {
 }
 
 /**
- * The settings and records a workspace carries, named as in `WorkspaceSession` (#1018), with the
- * scales, the Illustration and Strategy configurations App keeps in refs, the Plotting tab's
- * settings and the view state.
+ * The session fields the save does not write, each with the reason. Every other field of
+ * `WorkspaceSession` is written, and comes back through `sessionFromWorkspace` or the readers beside
+ * it (buildWorkspace.test.ts, the round trip); a field added to `WorkspaceSession` is either written
+ * and read back or listed here.
  */
-export interface BuildWorkspaceSession {
-  workspaceId: string;
-  // Display settings.
-  mode: DisplayMode;
-  maxEvents: number;
-  contourThreshold: number;
-  contourLevels: number;
-  densityColorPower: number;
-  branchGatesOnly: boolean;
-  showUnownedGates: boolean;
-  colouredGates: boolean;
-  gateLineWidth: number;
-  gateLabelBackground: number;
-  matrixNumbers: MatrixNumbers | null;
-  pointAlpha: number;
-  pointSize: number;
-  gatingFontSizes: GatingFontSizes;
-  xIdx: number;
-  yIdx: number;
-  leftWidth: number;
-  sideWidth: number;
-  // Axis ranges: the active context's and, through the two functions, each file's own.
+export const SESSION_FIELDS_NOT_WRITTEN = {
+  wsHandle: "where the workspace is kept: the open path's identity, not its content",
+  driveTarget: "where the workspace is kept: the open path's identity, not its content",
+  wsName: "where the workspace is kept: the open path's identity, not its content",
+  wsStorage: "how the workspace is kept (portable or by reference): chosen at Save, not a saved field",
+  xRange: "the plot's zoom, not saved",
+  yRange: "the plot's zoom, not saved",
+  autoSizePopulations: "the right pane's auto-fit: the open turns it off when it restores a saved right width",
+  transformCopiesNote: "the note the open shows about the transform copies it made: made again by each open",
+  instrumentMode: "the viewed file's own mode, saved with each file (workspaceSampleRecord) and read back from it",
+  activeTab: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  poolSelection: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  excludedSampleIds: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  overlayBy: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  overlayChannelKey: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  overlayColDataColumn: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  overlayPalette: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  overlayMarkerPalette: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  markerColorPower: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  controlFileId: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  controlAlpha: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  sizeByKey: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  sizeByClass: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  gatingPlots: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  gatingPlotSide: "the view, written beside the session through BuildWorkspaceInput.live.view (workspaceViewState)",
+  histogramView: "the viewed plot's histogram switch, saved per file view (currentPlotView), not as a workspace field",
+  chorusSource: "a record of what was imported into this workspace, not saved",
+  chorusImport: "a record of what was imported into this workspace, not saved",
+  flowJoReferences: "a record of what was imported into this workspace, not saved",
+} as const satisfies { readonly [K in keyof WorkspaceSession]?: string };
+
+/**
+ * What the save reads beside the session: the axis ranges (the active context's and, through the
+ * two functions, each file's own), the Illustration and Strategy configurations App keeps in refs,
+ * the Plotting tab's settings and the view state.
+ */
+export interface BuildWorkspaceLive {
   globalScales: GlobalScales;
-  lockScalesBetweenFiles: boolean;
   /** The ranges kept under a scale context key (ui/useContextualGlobalScales.ts). */
   scalesForContext(contextKey: string): GlobalScales;
   /** App's axisScaleContextKey, passed in because App uses it elsewhere. */
@@ -108,28 +109,12 @@ export interface BuildWorkspaceSession {
     lockedScaleContextKey: string | null,
     lockBetweenFiles: boolean,
   ): string | null;
-  // Layout, figure style, Illustration, Strategy and Plotting.
   illustration: IllustrationConfig | null;
-  illustrationPresets: IllustrationPreset[];
   strategy: StrategyConfig | null;
-  layoutWorkspace: LayoutWorkspace;
   /** The Plotting tab's settings (ui/tabState.ts savedPlottingState). */
   savedPlottingState(): Record<string, unknown>;
   /** The Plotting tab's charts (ui/tabState.ts plottingCharts). */
   plottingCharts(): WorkspacePlottingCharts;
-  figureStyle: FigureStyle;
-  // Metadata and division profiles.
-  metadata: Record<string, Record<string, string>>;
-  metadataColumns: MetadataColumn[];
-  populationMetadata: Record<string, Record<string, string>>;
-  populationMetaColumns: MetadataColumn[];
-  divisionProfiles: Record<string, DivisionProfile>;
-  // Gating states, tailoring, titration and reporting.
-  gatingStates: SavedGatingState[];
-  tailoringReasons: TailoringReasons;
-  titrationRecord: unknown;
-  miflowcytAuthor: MiflowcytAuthorInput;
-  minEvents: number | null;
   view: BuildWorkspaceView;
 }
 
@@ -146,8 +131,8 @@ export interface BuildWorkspaceCore {
   state: CoreState;
 }
 
+/** What the save reads of compensation beside the session's `workspaceCompensation`. */
 export interface BuildWorkspaceCompensation {
-  workspaceCompensation: WorkspaceCompensationState;
   /** Files whose FlowJo matrix is still being installed (App's compensationPendingRef). */
   compensationPending: ReadonlySet<string>;
   /** Bindings set aside while a display assay is drawn, by file id (App's hostedCompensationBindingsRef). */
@@ -165,7 +150,8 @@ export interface BuildWorkspaceHosted {
 }
 
 export interface BuildWorkspaceInput {
-  session: BuildWorkspaceSession;
+  session: WorkspaceSession;
+  live: BuildWorkspaceLive;
   entries: BuildWorkspaceEntries;
   core: BuildWorkspaceCore;
   compensation: BuildWorkspaceCompensation;
@@ -182,22 +168,22 @@ export function buildWorkspaceFile(input: BuildWorkspaceInput): WorkspaceFile | 
   const { samples, sample, activeSampleId } = input.entries;
   const { state } = input.core;
   const fileHierarchies = state.file_hierarchies;
-  const { workspaceCompensation, compensationPending, hostedCompensationBindings, hostedAsSavedBindings } = input.compensation;
+  const { compensationPending, hostedCompensationBindings, hostedAsSavedBindings } = input.compensation;
   const { isSceHost, hostDrawnAssayId } = input.hosted;
   const {
     workspaceId, mode, maxEvents, contourThreshold, contourLevels, densityColorPower, branchGatesOnly,
     showUnownedGates, colouredGates, gateLineWidth, gateLabelBackground, matrixNumbers, pointAlpha,
-    pointSize, gatingFontSizes, xIdx, yIdx, leftWidth, sideWidth, globalScales, lockScalesBetweenFiles,
-    scalesForContext, axisScaleContextKey, illustration, illustrationPresets, strategy, layoutWorkspace,
-    savedPlottingState, plottingCharts, figureStyle, metadata, metadataColumns, populationMetadata,
+    pointSize, gatingFontSizes, xIdx, yIdx, leftWidth, sideWidth, lockScalesBetweenFiles,
+    illustrationPresets, layoutWorkspace, figureStyle, metadata, metadataColumns, populationMetadata,
     populationMetaColumns, divisionProfiles, gatingStates, tailoringReasons, titrationRecord,
-    miflowcytAuthor, minEvents,
+    miflowcytAuthor, minEvents, workspaceCompensation,
   } = input.session;
+  const { globalScales, scalesForContext, axisScaleContextKey, illustration, strategy, savedPlottingState, plottingCharts } = input.live;
   const {
     activeTab, poolSelection, excludedSampleIds, overlayBy, overlayColDataColumn, overlayChannelKey,
     overlayPalette, overlayMarkerPalette, markerColorPower, controlFileId, controlAlpha, sizeByKey,
     sizeByClass, gatingPlots, gatingPlotSide, currentPlotView,
-  } = input.session.view;
+  } = input.live.view;
   if (samples.length === 0 || !sample) return null;
   const perSampleGlobalScales = Object.fromEntries(samples.map((entry) => {
     const contextKey = axisScaleContextKey(

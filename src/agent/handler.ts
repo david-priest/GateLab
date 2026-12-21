@@ -219,9 +219,14 @@ function populationViews(state: CoreState, samples: readonly { id: string; gatin
     const population = state.populations[popId];
     const counts = samples.map((s) => {
       const note = s.notEvaluated?.get(popId);
-      const n = note === undefined ? (s.gating.stats.event_count[popId] ?? 0) : null;
+      // A count of null is not available on the file (a gate here or above uses a channel it lacks): kept null, not 0.
+      const countOf = (id: string): number | null => {
+        const count = s.gating.stats.event_count[id];
+        return count === undefined ? 0 : count;
+      };
+      const n = note === undefined ? countOf(popId) : null;
       const parentN = !population.parent_id ? s.events
-        : s.notEvaluated?.has(population.parent_id) ? null : (s.gating.stats.event_count[population.parent_id] ?? 0);
+        : s.notEvaluated?.has(population.parent_id) ? null : countOf(population.parent_id);
       return { sampleId: s.id, n, parentN, percentOfParent: n !== null && parentN ? (100 * n) / parentN : null, ...(note === undefined ? {} : { notEvaluated: note }) };
     });
     const pool = counts.flatMap((c, i) => (c.n !== null && c.parentN !== null ? [{ n: c.n, parentN: c.parentN, events: samples[i].events }] : []));

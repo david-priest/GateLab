@@ -10,6 +10,7 @@ import {
   DEFAULT_POINT_SIZE,
   applySessionWith,
   emptySession,
+  WORKSPACE_VIEW_DEFAULTS,
   type WorkspaceSession,
   type WorkspaceSessionSetters,
 } from "./workspaceSession";
@@ -25,6 +26,9 @@ const SESSION_KEYS = [
   "metadata", "metadataColumns", "populationMetadata", "populationMetaColumns", "divisionProfiles",
   "gatingStates", "tailoringReasons", "titrationRecord", "miflowcytAuthor", "minEvents", "workspaceCompensation",
   "transformCopiesNote",
+  "activeTab", "poolSelection", "excludedSampleIds", "overlayBy", "overlayChannelKey", "overlayColDataColumn",
+  "overlayPalette", "overlayMarkerPalette", "markerColorPower", "controlFileId", "controlAlpha", "sizeByKey", "sizeByClass",
+  "gatingPlots", "gatingPlotSide", "histogramView", "chorusSource", "chorusImport", "flowJoReferences",
 ] as const satisfies readonly (keyof WorkspaceSession)[];
 type Missing = Exclude<keyof WorkspaceSession, (typeof SESSION_KEYS)[number]>;
 const noneMissing: [Missing] extends [never] ? true : false = true;
@@ -84,7 +88,11 @@ describe("emptySession", () => {
       titrationRecord: undefined,
       // Added after the move (pattern 4): New Workspace shows no note about gate copies.
       transformCopiesNote: null,
+      // Added by the 2026-12-20 fix of U7, U8, U14: the view and the import records start empty.
+      ...WORKSPACE_VIEW_DEFAULTS,
+      excludedSampleIds: new Set(),
     });
+    expect(WORKSPACE_VIEW_DEFAULTS).toMatchObject({ activeTab: "gating", overlayBy: "none", controlFileId: null, sizeByKey: null, chorusSource: null, chorusImport: null, flowJoReferences: [] });
     expect(DEFAULT_POINT_ALPHA).toBe(0.75);
     expect(DEFAULT_POINT_SIZE).toBe(1);
   });
@@ -105,6 +113,7 @@ describe("emptySession", () => {
     expect(a.figureStyle).not.toBe(b.figureStyle);
     expect(a.layoutWorkspace).not.toBe(b.layoutWorkspace);
     expect(a.gatingFontSizes).not.toBe(DEFAULT_GATING_FONT_SIZES);
+    expect(a.excludedSampleIds).not.toBe(b.excludedSampleIds);
   });
 });
 

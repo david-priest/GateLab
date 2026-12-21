@@ -203,10 +203,11 @@ describe("aggregateGateCounts", () => {
     expect(counts.g1).toEqual({ event_count: 2, percent_of_parent: 50 });
   });
 
-  it("reports 0% rather than NaN when no file has events in the active population", () => {
+  // Of no events the percentage is not available (null), neither NaN nor 0 (2026-12-20).
+  it("reports no percentage, rather than NaN or 0%, when no file has events in the active population", () => {
     const counts = aggregateGateCounts({ g1: gates.g1 }, [
       { gateMasks: { g1: Uint8Array.from([1]) }, activeMask: Uint8Array.from([0]), eventCount: 1 },
     ]);
-    expect(counts.g1).toEqual({ event_count: 0, percent_of_parent: 0 });
+    expect(counts.g1).toEqual({ event_count: 0, percent_of_parent: null });
   });
 });

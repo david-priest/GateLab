@@ -39,7 +39,10 @@ import type { GlobalScales } from "../ui/useContextualGlobalScales";
 import { readWorkspaceViewState, VIEW_STATE_FIELD } from "../workspaceViewState";
 import { workspaceGatingRecord } from "../workspaceRecords";
 import { D1_PATH, D2_PATH, fullWorkspaceFcs, fullWorkspaceV3, syntheticFcs } from "../workspaceKeys.fixture";
-import { buildWorkspaceFile, type BuildWorkspaceInput } from "./buildWorkspace";
+import { titrationRecordFromWorkspace } from "../compensationControls/titration";
+import type { DivisionProfile } from "../ui/DivisionTab";
+import { buildWorkspaceFile, SESSION_FIELDS_NOT_WRITTEN, type BuildWorkspaceInput } from "./buildWorkspace";
+import { sessionFromWorkspace, WORKSPACE_VIEW_DEFAULTS, type SessionEntry, type WorkspaceSession } from "./workspaceSession";
 
 const NOW = new Date("2026-12-15T09:00:00.000Z");
 
@@ -114,7 +117,15 @@ function fullInput(): BuildWorkspaceInput {
   const viewD2 = { populationId: state.root_population_id, selectedPopulationIds: [], xKey: "FSC-A", yKey: "CD4", histogram: true, selectedGateId: null, selectedGateIds: [] };
   return {
     session: {
+      ...WORKSPACE_VIEW_DEFAULTS,
+      excludedSampleIds: new Set<string>(),
+      histogramView: false,
       workspaceId: "workspace-build",
+      wsHandle: null,
+      driveTarget: null,
+      wsName: "workspace-build.gatelab",
+      wsStorage: "reference",
+      instrumentMode: "auto",
       mode: "contour",
       maxEvents: 20000,
       contourThreshold: 7,
@@ -131,18 +142,14 @@ function fullInput(): BuildWorkspaceInput {
       gatingFontSizes: { tick: 11, axis: 13, title: 14, gate: 12 },
       xIdx: 1,
       yIdx: 2,
+      xRange: [0, 1000],
+      yRange: [10, 900],
       leftWidth: 320,
       sideWidth: 410,
-      globalScales: { CD3: [0, 900] },
+      autoSizePopulations: false,
       lockScalesBetweenFiles: true,
-      scalesForContext: (key): GlobalScales => (key.includes("file-d1") ? { CD3: [1, 800] } : { CD4: [2, 700] }),
-      axisScaleContextKey: (sampleId, workspaceKey) => (sampleId && workspaceKey ? JSON.stringify(["sample", sampleId, workspaceKey]) : null),
-      illustration: { plotType: "biplot", popIds: ["p1"] } as never,
       illustrationPresets: [{ id: "preset-1", name: "Preset 1", config: { plotType: "biplot" } } as never],
-      strategy: { mode: "single", popId: "p1" } as never,
       layoutWorkspace: newFigureLayoutWorkspace(),
-      savedPlottingState: () => ({ "prop.chartType": "bar" }),
-      plottingCharts: () => ({ activeId: "chart-1", charts: [{ id: "chart-1", name: "Chart 1", plotting: { "prop.chartType": "bar" } }] }),
       figureStyle: { ...DEFAULT_FIGURE_STYLE, fontTick: DEFAULT_FIGURE_STYLE.fontTick + 1 },
       metadata: { "file-d1": { condition: "treated", batch: "B1" }, "file-d2": { condition: "control", batch: "B2" } },
       metadataColumns: [{ name: "condition" }, { name: "sample_id" }, { name: "batch" }],
@@ -154,6 +161,17 @@ function fullInput(): BuildWorkspaceInput {
       titrationRecord: { antibody: "CD4", chosen: "1:200" },
       miflowcytAuthor: { purpose: "Compare D1 and D2" },
       minEvents: 3,
+      workspaceCompensation: newEmptyWorkspaceCompensationState(),
+      transformCopiesNote: null,
+    },
+    live: {
+      globalScales: { CD3: [0, 900] },
+      scalesForContext: (key): GlobalScales => (key.includes("file-d1") ? { CD3: [1, 800] } : { CD4: [2, 700] }),
+      axisScaleContextKey: (sampleId, workspaceKey) => (sampleId && workspaceKey ? JSON.stringify(["sample", sampleId, workspaceKey]) : null),
+      illustration: { plotType: "biplot", popIds: ["p1"] } as never,
+      strategy: { mode: "single", popId: "p1" } as never,
+      savedPlottingState: () => ({ "prop.chartType": "bar" }),
+      plottingCharts: () => ({ activeId: "chart-1", charts: [{ id: "chart-1", name: "Chart 1", plotting: { "prop.chartType": "bar" } }] }),
       view: {
         activeTab: "statistics",
         poolSelection: true,
@@ -176,7 +194,6 @@ function fullInput(): BuildWorkspaceInput {
     entries: { samples, sample: samples[0].sample, activeSampleId: "file-d2" },
     core: { state },
     compensation: {
-      workspaceCompensation: newEmptyWorkspaceCompensationState(),
       compensationPending: new Set(["file-d2"]),
       hostedCompensationBindings: new Map(),
     },
@@ -213,7 +230,7 @@ describe("buildWorkspaceFile writes what the app holds", () => {
   it("writes each input into its field, version 2 without compensation", () => {
     const input = fullInput();
     const ws = buildWorkspaceFile(input) as WorkspaceFile & Record<string, unknown>;
-    const { session, entries: { samples }, core: { state } } = input;
+    const { session, live, entries: { samples }, core: { state } } = input;
     expect(ws.version).toBe(2);
     expect(ws.format).toBe("gatelab-workspace");
     expect(ws.workspaceId).toBe("workspace-build");
@@ -246,12 +263,12 @@ describe("buildWorkspaceFile writes what the app holds", () => {
       matrixNumbers: session.matrixNumbers, titrationReview: session.titrationRecord,
       paneWidths: { left: 320, right: 410 },
     });
-    expect(ws.illustration).toBe(session.illustration);
+    expect(ws.illustration).toBe(live.illustration);
     expect(ws.illustrationPresets).toBe(session.illustrationPresets);
-    expect(ws.strategy).toBe(session.strategy);
+    expect(ws.strategy).toBe(live.strategy);
     expect(ws.layout).toBe(session.layoutWorkspace);
     expect(ws.plotting).toEqual({ "prop.chartType": "bar" });
-    expect(ws.plottingCharts).toEqual(session.plottingCharts());
+    expect(ws.plottingCharts).toEqual(live.plottingCharts());
     expect(ws.figureStyle).toEqual(session.figureStyle);
     // The sample id column is put first.
     expect(ws.metadataColumns).toEqual([{ name: "sample_id" }, { name: "condition" }, { name: "batch" }]);
@@ -266,7 +283,7 @@ describe("buildWorkspaceFile writes what the app holds", () => {
       colourBy: { by: "coldata", column: "condition", palette: "default", markerPalette: "viridis", markerPower: 0.8 },
       control: { sampleId: "file-d2", opacity: 0.4 },
       sizeBy: { channel: "CD3", class: "1" },
-      gatingPlots: { views: [session.view.currentPlotView(), session.view.gatingPlots.slots[1].view], selected: 0, side: 360 },
+      gatingPlots: { views: [live.view.currentPlotView(), live.view.gatingPlots.slots[1].view], selected: 0, side: 360 },
     });
     // A reason for a gate no tree holds is not saved.
     expect(ws[TAILORING_REASONS_FIELD]).toEqual({ [state.active_hierarchy_id]: { [state.gate_order[0]]: "Shifted after stimulation" } });
@@ -281,9 +298,9 @@ describe("buildWorkspaceFile writes what the app holds", () => {
       session: {
         ...input.session,
         miflowcytAuthor: {}, matrixNumbers: null, titrationRecord: undefined, figureStyle: { ...DEFAULT_FIGURE_STYLE },
-        minEvents: null, gatingStates: [], tailoringReasons: {}, illustration: null, strategy: null,
-        view: { ...input.session.view, overlayBy: "channel" },
+        minEvents: null, gatingStates: [], tailoringReasons: {},
       },
+      live: { ...input.live, illustration: null, strategy: null, view: { ...input.live.view, overlayBy: "channel" } },
       hosted: { isSceHost: false, hostDrawnAssayId: "counts" },
     }) as WorkspaceFile & Record<string, unknown>;
     for (const key of [MIFLOWCYT_AUTHOR_FIELD, "hostedAssayId", "hostedChannelTransforms", "figureStyle", MIN_EVENTS_FIELD, GATING_STATES_FIELD, TAILORING_REASONS_FIELD]) {
@@ -334,7 +351,8 @@ describe("the built workspace reopens through the engine readers with every fiel
     const setAside: SampleAssayBinding = { schema: SAMPLE_ASSAY_BINDING_SCHEMA, activeLayer: "compensated", compensatedLayer: d2Binding as never };
     const ws = buildWorkspaceFile({
       ...input,
-      compensation: { ...input.compensation, workspaceCompensation, hostedCompensationBindings: new Map([["file-d2", setAside]]) },
+      session: { ...input.session, workspaceCompensation },
+      compensation: { ...input.compensation, hostedCompensationBindings: new Map([["file-d2", setAside]]) },
     }) as WorkspaceFileV3 & Record<string, unknown>;
     expect(ws.version).toBe(3);
     expect(ws.compensation).toBe(workspaceCompensation);
@@ -360,7 +378,7 @@ describe("the built workspace reopens through the engine readers with every fiel
   it("version 3 with no layer and no binding: each file saved on its original values", async () => {
     const input = fullInput();
     const { workspaceCompensation } = await storedProfile();
-    const ws = buildWorkspaceFile({ ...input, compensation: { ...input.compensation, workspaceCompensation } }) as WorkspaceFileV3;
+    const ws = buildWorkspaceFile({ ...input, session: { ...input.session, workspaceCompensation } }) as WorkspaceFileV3;
     expect(ws.samples.map((s) => s.assay)).toEqual([
       { schema: SAMPLE_ASSAY_BINDING_SCHEMA, activeLayer: "original", compensatedLayer: null },
       { schema: SAMPLE_ASSAY_BINDING_SCHEMA, activeLayer: "original", compensatedLayer: null },
@@ -382,7 +400,7 @@ describe("buildWorkspaceFile refuses a workspace it cannot write", () => {
     expect(() => buildWorkspaceFile({
       ...input,
       entries: { ...input.entries, samples, sample: samples[0].sample },
-      compensation: { ...input.compensation, workspaceCompensation },
+      session: { ...input.session, workspaceCompensation },
     })).toThrow(
       "This workspace mixes an imported compensation profile with legacy embedded-FCS compensation. Switch the embedded layer to Original before saving: D1.fcs (view each file and set Assay, in the header, to Original).",
     );
@@ -395,7 +413,7 @@ describe("buildWorkspaceFile refuses a workspace it cannot write", () => {
     await installProfileLayer(d1, profile);
     d1.setInstrumentMode("cytof");
     expect(d1.compensatedLayerStatus().state).toBe("stale");
-    expect(() => buildWorkspaceFile({ ...input, compensation: { ...input.compensation, workspaceCompensation } }))
+    expect(() => buildWorkspaceFile({ ...input, session: { ...input.session, workspaceCompensation } }))
       .toThrow("A stale compensation profile cannot be saved as an available assay layer.");
   });
 
@@ -404,5 +422,108 @@ describe("buildWorkspaceFile refuses a workspace it cannot write", () => {
     const { profile } = await storedProfile();
     await installProfileLayer(input.entries.samples[0].sample, profile);
     expect(() => buildWorkspaceFile(input)).toThrow(`Compensation profile '${profile.profileId}' is not stored in this workspace.`);
+  });
+});
+
+/**
+ * The open path's per-file reading of a version 2 workspace, as prepareOpenedWorkspace does it
+ * (workflows/openWorkspace.ts): each saved file's metadata, tree, group and division profile, by
+ * the loaded file's id.
+ */
+function fileSource(ws: WorkspaceFile | WorkspaceFileV3, loaded: readonly SessionEntry[]) {
+  const metadata: Record<string, Record<string, string>> = {};
+  const divisionProfiles: Record<string, DivisionProfile> = {};
+  const fileHierarchies: Record<string, string> = {};
+  const fileGroups: Record<string, string> = {};
+  ws.samples.forEach((wss, index) => {
+    const { id, sample } = loaded[index];
+    if (wss.metadata && Object.keys(wss.metadata).length) metadata[id] = wss.metadata;
+    if (wss.hierarchyId) fileHierarchies[id] = wss.hierarchyId;
+    if (wss.groupId) fileGroups[id] = wss.groupId;
+    if (wss.division) {
+      divisionProfiles[id] = {
+        ...wss.division,
+        coordinateBindingKey: wss.division.coordinateBindingKey ??
+          (sample.index(wss.division.channelKey) === undefined
+            ? `unavailable:${wss.division.channelKey}`
+            : sample.displayCoordinateBindingKey(wss.division.channelKey)),
+      };
+    }
+  });
+  return { kind: "file" as const, metadata, divisionProfiles, fileHierarchies, fileGroups, currentKey: (key: string) => key };
+}
+
+describe("the session a saved workspace gives back: sessionFromWorkspace(buildWorkspaceFile(x))", () => {
+  /**
+   * fullInput's session in the form an open gives: the sample id column first and in each file's
+   * metadata, no reason for a gate no tree holds, and the shown file the active one. Typed Required,
+   * so a field added to WorkspaceSession, optional or not, does not compile here until it is set.
+   */
+  function roundTripInput(): BuildWorkspaceInput & { session: Required<WorkspaceSession> } {
+    const input = fullInput();
+    const { state } = input.core;
+    const session: Required<WorkspaceSession> = {
+      ...input.session,
+      // A power the Display menu offers (0.8 to 5 in steps of 0.1): the open normalises to that range.
+      densityColorPower: 2.4,
+      leftWidth: 320,
+      sideWidth: 410,
+      autoSizePopulations: false,
+      metadata: { "file-d1": { condition: "treated", batch: "B1", sample_id: "D1.fcs" }, "file-d2": { condition: "control", batch: "B2", sample_id: "D2.fcs" } },
+      metadataColumns: [{ name: "sample_id" }, { name: "condition" }, { name: "batch" }],
+      tailoringReasons: { [state.active_hierarchy_id]: { [state.gate_order[0]]: "Shifted after stimulation" } },
+    };
+    return { ...input, session, entries: { ...input.entries, sample: input.entries.samples[1].sample } };
+  }
+
+  /** The session the open gives, with the fields it reads beside the workspace read as the open reads them. */
+  function reopened(ws: WorkspaceFile | WorkspaceFileV3, input: ReturnType<typeof roundTripInput>): WorkspaceSession {
+    const { session: identity } = input;
+    const loaded = input.entries.samples;
+    const { session } = sessionFromWorkspace(ws, loaded, {
+      activeIdx: ws.activeSample,
+      identity: { workspaceId: ws.workspaceId ?? "", wsHandle: identity.wsHandle, driveTarget: identity.driveTarget, wsName: identity.wsName, wsStorage: identity.wsStorage },
+      from: fileSource(ws, loaded),
+    });
+    return {
+      ...session,
+      titrationRecord: titrationRecordFromWorkspace(ws),
+      miflowcytAuthor: readMiflowcytAuthor(ws),
+      minEvents: readMinEvents(ws),
+      gatingStates: readGatingStates(ws),
+      tailoringReasons: readTailoringReasons(ws),
+    };
+  }
+
+  function expectEveryWrittenField(back: WorkspaceSession, session: Required<WorkspaceSession>): void {
+    const written = (Object.keys(session) as (keyof WorkspaceSession)[]).filter((key) => !(key in SESSION_FIELDS_NOT_WRITTEN));
+    expect(written.length).toBeGreaterThan(30);
+    for (const key of written) expect(back[key], key).toEqual(session[key]);
+  }
+
+  it("version 2: every field the save writes comes back through the open, by reference and as a bundle", () => {
+    const input = roundTripInput();
+    const ws = buildWorkspaceFile(input) as WorkspaceFile;
+    const byReference = migrateWorkspaceToV2(readWorkspaceEnvelope(packWorkspaceForStorage(ws, {}, "reference")).raw);
+    expect(validateWorkspace(byReference)).toBe(true);
+    expectEveryWrittenField(reopened(byReference, input), input.session);
+    const bundle = migrateWorkspaceToV2(readWorkspaceEnvelope(packWorkspaceForStorage(ws, fullWorkspaceFcs(), "bundle")).raw);
+    expect(validateWorkspace(bundle)).toBe(true);
+    expectEveryWrittenField(reopened(bundle, input), input.session);
+  });
+
+  it("version 3: the stored compensation profiles come back with the rest", async () => {
+    const input = roundTripInput();
+    const { workspaceCompensation } = await storedProfile();
+    input.session.workspaceCompensation = workspaceCompensation;
+    const ws = buildWorkspaceFile(input) as WorkspaceFileV3;
+    expect(ws.version).toBe(3);
+    const back = await validateWorkspaceV3(readWorkspaceEnvelope(packWorkspaceV3Reference(ws)).raw, openContexts(ws));
+    expectEveryWrittenField(reopened(back, input), input.session);
+  });
+
+  it("the fields the save does not write are each a field of WorkspaceSession", () => {
+    const session = roundTripInput().session;
+    expect(Object.keys(SESSION_FIELDS_NOT_WRITTEN).filter((key) => !(key in session))).toEqual([]);
   });
 });

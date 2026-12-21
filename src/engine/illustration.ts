@@ -38,7 +38,7 @@ export interface GateOverlay {
   /** A spider quadrant's label places in the cell's screen order (quadrantOverlayShape). */
   quadrant_anchors?: [number, number][];
   quadrant_counts?: number[];
-  quadrant_pcts?: number[];
+  quadrant_pcts?: (number | null)[];
   /** Per-quadrant label offsets in the cell's screen order, display units, swapped when flipped. */
   quadrant_label_offsets?: ([number, number] | null)[];
   /** The gate holds a label offset the user set; only such a label may sit past the panel's axes. */
@@ -142,7 +142,7 @@ function buildGatesForChannels(
         ...(arms ? { arms } : {}),
         ...(anchors ? { quadrant_anchors: anchors } : {}),
         quadrant_counts: order.map((index) => quadrants[index]?.event_count ?? 0),
-        quadrant_pcts: order.map((index) => quadrants[index]?.percent_of_parent ?? 0),
+        quadrant_pcts: order.map((index) => quadrants[index]?.percent_of_parent ?? null),
         color: gate.color,
         ...cellLabelOffsets(gate, flipped),
         ...(flipped ? { flipped: true } : {}),

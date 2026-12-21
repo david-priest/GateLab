@@ -94,6 +94,19 @@ function warningText(warning: EstimateWarning, t: Translate): string {
       });
     case "positive-at-top-of-range":
       return t("{percent} of the positive events are at the top of the range.", { percent: percentText(warning.fraction) });
+    case "receiver-not-measured":
+      return t("{receiver} has a value on only {positive} positive and {negative} negative events: its coefficient is not calculated and is stored as 0.", {
+        receiver: warning.receiver,
+        positive: warning.positive,
+        negative: warning.negative,
+      });
+    case "few-receiver-events":
+      return t("{receiver} has a value on only {positive} positive and {negative} negative events (fewer than {limit}).", {
+        receiver: warning.receiver,
+        positive: warning.positive,
+        negative: warning.negative,
+        limit: FEW_EVENTS,
+      });
     case "saturated":
       return t("Its positive events are at the top of the range: the detector was saturated, and no row can be calculated. Record the control dimmer, or at the voltage of a dimmer sample.");
     default:
@@ -741,7 +754,7 @@ export function CompensationControlsDialog({ workspaceFiles, takenNames, onAdd, 
                           key={session.matrixChannels[j]}
                           style={compensationMatrixCellAppearance(value, maximum, i === j)}
                           title={`${session.matrixChannels[i]} → ${session.matrixChannels[j]}: ${percentText(value, false, 4)}` +
-                            (i !== j && session.estimate!.rows[i].uncertainty ? ` ± ${percentText(session.estimate!.rows[i].uncertainty![j], false, 2)}` : "")}
+                            (i !== j && session.estimate!.rows[i].uncertainty && Number.isFinite(session.estimate!.rows[i].uncertainty![j]) ? ` ± ${percentText(session.estimate!.rows[i].uncertainty![j], false, 2)}` : "")}
                         >
                           {i === j ? "100%" : value === 0 ? "·" : `${(100 * value).toFixed(2)}%`}
                         </td>

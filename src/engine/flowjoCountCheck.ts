@@ -30,7 +30,9 @@ export type FlowJoCheckReason =
   /** The tree holds it and FlowJo's record has no population of that name. */
   | { kind: "gatelab-only" }
   /** FlowJo's record names it without a count (it writes -1 for one it had not calculated). */
-  | { kind: "unrecorded" };
+  | { kind: "unrecorded" }
+  /** GateLab has no count for it on this file: a gate it refers to, here or above, uses a channel the file lacks. */
+  | { kind: "not-available" };
 
 export interface FlowJoCheckedPopulation {
   name: string;
@@ -105,7 +107,7 @@ function checkFile(reference: FlowJoReference, file: FileCounts): FlowJoFileChec
     const parentFlowJo = pop.parentName === null
       ? reference.events
       : recorded(reference.counts[pop.parentName]) ? reference.counts[pop.parentName] : null;
-    const delta = flowJoEvents === null ? null : pop.events - flowJoEvents;
+    const delta = flowJoEvents === null || pop.events === null ? null : pop.events - flowJoEvents;
     if (delta !== null) deltaOf.set(pop.name, delta);
     const from = delta !== null && delta !== 0 ? differingAncestor(pop.name) : null;
     rows.push({
@@ -117,7 +119,9 @@ function checkFile(reference: FlowJoReference, file: FileCounts): FlowJoFileChec
       gatelabPercentParent: pop.percentParent,
       delta,
       relative: delta === null || flowJoEvents === null || flowJoEvents === 0 ? null : delta / flowJoEvents,
-      reason: delta === null
+      reason: pop.events === null
+        ? { kind: "not-available" }
+        : delta === null
         ? { kind: named ? "unrecorded" : "gatelab-only" }
         : delta === 0 ? { kind: "exact" } : from !== null ? { kind: "inherited", from } : { kind: "own" },
     });

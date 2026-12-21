@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 import { CloseIcon } from "./icons";
 import { pickFilesOrInput } from "../engine/fsAccess";
 import type { MetadataColumn } from "../engine/metadata";
+import { joinRecord } from "../engine/codecs/delimitedText";
 import { useI18n } from "./i18n";
 import { TabIntro, TabIntroToggle, type TabIntroState } from "./TabIntro";
 
@@ -59,9 +60,9 @@ export function EditableMetaTable({
   // Download a CSV template (key column + one row per entity, current field values pre-filled).
   const downloadTemplate = () => {
     const cols = columns.length ? columns.map((c) => c.name) : ["group"];
-    const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-    const header = [templateKeyHeader, ...cols].join(",");
-    const body = rows.map((r) => [r.name, ...cols.map((c) => values[r.id]?.[c] ?? "")].map(esc).join(","));
+    // Header and body quoted by the codec the import reads with (engine/codecs/delimitedText.ts).
+    const header = joinRecord([templateKeyHeader, ...cols]);
+    const body = rows.map((r) => joinRecord([r.name, ...cols.map((c) => values[r.id]?.[c] ?? "")]));
     const url = URL.createObjectURL(new Blob([[header, ...body].join("\n") + "\n"], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;

@@ -932,7 +932,7 @@ describe("exportPopulationFcsCombined — a float channel stating a log $PnE", (
   });
 });
 
-describe("GateLab's display export opened again (T-D1)", () => {
+describe("GateLab's display export opened again (T-D1; decision 6)", () => {
   // Synthetic mass cytometry: Time, Event_length and three metals.
   const n = 40;
   const metal = (k: number) => Float32Array.from({ length: n }, (_, i) => ((i * 37 + k * 11) % 50) * 20 - 5);
@@ -945,22 +945,68 @@ describe("GateLab's display export opened again (T-D1)", () => {
   const bytes = writeFcs(columns, names.map((name) => ({ name, desc: "", range: 1024 })), { keywords: [["$FIL", "D1.fcs"]] });
   const open = (b: Uint8Array) => new Sample(parseFcs(toAB(b)));
 
-  it("is refused as a sample, naming GATELAB_ASSAY=display; an original export opens", () => {
-    const s = open(bytes);
-    expect(s.instrument).toBe("cytof");
-    const display = exportPopulationFcs(s, null, "display");
-    expect(parseFcs(toAB(display)).keywords.GATELAB_ASSAY).toBe("display");
-    expect(() => open(display)).toThrow(DisplayValuesFcsError);
-    expect(() => open(display)).toThrow(/GATELAB_ASSAY=display/);
-    const back = open(exportPopulationFcs(s, null, "original"));
-    expect(back.fcs.keywords.GATELAB_ASSAY).toBe("original");
-    expect(Array.from(back.displayColumn(back.index("Pr141Di")!))).toEqual(Array.from(s.displayColumn(s.index("Pr141Di")!)));
+  it("records each channel's transform, and opens drawn as stored: the same display values, channel by channel", () => {
+    for (const cofactor of [5, 10]) {
+      const s = open(bytes);
+      s.setCytofCofactor(cofactor);
+      const display = exportPopulationFcs(s, null, "display");
+      const kw = parseFcs(toAB(display)).keywords;
+      expect(kw.GATELAB_ASSAY).toBe("display");
+      expect(names.map((_, j) => kw[`P${j + 1}GATELAB_TRANSFORM`])).toEqual(["linear", "linear", `asinh(${cofactor})`, `asinh(${cofactor})`, `asinh(${cofactor})`]);
+      const r = open(display);
+      expect(r.instrument).toBe("cytof");
+      expect(r.storedDisplayCofactor).toBe(cofactor);
+      for (const name of names) {
+        const i = r.index(name)!, j = s.index(name)!;
+        expect(r.transformSpec(name), name).toEqual(s.transformSpec(name));
+        expect(Array.from(r.displayColumn(i)), name).toEqual(Array.from(s.displayColumn(j)));
+        expect(Array.from(r.gatingColumn(i)), name).toEqual(Array.from(s.gatingColumn(j)));
+      }
+      // The cofactor is the export's: a saved setting or a Gating-ML file does not change it.
+      r.setCytofCofactor(cofactor === 5 ? 10 : 5);
+      expect(r.arcsinhCofactor).toBe(cofactor);
+    }
   });
 
-  it("is refused when written for several samples combined", () => {
+  it("refuses a display export that records no transforms, with the refusal of #1049", () => {
+    const old = writeFcs(columns, names.map((name) => ({ name, desc: "", range: 1024 })), { keywords: [["GATELAB_ASSAY", "display"]] });
+    expect(() => open(old)).toThrow(DisplayValuesFcsError);
+    expect(() => open(old)).toThrow(/GATELAB_ASSAY=display\), not measurements, and does not record the transform to undo/);
+  });
+
+  it("refuses a transform it cannot show as recorded, naming the channel and the transform", () => {
+    const kw = (tokens: string[]): [string, string][] => [["GATELAB_ASSAY", "display"], ...tokens.map((t, j) => [`P${j + 1}GATELAB_TRANSFORM`, t] as [string, string])];
+    const write = (tokens: string[]) => writeFcs(columns, names.map((name) => ({ name, desc: "", range: 1024 })), { keywords: kw(tokens) });
+    expect(() => open(write(["linear", "linear", "asinh(5)", "asinh(10)", "asinh(5)"]))).toThrow(/Pr141Di records asinh\(10\) where another channel records asinh\(5\)/);
+    expect(() => open(write(["linear", "linear", "asinh(5)", '{"kind":"logicle","T":262144,"W":0.5,"M":4.5,"A":0}', "asinh(5)"]))).toThrow(/Pr141Di records the transform \{"kind":"logicle"/);
+    // Time recorded on arcsinh, where GateLab shows it linear: display, gating and export would disagree.
+    expect(() => open(write(["asinh(5)", "linear", "asinh(5)", "asinh(5)", "asinh(5)"]))).toThrow(/Time records asinh\(5\), where GateLab shows it as linear/);
+  });
+
+  it("opens a combined export of files shown at one cofactor; refuses one whose files were shown at two", () => {
     const a = open(bytes), b = open(bytes);
     const all = new Uint8Array(n).fill(1);
-    const combined = exportPopulationFcsCombined([{ sample: a, mask: all }, { sample: b, mask: all }], "display");
-    expect(() => open(combined)).toThrow(/GATELAB_ASSAY=display/);
+    const same = open(exportPopulationFcsCombined([{ sample: a, mask: all }, { sample: b, mask: all }], "display"));
+    expect(same.storedDisplayCofactor).toBe(5);
+    expect(Array.from(same.displayColumn(same.index("Pr141Di")!).subarray(0, n))).toEqual(Array.from(a.displayColumn(a.index("Pr141Di")!)));
+    b.setCytofCofactor(10);
+    // The pooled file keeps a keyword only where every file says it alike: the metals record none.
+    const mixed = exportPopulationFcsCombined([{ sample: a, mask: all }, { sample: b, mask: all }], "display");
+    expect(() => open(mixed)).toThrow(/does not record the transform to undo/);
+  });
+
+  it("writes no recorded transform on an original export of a reopened display export, and records it again on a display export", () => {
+    const s = open(bytes);
+    const r = open(exportPopulationFcs(s, null, "display"));
+    const original = parseFcs(toAB(exportPopulationFcs(r, null, "original"))).keywords;
+    expect(original.GATELAB_ASSAY).toBe("original");
+    expect(Object.keys(original).filter((k) => k.endsWith("GATELAB_TRANSFORM"))).toEqual([]);
+    const again = open(exportPopulationFcs(r, null, "display"));
+    expect(Array.from(again.displayColumn(again.index("Nd142Di")!))).toEqual(Array.from(s.displayColumn(s.index("Nd142Di")!)));
+  });
+
+  it("refuses a flow display export, naming it", () => {
+    const flow = writeFcs([columns[0], columns[2]], [{ name: "FSC-A", desc: "" }, { name: "FL1-A", desc: "CD3" }], { keywords: [["GATELAB_ASSAY", "display"], ["P1GATELAB_TRANSFORM", "linear"], ["P2GATELAB_TRANSFORM", "asinh(150)"]] });
+    expect(() => open(flow)).toThrow(/it is a flow cytometry file .*GateLab reads display values back on mass cytometry files only/);
   });
 });

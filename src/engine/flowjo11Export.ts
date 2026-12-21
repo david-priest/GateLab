@@ -44,7 +44,7 @@
 
 import { strToU8, zipSync } from "fflate";
 import type { Sample } from "./sample";
-import { isUnbounded, spiderBox, type EllipseGate, type Gate, type GateRef, type PolyRectGate, type Population, type PopulationMap, type QuadrantGate, type TransformSpec, type Vertex } from "./models";
+import { isUnbounded, spiderBox, UNBOUNDED_DRAWN_AT, type EllipseGate, type Gate, type GateRef, type PolyRectGate, type Population, type PopulationMap, type QuadrantGate, type TransformSpec, type Vertex } from "./models";
 import { FLOWJO_BIEX_TABLE_CHANNELS, biexBreakpoints } from "./biex";
 import { flowJoGridScale, type FlowJoGridScale, type FlowJoGridSpec } from "./flowjoGrid";
 import { axesFromCovariance, ellipseBoundary } from "./ellipse";
@@ -274,6 +274,8 @@ interface GateContext {
   ch: SampleChannels;
   /** What the export could not write exactly, named for the user. */
   note: (message: string) => void;
+  /** The lowest and highest finite value a raw gate tests on a channel, over every file exported. */
+  dataExtent: (gate: Gate, channel: string) => [number, number];
 }
 
 /** A gate's axis: the parameter, with its marker where the file names one, and the transform. */
@@ -444,9 +446,46 @@ function cornerShift(spec: TransformSpec): number {
   return -0.5;
 }
 
-function polygonJson(ctx: GateContext, gate: Gate, ring: readonly Vertex[], what: string): GateJson {
-  const ax = axisFor(ctx, gate, 0, ring, true);
-  const ay = axisFor(ctx, gate, 1, ring, true);
+/** A slab coordinate (gatePayload.ts, isSlabCoordinate): UNBOUNDED_DRAWN_AT, or that value rounded to float32. */
+function isSlabCoordinate(v: number): boolean {
+  const a = Math.abs(v);
+  return a === UNBOUNDED_DRAWN_AT || a === Math.fround(UNBOUNDED_DRAWN_AT);
+}
+
+/**
+ * A raw polygon's ring with its slab (gatePayload.ts, polygonWithSlab) brought in from
+ * ±UNBOUNDED_DRAWN_AT, and the ring its axes are sized by. Fitted round ±1e12, the linear axis's
+ * display channels were far wider than the data, and the workbench, testing each event on its
+ * channel, put events on the other side of the drawn outline. Each axis is instead sized as the
+ * outline alone would size it (paddedLinear, three channels clear of its vertices), widened only
+ * where an event of a file exported lies on or beyond that axis's end on a slab's side, so that it
+ * lies three channels inside. A slab coordinate is then written on the axis's end, display 0 or
+ * 256: beyond every event, so the slab holds the same events, and the outline's vertices fall on the
+ * channels of the outline's own export. A ring with no slab coordinate, or a gate not in raw space,
+ * is returned as it is, as both.
+ */
+function slabClipped(ctx: GateContext, gate: Gate, ring: readonly Vertex[]): { ring: readonly Vertex[]; sizing: readonly Vertex[] } {
+  if (!ring.some((p) => isSlabCoordinate(p[0]) || isSlabCoordinate(p[1])) || ctx.sample.gateSpace(gate) !== "raw") return { ring, sizing: ring };
+  const ends = ([0, 1] as const).map((k) => {
+    const channel = k === 0 ? gate.x_channel : gate.y_channel;
+    const fileScale = ctx.ch.fileScale(channel);
+    const real = ring.map((p) => p[k]).filter((v) => !isSlabCoordinate(v) && Number.isFinite(v));
+    if (!real.length) return null;
+    const [lo, hi] = ctx.dataExtent(gate, channel);
+    const [floor, ceiling] = paddedLinear(real.map((v) => v * fileScale));
+    if (ring.some((p) => isSlabCoordinate(p[k]) && p[k] < 0) && Number.isFinite(lo) && !(lo * fileScale > floor)) real.push(lo);
+    if (ring.some((p) => isSlabCoordinate(p[k]) && p[k] > 0) && Number.isFinite(hi) && !(hi * fileScale < ceiling)) real.push(hi);
+    const [a, b] = paddedLinear(real.map((v) => v * fileScale));
+    return { sized: [Math.min(...real), Math.max(...real)], written: [a / fileScale, b / fileScale] };
+  });
+  const swap = (which: "sized" | "written") =>
+    ring.map((p) => p.map((v, k) => (isSlabCoordinate(v) && ends[k] ? ends[k]![which][v < 0 ? 0 : 1] : v)) as Vertex);
+  return { ring: swap("written"), sizing: swap("sized") };
+}
+
+function polygonJson(ctx: GateContext, gate: Gate, ring: readonly Vertex[], what: string, sizing: readonly Vertex[] = ring): GateJson {
+  const ax = axisFor(ctx, gate, 0, sizing, true);
+  const ay = axisFor(ctx, gate, 1, sizing, true);
   let pts: Vertex[];
   if (ax.exact && ay.exact) {
     pts = ring.map(([x, y]) => [ax.fromSpace(x), ay.fromSpace(y)]);
@@ -642,8 +681,10 @@ function gateJson(ctx: GateContext, gate: Gate): GateResult<GateJson> {
   switch (gate.gate_type) {
     case "rectangle":
       return gateWritten(rectangleJson(ctx, gate));
-    case "polygon":
-      return gateWritten(polygonJson(ctx, gate, gate.vertices, `The polygon "${gate.name}"`));
+    case "polygon": {
+      const { ring, sizing } = slabClipped(ctx, gate, gate.vertices);
+      return gateWritten(polygonJson(ctx, gate, ring, `The polygon "${gate.name}"`, sizing));
+    }
     case "ellipse":
       return gateWritten(ellipseJson(ctx, gate));
     case "quadrant": {
@@ -1298,8 +1339,28 @@ export function exportFlowJo11Workbench(opts: FlowJo11ExportOpts): FlowJo11Expor
   };
 
   const sampleChans = samples.map((s) => sampleChannels(s.sample, warnings));
+  const extents = new Map<string, [number, number]>();
+  const dataExtent = (gate: Gate, channel: string): [number, number] => {
+    const hit = extents.get(channel);
+    if (hit) return hit;
+    let lo = Infinity, hi = -Infinity;
+    for (const { sample } of samples) {
+      const column = sample.gatingDataFor(gate).column(channel);
+      if (column) {
+        for (let i = 0; i < column.length; i++) {
+          const v = column[i];
+          if (Number.isFinite(v)) {
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+        }
+      }
+    }
+    extents.set(channel, [lo, hi]);
+    return [lo, hi];
+  };
   const gateJsonFor = (fileIndex: number, gate: Gate): GateResult<GateJson> =>
-    gateJson({ sample: samples[fileIndex].sample, ch: sampleChans[fileIndex], note: (m) => note(`${samples[fileIndex].fileName}: ${m}`) }, gate);
+    gateJson({ sample: samples[fileIndex].sample, ch: sampleChans[fileIndex], note: (m) => note(`${samples[fileIndex].fileName}: ${m}`), dataExtent }, gate);
 
   const sampleIds = samples.map(() => uuid());
   /** Each gate as written for each file, by definition key. */

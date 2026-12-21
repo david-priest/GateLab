@@ -60,8 +60,9 @@ describe("percentages and counts at the edges", () => {
   const rect = () => newGate("R", "rectangle", "FL1-A", "FL2-A", [[0, 0], [2, 0], [2, 2], [0, 2]]);
   const quad = () => newQuadrantGate("Q", "FL1-A", "FL2-A", [0, 0]);
 
-  it("gives 0% of an empty parent, and 100% for the one event of a one-event parent", () => {
-    for (const [d, pct] of [[cols([], []), 0], [cols([1], [1]), 100]] as const) {
+  // An empty parent's percentage is not available (null), not 0 (2026-12-20).
+  it("gives no percentage of an empty parent, and 100% for the one event of a one-event parent", () => {
+    for (const [d, pct] of [[cols([], []), null], [cols([1], [1]), 100]] as const) {
       const g = rect();
       const root = newRootPopulation();
       const child = newPopulation("D1", [newGateRef(g.gate_id)], root.population_id);

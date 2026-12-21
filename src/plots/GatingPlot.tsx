@@ -83,10 +83,22 @@ interface Props {
   holdPaint?: boolean;
   fontSizes?: GatingFontSizes;
   onNewGate?: (g: NewGate) => void;
-  onGateEdit?: (g: { gate_id: string; vertices: [number, number][] }) => void;
+  /**
+   * `fromToken` is set when the edit was made on a canvas painted under another interaction token
+   * than the plot's current one (the data or its display transform changed during the drag), and
+   * the host said it can still take it (canCommitFrom): the vertices are in that canvas's
+   * coordinates.
+   */
+  onGateEdit?: (g: { gate_id: string; vertices: [number, number][] }, fromToken?: string) => void;
   /** Ellipse handle drag: display-space centre and principal axes at the gate's distanceSquare. */
   onEllipseEdit?: (v: { gate_id: string; mean: [number, number]; major: number; minor: number; angle: number }) => void;
-  onQuadrantMove?: (e: { gate_id: string; center: [number, number] }) => void;
+  onQuadrantMove?: (e: { gate_id: string; center: [number, number] }, fromToken?: string) => void;
+  /**
+   * Whether an edit made on a canvas painted under `token`, no longer the current one, can still be
+   * committed. Without it every such edit is refused, as before: a drag across a change of file,
+   * axes or population cannot be placed.
+   */
+  canCommitFrom?: (token: string | undefined) => boolean;
   /** An arm handle of a curly quadrant was dragged to `at` (display coords). */
   onQuadrantCurl?: (e: { gate_id: string; arm: "h" | "v"; at: [number, number] }) => void;
   /** An arm handle of a spider quadrant was dropped at `at` (display coords). */
@@ -207,6 +219,7 @@ export function GatingPlot({
   onGateEdit,
   onEllipseEdit,
   onQuadrantMove,
+  canCommitFrom,
   onQuadrantCurl,
   onQuadrantArm,
   onGateSelect,
@@ -241,6 +254,7 @@ export function GatingPlot({
     onGateEdit,
     onEllipseEdit,
     onQuadrantMove,
+    canCommitFrom,
     onQuadrantCurl,
     onQuadrantArm,
     onGateSelect,
@@ -262,6 +276,7 @@ export function GatingPlot({
     onGateEdit,
     onEllipseEdit,
     onQuadrantMove,
+    canCommitFrom,
     onQuadrantCurl,
     onQuadrantArm,
     onGateSelect,
@@ -398,7 +413,12 @@ export function GatingPlot({
       }),
       bus.on("gate_edit", (v: unknown) => {
         const e = v as GateEditEvent;
-        if (!interactionIsCurrent()) {
+        // A drag held while the data revision or the display transform changed (compensation
+        // switched, a layer arriving from the worker) ends on the canvas it began on. The host can
+        // place it from that canvas's coordinates; otherwise it is refused and the gate stays put.
+        const current = interactionIsCurrent();
+        const fromToken = current ? undefined : paintedInteractionTokenRef.current;
+        if (!current && !callbacksRef.current.canCommitFrom?.(fromToken)) {
           pendingGateEditsRef.current.delete(e.gate_id);
           apiRef.current?.clearPendingEdit(e.gate_id, e.seq);
           return;
@@ -414,7 +434,8 @@ export function GatingPlot({
           interactionToken: paintedInteractionTokenRef.current,
           gateVersion: gateVersionRef.current,
         });
-        handler(e);
+        if (fromToken === undefined) handler(e);
+        else handler(e, fromToken);
       }),
       bus.on("ellipse_edit", (v: unknown) => {
         if (!interactionIsCurrent()) return;
@@ -422,8 +443,12 @@ export function GatingPlot({
           v as { gate_id: string; mean: [number, number]; major: number; minor: number; angle: number });
       }),
       bus.on("gate_quadrant_move", (v: unknown) => {
-        if (!interactionIsCurrent()) return;
-        callbacksRef.current.onQuadrantMove?.(v as { gate_id: string; center: [number, number] });
+        const current = interactionIsCurrent();
+        const fromToken = current ? undefined : paintedInteractionTokenRef.current;
+        if (!current && !callbacksRef.current.canCommitFrom?.(fromToken)) return;
+        const move = v as { gate_id: string; center: [number, number] };
+        if (fromToken === undefined) callbacksRef.current.onQuadrantMove?.(move);
+        else callbacksRef.current.onQuadrantMove?.(move, fromToken);
       }),
       bus.on("gate_quadrant_curl", (v: unknown) => {
         if (!interactionIsCurrent()) return;

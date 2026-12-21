@@ -182,17 +182,19 @@ describe("upperBoundForReader", () => {
     expect(upperBoundForReader(1000, "closed", "closed")).toBe(1000);
   });
 
-  it("leaves an edge with no bound, at or beyond the largest double or at the importer's 1e9, where it is", () => {
-    // An edge Gating-ML states no bound for is held at ±1e9 by the importer (gatingml.ts), and at
-    // the largest finite double on the Gating-ML hardening branch (its UNBOUNDED); an exporter
-    // writes either as no bound. Moved, it would become a bound, or Infinity.
-    for (const max of [Number.MAX_VALUE, -Number.MAX_VALUE, Infinity, -Infinity, 1e9, -1e9]) {
+  it("leaves an edge with no bound, at or beyond the largest double, where it is, and moves a bound of 1e9 (E15)", () => {
+    // An edge Gating-ML states no bound for is held at the largest finite double by the importer
+    // (gatingml.ts, its UNBOUNDED; ±1e9 until 2026-09); an exporter writes it as no bound. Moved, it
+    // would become a bound, or Infinity. A bound of exactly ±1e9 is counted as a bound by
+    // gateMaskRectangle, so it is written as one and moves like any other (E15).
+    for (const max of [Number.MAX_VALUE, -Number.MAX_VALUE, Infinity, -Infinity]) {
       expect(upperBoundForReader(max, "half-open", "closed")).toBe(max);
       expect(upperBoundForReader(max, "closed", "half-open")).toBe(max);
     }
     expect(rangeForReader(-Number.MAX_VALUE, Number.MAX_VALUE, "half-open", "closed")).toEqual([-Number.MAX_VALUE, Number.MAX_VALUE]);
     expect(rangeForReader(5, Number.MAX_VALUE, "half-open", "closed")).toEqual([5, Number.MAX_VALUE]);
-    expect(rangeForReader(5, 1e9, "half-open", "closed")).toEqual([5, 1e9]);
+    expect(upperBoundForReader(1e9, "half-open", "closed")).toBeLessThan(1e9);
+    expect(upperBoundForReader(1e9, "closed", "half-open")).toBeGreaterThan(1e9);
     // A bound near the importer's open one is a bound, and moves.
     expect(upperBoundForReader(999999999, "half-open", "closed")).toBeLessThan(999999999);
   });

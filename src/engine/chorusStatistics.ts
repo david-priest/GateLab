@@ -154,7 +154,8 @@ export interface FilePopulationCount {
   name: string;
   depth: number;
   parentName: string | null;
-  events: number;
+  /** null: not available on this file (a gate it refers to, here or above, uses a channel the file lacks). */
+  events: number | null;
   percentParent: number | null;
 }
 
@@ -184,7 +185,9 @@ export type ComparisonReason =
   /** In the file's tree but not in the statistics export. */
   | { kind: "gatelab-only" }
   /** The tree's population has no gate of that name in the Chorus import, so nothing is known about its axes. */
-  | { kind: "unknown" };
+  | { kind: "unknown" }
+  /** GateLab has no count for it on this file: a gate it refers to, here or above, uses a channel the file lacks. */
+  | { kind: "not-available" };
 
 export interface ComparedPopulation {
   name: string;
@@ -340,7 +343,7 @@ export function compareChorusStatistics(
     const rows: ComparedPopulation[] = [];
     for (const pop of file.populations) {
       const c = take(pop);
-      const delta = c ? pop.events - c.events : null;
+      const delta = c && pop.events !== null ? pop.events - c.events : null;
       rows.push({
         name: pop.name,
         depth: pop.depth,
@@ -350,7 +353,7 @@ export function compareChorusStatistics(
         gatelabPercentParent: pop.percentParent,
         delta,
         relative: delta !== null && c && c.events > 0 ? delta / c.events : null,
-        reason: c ? reasonFor(pop, byName, reports) : { kind: "gatelab-only" },
+        reason: pop.events === null ? { kind: "not-available" } : c ? reasonFor(pop, byName, reports) : { kind: "gatelab-only" },
       });
     }
     for (const c of rec.populations.filter((_, k) => !used.has(k))) {

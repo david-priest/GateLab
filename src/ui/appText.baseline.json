@@ -1,0 +1,5033 @@
+{
+ "note": "Text sites allowed by src/ui/appText.test.ts, by rule, file and text. This list may only shrink; rewrite it with GATELAB_APP_TEXT_WRITE=1 npx vitest run src/ui/appText.test.ts after fixing a site.",
+ "entries": [
+  {
+   "rule": "names-files",
+   "file": "src/agent/AgentMenu.tsx",
+   "text": "Ask your connected agent to start this mode with the target above, an explicit sample selection, candidate budget and a new local history file. This dialog does not start a model or transfer labels automatically.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "{files} could each be \"{sample}\", and the keywords cannot tell which. Which is it?",
+   "count": 2
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "{files} could each be this sample, and the keywords cannot tell which: say which below",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "{files} drew from their own embedded matrix and returned to Original: a workspace keeps one kind of compensation. Their gates now read uncompensated values; to compensate one again, view it and enable matrix editing there.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "A file is paired with its sample by name, and the acquisition keywords the workspace recorded for that sample ($TOT, $DATE, $BTIM, $ETIM, GUID) must agree with the file's.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "A loaded file could be any of several samples of this workspace, which record one acquisition, and nothing tells which. It gets the tree of the sample chosen; left unchosen, it follows the imported tree.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "and {files}, the same acquisition",
+   "count": 3
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Apply this sample's tree to another file",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Check at least one FCS file in Samples before applying CyTOF compensation.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Compensated {files} checked FCS files with {name} · {count} channels",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Compensation was not applied. {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Compensation was not applied. Every checked FCS file must be compatible with the CyTOF matrix: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Every tree, each file its own sample's",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Give every found file its own sample's gates. They share one tree: each file keeps its own gate coordinates, and a file whose tree differs in structure follows the tree where it differs, which the result names.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "it and {files} could each be \"{sample}\"; say which above",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Load a file first: a gating template reads the viewed file's channels.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "None of this sample's trees can be imported alone; every tree, each file its own sample's, still can.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Not pooled, different assay layer: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Not pooled, different panel: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Not pooled, under another tree: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "One hierarchy per file: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "One tree is imported, the chosen sample's. Every other file found gets it with its own gate coordinates where the workspace tailors them; a sample whose tree differs is reported.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Other loaded files are samples of this workspace too: {files}. Import every tree, each file getting its own sample's, or one tree, which they then follow by this choice.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Reopen {name}, last used {when}; the browser will ask to allow the file again",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Selected display contributors: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Several files could be \"{sample}\": say which above, and its tree goes on that file.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Several loaded files could each be one sample of this workspace, and the keywords it records cannot tell which. The file chosen gets that sample's tree; the others follow the imported tree.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The embedded spillover matrix exactly matches the loaded FCS; compensation is already enabled.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The FCS for the selected strategy has not been found yet",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The FCS of \"{sample}\" is not among the files, so its tree has no file of its own to go on.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The file's — the matrix stored in the FCS, typically the one recorded at acquisition.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The matrix was not used for the workspace. Every file must be one it can compensate: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The spillover matrix \"{label}\" from {source} matches the one in this FCS; importing will enable compensation with it.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The template's gates were drawn on compensated data under a matrix it does not carry; importing will compensate this file with its own matrix.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The template's gates were drawn on compensated data, and neither this FCS nor the template carries a spillover matrix, so the template cannot be applied to it as drawn.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The template's gates were drawn on compensated data, and the files are not compensated now.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The template's gates were drawn on uncompensated data, and the files are compensated now.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The template's spillover matrix is the one this file is compensated with; compensation is already enabled.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "The template's spillover matrix matches this file's, so importing will enable compensation.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "These gates were drawn on compensated data, and this FCS carries no spillover matrix. Importing will apply the matrix \"{label}\" from {source} to {count} channel(s) and enable compensation.",
+   "count": 2
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "This FCS and the workspace each carry a spillover matrix, and they differ by up to {delta}. Which should the gates be evaluated with?",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "This sample holds {count} trees. With one hierarchy per file, each file's trees are imported together, as one tree; clear that option to import one tree alone.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "This strategy was gated with FCS compensation enabled. Its exact matrix matches the loaded FCS, so importing will enable compensation.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "This strategy was gated with the spillover matrix \"{label}\", which the file carries. Importing will apply it to {count} channel(s) and enable compensation; this FCS carries a different matrix of its own (coefficients differ by up to {delta}), which changes where every fluorescence gate falls.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Using existing SCE assay {assay} for {files} checked samples · no recomputation",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Which file is this sample",
+   "count": 2
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Which loaded file is each sample",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Which loaded file is each sample?",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/App.tsx",
+   "text": "Which sample is this file",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "{count} FCS files were picked without a workspace. They open as a new workspace, and the first Save writes it into their folder as:",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "GateLab opens experiments only from the lab folder, and it can see where a folder is only once that folder has been chosen in Google's file picker. Choose the folder that holds the files picked ({names}); this is asked once for each experiment folder.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Make a new experiment folder in the lab Drive and upload this workspace and its FCS files into it",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Open an experiment folder in the lab Drive and select its files: the workspace and its FCS",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "The workspace needs {count} more FCS files than were picked: {names}. Pick them in the experiment folder; GateLab reaches a file only once it is picked.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "A new folder in {location} holds the workspace and its FCS files ({uploads}), uploaded from this computer. From now on Save writes to the new experiment.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "The copy is written beside {name}, which is not changed, and from now on Save writes to the copy. The FCS files are already in the folder.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/hostedSourceAssay.ts",
+   "text": "The compensated assay {output} of {profile} was computed from {source}, not from {drawn}: it is not installed beside {drawn}, and {files} {verb} on Original. It is kept, and comes back when {source} is drawn again.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/tour/HelpMenu.tsx",
+   "text": "The demo workspace is a published gating strategy with its FCS records and compensation: the strategy used to sort B cells for an in vitro assay.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "{count} sample population(s), one row each with its 0/1 states, name, file name and metadata, plus every gate and the QC populations.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "From a template file…",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "The file and the template declare no QC population that can be placed on this sample.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/ChorusTimelineModal.tsx",
+   "text": "No recording of this experiment is loaded, so only the current gates can be imported. Load the recordings' FCS files first (the Tubes folder of the export) and they appear here with the gates each was recorded under.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/ChorusTimelineModal.tsx",
+   "text": "None of this experiment's {count} recordings is loaded, so only the current gates can be imported. Load the recordings' FCS files first (the Tubes folder of the export) and they appear here with the gates each was recorded under.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationControlsDialog.tsx",
+   "text": "{files} files · {controls} controls used · {channels} channels in the matrix",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationControlsDialog.tsx",
+   "text": "Each file is read for what it is: a single-stained control and its channel, an unstained control, an FMO control or a stained sample. Correct anything read wrongly. The matrix is added to the list of matrices and compensates no file until you use it.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationControlsDialog.tsx",
+   "text": "No flow files yet. Add the control files, and a stained sample of the same experiment if you have one.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationMatrices.tsx",
+   "text": "{used} of {files} files",
+   "count": 2
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationMatrices.tsx",
+   "text": "Leaving their own embedded matrix: {files}.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationMatrices.tsx",
+   "text": "The workspace cannot be saved while files use their own embedded matrix beside stored matrices: {files}. Use a matrix for the workspace, set those files to Original, or delete the stored matrices no file uses.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "{count} exact $PnN channels · {status}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "{files} checked FCS files",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "{profile} · {method} · {count} exact $PnN channel bindings · {status}. The numerical profile record is not available in this live workspace state.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "Applied {name} to {channels} channels across {files} checked FCS files. Original measurements remain available.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "Applies atomically to {files} checked FCS files · {events} total events",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "embedded FCS",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "Enabling also returns {count} other files to Original: {files}. A workspace keeps one kind of compensation, and these draw from their own embedded matrix.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "Exact, case-sensitive $PnN matching; unchecked channels pass through unchanged.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "Install a profile-derived compensation layer before curating or sweeping pairs. The embedded FCS matrix remains inspectable in the Matrix view.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "No FCS files are checked. Select at least one file in Samples.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "Not in FCS",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "). A rectangle keeps its edges' raw values; a polygon's or ellipse's edges, curved on arcsinh axes, are written as straight pieces between added vertices, held to this file's events, so another file's events very near an edge may fall on the other side. The standard format keeps logicle and Hyperlog.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "{populations} pooled population files from {files} checked files",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "{populations} populations × {files} checked files, kept separate",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "/Users/…/FCS",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "A value of 0 skips empty outputs. This filter only affects separate-file export; pooled data are never filtered this way.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Applied to the original FCS, by GateLab or another program, they place {changed} of this file's {events} events ({percent}%) in a different population: {populations}.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Applied to the original FCS, they place every event of this file in the same population.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Chrome will not write these names as they are, so each file is written under the name shown. The workspace names it by that name, and its bytes are unchanged, keywords and $FIL included, so programs that read the workspace still pair it with its sample:",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Each file is written as GateLab loaded it, byte for byte, beside the workspace and under its own name, and the workspace names it there, so programs that read the workspace find the files wherever the folder is moved.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Each straight quadrant gate is written as four regions, named after the gate with Q1 to Q4, which other programs and GateLab read back as four gates. A region whose divider the file cannot place between the events on either side of it (closer together than its numbers can separate, or at an infinite value) is left out with the populations that use it, and named once the file is written.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Events are concatenated into one file. Source-file identity is not retained.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "FCS outputs to write: {written}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "FCS outputs to write: {written} · skipped: {skipped} (≤ {threshold} events)",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "FCS source and packaging",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Folder of the FCS files",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "GateLab does not hold the bytes of these files, so the folder will not have them; the workspace still names each, to be looked for beside it:",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "In a subfolder under their own names, because another file of the export has the name; the workspace names each where it is:",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Minimum events for each population and FCS combination",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Pool checked files into one FCS — advanced",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Save the FCS files with it, in a self-contained folder",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "The absolute path of the folder holding these FCS files on the computer that will open the workbench. The workbench names each file by its path there, and a file not found there is asked for when the workbench is opened.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "The file's — the matrix stored in the FCS, typically the one recorded at acquisition.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "The output file is FCS",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "These files and their samples in the workspace each carry a spillover matrix, and they differ by up to {delta}: {files}. Which should the gates be evaluated with, for each of them?",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "These follow the tree without a tree of their own: {files}.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "This FCS and the workspace each carry a spillover matrix, and they differ by up to {delta}. Which should the gates be evaluated with?",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/EmptyState.tsx",
+   "text": "Open an FCS file or a workspace to begin.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/FigureGrid.tsx",
+   "text": "This population does not apply to this file",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/FlowJoCountCheckModal.tsx",
+   "text": "Every population of this file counts exactly as the workspace recorded.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/FlowJoCountCheckModal.tsx",
+   "text": "The recorded numbers are the counts stored in the workspace file when it was last saved; GateLab's are counted now, under the gates and compensation as they stand, so a gate edited since the import shows here as a difference. A difference at a population's own gate (every population above it exact) is usually events on the gate's edge, a gate drawn on a biexponential axis evaluated off the recorded grid, or a compensation matrix other than the one the recorded counts were made with. A population within one that differs inherits its difference. A population in the workspace's record and not in the tree was not imported, or has been renamed or removed since.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/FlowJoCountCheckModal.tsx",
+   "text": "this file is not the one the recorded counts are for",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/GatingTemplateModal.tsx",
+   "text": "Each channel the template's gates read, and the channel of this file it will read. Nothing changes until you continue.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/GatingTemplateModal.tsx",
+   "text": "Show this file on the template's axes (scales and ranges). Display only: the gates hold the same events either way.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/GatingTemplateModal.tsx",
+   "text": "The template carries no axes; this file keeps its own.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/IllustrationSelectionMatrix.tsx",
+   "text": "Population × FCS selection",
+   "count": 2
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "{ready} of {checked} active-hierarchy FCS ready",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "{ready} of {checked} checked FCS ready",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Choose by FCS",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Same populations for every FCS",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Unchecked files in the Samples panel are excluded.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/LayoutChart.tsx",
+   "text": "${title}: ${data.axis} across ${data.points.length} files",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "FCS",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "No files to draw: the source names none (are any files checked in the Samples pane?). The sheet is shown once, with its placeholders unfilled.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "No point for {files}: the channel is not on these files.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "No point for {files}: the population is not on these files.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "No point for {files}: the value is not available there (a percentage of no events, or a gate on a channel the file lacks).",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Not pooled: {files}",
+   "count": 2
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "This page draws {name}; the file chosen here is the template's.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/MembershipModals.tsx",
+   "text": "Written: {files}.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/MetadataTab.tsx",
+   "text": "Load one or more FCS files to add sample metadata.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "files excluded:",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/PopulationTree.tsx",
+   "text": "${gateRefLabel(gate.name, ref.include, ref.quadrant)}\\n${structureLocked ? t(\"Click to select. This tree follows its group's template: change the reference there, or unlink the tree from its group.\") : t(\"Click to select; Shift-click to change, exclude (NOT), or remove\")}${tailoredGateIds?.has(ref.gate_id) ? `\\n${t(\"Tailored for the file in view.\")}` : \"\"}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/PopulationTree.tsx",
+   "text": "Selected display contributors: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/RefineGatesModal.tsx",
+   "text": "Fitted to the events of {files}.",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "Import FCS folder · {folder}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Not pooled: {files}",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/TreeManager.tsx",
+   "text": "Add a tree from a gating template file, beside the current one",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/TreeManager.tsx",
+   "text": "Write the tree as a gating template file",
+   "count": 1
+  },
+  {
+   "rule": "names-files",
+   "file": "src/ui/WorkspaceHistoryModal.tsx",
+   "text": "{samples} files · {gates} gates · {populations} populations",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "{file} is now read as {kind} data, which its compensation does not fit, so it shows its uncompensated values. Switching the instrument back compensates it again.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "{file} is read as {kind} data again and is compensated again, with the layer it had before.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "{files} drew from their own embedded matrix and returned to Original: a workspace keeps one kind of compensation. Their gates now read uncompensated values; to compensate one again, view it and enable matrix editing there.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "{what} was added to the tree, for every file. Move it here to tailor it for {target}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "A dragged or drawn vertex lands on another gate's vertex within 8 px, or on its edge or the plot's edge within 6 px; a moved gate's nearest vertex lands on a neighbour; and after a pan or stretch a gate side left within 6 px of a plot edge lands on it. Adjacent gates meet without a gap or an overlap; hold Alt while dragging to place a point freely, and Shift holds the vertex's angle instead of snapping",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "A gate on a workspace's grid (F on its badge) is tested on that grid's channels, so the events it takes step along the curve by up to one channel.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "A new vertex on this edge, at the point clicked, between its two ends",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "A polygon keeps at least three vertices",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Add vertex here",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "All events on the plot",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Choose a location and save the workspace",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Counts from the axes file alone while the other pooled files are gated in the background; the plot pools {count} files.",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Delete vertex",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Display space",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Draw every event rather than a sample of them; a plot of a million points repaints slowly. Counts and percentages always use every event.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Drawn here, the gate goes into the tree for every file; move it here afterwards to tailor it",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Gate edges",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Gating plot font sizes",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Hide",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Hide this note",
+   "count": 3
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Instrument mode — Auto uses channel-name detection; override if a file is mis-detected. Switch before gating (the gating space flips with it).",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "matrix inversion",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "New gates in",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Pooled over {count} files: events inside the gate as a share of the active population, both summed across those files.",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Raw space",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Redo the change undone (⇧⌘Z)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Remove this vertex; the gate keeps its others",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Save a copy in the lab Drive: beside the workspace in its experiment folder under a new name, or as a new experiment",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Save a copy on this computer…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Save a reference workspace file on this computer. The workspace open stays the lab Drive's, and Save still writes there; the FCS files are not included.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Save the workspace back to the lab Drive, in place",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Snap to other gates",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "The file",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "These gates were drawn on the values of compensation profile \"{name}\" ({method}), which is this file's active layer.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "These gates were drawn on the values of compensation profile \"{name}\" ({method}), which this file holds as GateLab exported them; they are read on its values as stored.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "These gates were drawn on the values of compensation profile \"{name}\" ({method}), which this file holds; importing will make that layer active.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "These gates were drawn on the values of compensation profile \"{name}\" ({method}), which this workspace does not hold. Gating-ML cannot state that compensation, so on this file's values its populations will not hold the events they held where the gates were drawn; the gates apply as drawn to GateLab's compensated FCS export of that profile.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "These gates were drawn on the values of compensation profile \"{name}\" ({method}), with which this file is not compensated. Until it is (apply the profile in the Compensation tab), its populations will not hold the events they held where the gates were drawn.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Undo and redo",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/App.tsx",
+   "text": "Undo the last gating change (⌘Z)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "{count} FCS files were picked without a workspace. They open as a new workspace, and the first Save writes it into their folder as:",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "{name} has changes not saved to the lab Drive, and GateLab keeps no copy of a Drive workspace in this browser. Opening another experiment loses them.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "{name} has changes not saved to the lab Drive, and GateLab keeps no copy of a Drive workspace in this browser. Signing out closes it and loses them.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Choose the experiment folder",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Choose the folder above",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Choose the folder…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Discard and open",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Discard and sign out",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Files still to pick",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Forget the sign-in and close the lab Drive workspace; nothing of it stays in this page",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "GateLab opens experiments only from the lab folder, and it can see where a folder is only once that folder has been chosen in Google's file picker. Choose the folder that holds the files picked ({names}); this is asked once for each experiment folder.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "GateLab opens experiments only from the lab folder, at any depth. \"{child}\" is inside a folder GateLab has not been given, so it cannot yet see that it is in the lab folder. Choose the folder that holds \"{child}\"; this is asked once for each folder. If that folder is not in the lab folder, cancel.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Lab Drive",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Lab Drive · {email}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Lab Drive · reconnect",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Make a new experiment folder in the lab Drive and upload this workspace and its FCS files into it",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "More than one workspace file was picked. Open which?",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "New workspace in the lab Drive",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Open",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Open an experiment folder in the lab Drive and select its files: the workspace and its FCS",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Open and save experiments in the lab's Google Drive",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Open experiment cancelled · current workspace unchanged",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Open experiment…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Open: {name}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Pick them…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Reconnect…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Save as new experiment…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Sign in…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Sign out",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Sign-in to the lab Drive lasts an hour; reconnect to open or save. Nothing open here is lost.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Signed in to the lab Drive as {email}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "The workspace needs {count} more FCS files than were picked: {names}. Pick them in the experiment folder; GateLab reaches a file only once it is picked.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Unsaved changes",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Which workspace?",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveMenu.tsx",
+   "text": "Workspace file",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Nothing open here is lost: {name} stays as it is, with its unsaved changes, until it is saved.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Nothing open here is lost.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Reconnect to lab Drive",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Reconnect, and Open experiment goes on.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Reconnect, and the copy is saved to the lab Drive.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Reconnect, and the folder can be chosen.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Reconnect, and the new experiment is saved to the lab Drive.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Reconnect, and the workspace is saved to the lab Drive.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Reconnecting…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Sign-in to the lab Drive as {email} lasts an hour, and it has run out.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveReconnectDialog.tsx",
+   "text": "Sign-in to the lab Drive lasts an hour, and it has run out.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "\"{child}\" is inside a folder GateLab has not been given, so it cannot yet see that it is in the lab folder. Choose the folder that holds \"{child}\"; this is asked once for each folder. If that folder is not in the lab folder, cancel.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "{sent} of {total} MiB",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "A copy in this experiment's folder, {experiment}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "A new experiment, with its own folder",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "A new folder in {location} holds the workspace and its FCS files ({uploads}), uploaded from this computer. From now on Save writes to the new experiment.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "checking the folder",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Choose a folder…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Choose that folder…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Experiment",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "File {index} of {count}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Lab folder",
+   "count": 3
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Location",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Making the experiment folder",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "reading its checksum",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Save As in the lab Drive",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Save as new experiment",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Saving as new experiment: {experiment}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Saving to the lab Drive",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "The copy is written beside {name}, which is not changed, and from now on Save writes to the copy. The FCS files are already in the folder.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Workspace file (.gatelab)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/drive/DriveSaveDialogs.tsx",
+   "text": "Writing the workspace file",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/hostedCompensatedAssayNote.ts",
+   "text": "{assay} (from {source})",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/hostedCompensatedAssayNote.ts",
+   "text": "{drawn} is not compensated; the SCE also holds the compensated assay {compensated}, computed from {source}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/hostedSourceAssay.ts",
+   "text": "The compensated assay {output} of {profile} for '{file}' was computed from {source}, not from {drawn}, the assay drawn: it is not installed beside {drawn}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/hostedSourceAssay.ts",
+   "text": "The compensated assay {output} of {profile} was computed from {source}, not from {drawn}: it is not installed beside {drawn}, and {files} {verb} on Original. It is kept, and comes back when {source} is drawn again.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "{count} sample population(s), one row each with its 0/1 states, name, file name and metadata, plus every gate and the QC populations.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "{planes} plane(s): {labels}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "Every polygon and rectangle gate as a \"# gate:\" line and every population as a \"# population:\" line naming its parent.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "Gate template (JSON)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "Needs a barcode plane with four gates; none here.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "No barcode plane in this workspace, so the file holds the plain hierarchy: {gates} gate(s) and {populations} population(s).",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "No population uses exactly one gate from every plane, so there is no table to write.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "No QC chain above the sample populations.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "QC chain: {chain}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "Scheme table (CSV)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSaveModal.tsx",
+   "text": "The QC chain and the four polygons per plane, in arcsinh units, for pre-placing gates on another run.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": ", so it keeps {lo} to {hi}, not a fit.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": ", so it keeps its own shape, not a fit.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "… and {n} more",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "… and {n} more.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "{count} problem(s) to fix before importing:",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "{file}: {samples} sample(s), {channels} barcode channel(s), {planes} plane(s).",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "{file}: a hierarchy of {populations} population(s) and no sample table.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "{gate} comes from the file's \"# gate:\" line",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "{gate} is reused from this workspace (matched by name and channels)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "{reused} reused, {created} to create",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "A scheme table to fill in: one row per sample, one 0/1 column per barcode channel.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "Attach under",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "Download scheme template CSV",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "From a template file…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "GateLab default",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "In use: {label}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "Learn from this workspace",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "Metadata columns: {columns}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "none in this template",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "Nothing to review.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "Reuse gates this workspace already has, matched by name and channels",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "Template",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "Template: the shapes of the QC and barcode gates",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "The current workspace has no plane with four gates to learn from.",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/BarcodeSchemeImportModal.tsx",
+   "text": "The table has no sample rows.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/ChannelTransformSelect.tsx",
+   "text": "Arcsinh",
+   "count": 3
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/ChannelTransformSelect.tsx",
+   "text": "Arcsinh (cofactor 150) renders near-zero and negative scatter that a linear axis cannot. Linear is the usual display for scatter.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/ChannelTransformSelect.tsx",
+   "text": "Linear",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/ChannelTransformSelect.tsx",
+   "text": "This axis has one scale.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/ChorusStatisticsModal.tsx",
+   "text": "GateLab",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "{count} files without a value stay as they are.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Applied to the original FCS, by GateLab or another program, they place {changed} of this file's {events} events ({percent}%) in a different population: {populations}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Applied to the original FCS, they place every event of this file in the same population.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Column:",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Gate references (AND logic; tick NOT to exclude):",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "GateLab does not yet write a compensation profile's matrix into Gating-ML.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Gating-ML 2.0 states a compensation only as a linear spillover matrix, and NNLS is not one.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Groups from a metadata column",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Groups this makes",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "into the group of that name",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Make groups",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "matrix inversion",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "No file has a value in this column.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "non-negative least squares (NNLS)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "NOT",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "On the profile's values, {changed} of this file's {events} events ({percent}%) are in a different population: {populations}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "On the profile's values, every event of this file is in the same population.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "The gates are written for the values of GateLab's FCS export of this file with compensated values, and the profile is recorded in the file.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "This file is gated on its original values. Compensation profile \"{name}\" ({method}) is installed on it but not active, and the gates are written for the original values.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "This file is gated on the values of compensation profile \"{name}\", computed by {method}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Write the gates for the compensated FCS export",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Write the gates for the original values",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/DivisionTab.tsx",
+   "text": "All events in the division plots",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/DivisionTab.tsx",
+   "text": "Draw every event of the population in the histogram and the biplot rather than a sample of them; the boundaries and counts always use every event",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/DivisionTab.tsx",
+   "text": "Persist division calls for compatible samples in SingleCellExperiment colData",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/DivisionTab.tsx",
+   "text": "Write divisions to SCE",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/DivisionTab.tsx",
+   "text": "Writing…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/FlowJoCountCheckModal.tsx",
+   "text": "GateLab",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/GateModals.tsx",
+   "text": "Population names:",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/GateModals.tsx",
+   "text": "Quadrant population names",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Drag dimensions between rows, columns and overlay. This reorganises the figure without a free-form layout canvas.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Drag to reorganise the illustration",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Drop a dimension here",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Illustration layout",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Move {dimension} earlier",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Move {dimension} later",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Overlay",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Overlaying FCS files pools their events. Overlaying populations gives each population a colour; gates are hidden in that mixed-population view. Channels always remain a row or column dimension.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Place {dimension}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationLayoutBuilder.tsx",
+   "text": "Reset layout",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": ": no selected files use this hierarchy. No panels are added for these selections.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "{count} files · each uses its assigned hierarchy",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "{count} files remaining",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "{count} of {selected} selected files have this population",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "{count} of the figure's files could not be prepared, so {panels} panels were not computed: {error}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "{panels} panels were not computed: {error}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "{shown} of {selected} files on this page",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "A population applies to the files whose tree has it. Correspondence is by provenance, not by name.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "A saved file is missing. Restore it or use the current checked files.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "An overlaid panel has no single file to open",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "As the files are listed on the Gating tab",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Axes fit each file independently. Plot positions are not directly comparable.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Build a file / sample comparison",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Build every panel again from the current gates, files and the Gating tab's axes",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Draw on each panel only the gates on its population and its descendants. Unchecked draws every gate sharing the panel's channels, wherever it is in the tree.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Each entry is an FCS file, not necessarily one biological sample. The figure's selection is independent of the Gating tab's.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Each plot has its own axes; the plots repeat across the selected files and populations.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Events pooled · event-count weighting · gates and percentages pooled where the files' gates agree",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "File / sample comparison",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "File list order",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "File order",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Files across columns",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Files down rows",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Fit each file",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Mixed-file panels omit gate outlines. Percentages in single-file panels are relative to the displayed population.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "One Layout plot of this file, population and channels",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Only the panel's branch",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Order files / samples",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Overlay files",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Overlay files or populations to stack their distributions within a panel. Each ridge is peak-normalised.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Remove these files from the figure",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Remove this file from the figure",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Retry",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Retry lets go of memory GateLab can rebuild, then tries the panels that were not computed again. Closing other browser tabs or files frees more.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Select files and populations, then add plots to repeat.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Separate coloured file traces · shared axes · gate outlines hidden",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Show each file’s gates",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "These files pooled, this population and these channels on the Gating tab",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "This file, population and channels on the Gating tab",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "This page has more than 256 panels. Move Files / samples or Populations to Pages in Arrange, or select fewer items.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "This saved figure has per-file population selections.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Transforms belong to this figure; shared ranges span all selected files. Choose “As on the Gating tab” to match the Gating tab's axes.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Use selected populations for every file",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "{count} checked excluded (different hierarchies)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "{ready} of {checked} active-hierarchy FCS ready",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "FCS files are pooled",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "FCS files remain separate",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Fit columns to width",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Gate edges",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "hierarchy {index}: {name}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Higher bandwidth gives stronger contour smoothing",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Pool checked FCS files",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Population overlay uses these colours",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Ridgeline stacks populations within each channel. Row and column placement takes effect in Grid layout; file and population overlays still apply here.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/layout/LayoutTextFormat.tsx",
+   "text": "mixed",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/layout/LayoutTextFormat.tsx",
+   "text": "The selected text blocks differ: {values}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutChartQuickStart.tsx",
+   "text": "Add the Plotting tab's current chart as one block, drawn here as it is there",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutProportions.tsx",
+   "text": "{count} panels of the chart match this block; it draws the first.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutProportions.tsx",
+   "text": "No panel for {which} in this chart.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutProportions.tsx",
+   "text": "this block",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "{count} plots keep a title of their own, so the template does not reach them.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "{n} of {m} files pooled",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "{n} of {m} items on this page reach beyond the paper; the export cuts them off. {across} across × {down} down fit.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "{values} values of {column} over {files} files → {pages} pages. Items marked “Follows the iteration” pool the files of each value; the others repeat. Text and titles may use {sample} (the value), {meta:column}, {file} (how many files), {n} and {N}; a plot title may also use {population} and {count}.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "A Plotting chart, drawn here as it is there. To change it, edit it on the Plotting tab and put it back with the button below.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Add {field}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Between fields",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Bring forward",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Choose files and populations on the Plotting tab first.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Choose files, populations and a channel on the Plotting tab first.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Choose the fields below, in the order they should read.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Custom template…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Double-click to edit",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Draw every event of the plot's files rather than a sample of them; a plot of a million points repaints slowly. Counts and percentages always use every event.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Draw the events of several files on this plot, as the Gating tab pools the checked files; a gate is drawn where every pooled file has it alike, with the pooled percentage",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Drawn once per file of the iteration, from that file; unticked, it shows its own files on every page",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Drawn once per population of the iteration, for that population; unticked, it shows its own population on every page",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Drawn once per value of {column}, from that value's files; unticked, it shows its own files on every page",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Drawn once per value of {column}, pooling that value's files; unticked, it shows its own files on every page",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Drop the selected plots' own values; they then follow the sheet's style",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Drop those plots' own titles so every plot on the sheet follows the template",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Edit in Plotting",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Edit layout",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Empty: the sheet's title template, under Style. Placeholders: {list}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Fields in the title",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Fields to add",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "File for new plots",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Find files to pool",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "First plot reads: {title}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Fit the tiles to the page",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Fonts (px)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Gates not shown: {names} — they differ between the pooled files",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "mixed",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "No files to draw: the source names none (are any files checked in the Samples pane?). The sheet is shown once, with its placeholders unfilled.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "No populations to draw: the file has none under this choice. The sheet is shown once, with its placeholders unfilled.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Not pooled: {files}",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Nothing: plain text",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Once per value of a metadata column",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "One page per value",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Placed plots keep their own file and hierarchy, independently of the Gating selection.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Plot titles",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Pool files",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Preview",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Reads from",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Remove {field}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Remove {field} from the title",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Replace with the current Plotting chart",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Select pooled files by metadata",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Send backward",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Separator",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Style of the {count} selected plots",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Take the Plotting tab's current chart in place of this one",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Template",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Text box",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Text font",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "The placeholders read that plot: {list}. On an iterated sheet they follow it from tile to tile.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "The selected plots differ: {values}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "The selected text blocks differ: {values}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "This page draws {name}; the file chosen here is the template's.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "This page draws {name}; the population chosen here is the template's.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "This page is {value}: {file} alone.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "This page is {value}: {n} of {m} files pooled",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "This page is {value}: a strategy is drawn for one file, {file}, not pooled.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Title builder",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Title template",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Use the template for all",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "What every plot is called unless it has a title of its own under Items. Placeholders: {list}. \"What differs across the page\" names the population when the page is one file's populations, the file when it is one population's files, both otherwise; on an iterated sheet it looks across every page, so each page is titled alike and names what it is drawn for.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Written by hand; choosing a field below starts a built title.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MarkerColourControl.tsx",
+   "text": "Colour scaling",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MembershipModals.tsx",
+   "text": "For each file, a CSV with one row per event in FCS order (event_index from 0) and one column per population, 1 for a member and 0 otherwise, each population named by its path from the top of the tree. A manifest (JSON) beside it records the file, its $FIL, the event count, each population's id and count, and the GateLab version. Each file is read under the tree it is gated under. Several files are written as one zip.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MetadataTab.tsx",
+   "text": "Filename (read-only)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MetadataTab.tsx",
+   "text": "Sample ID (sample_id) is editable and saved with the workspace. It defaults to the filename; filenames are read-only. Import CSV/TSV using filename as the first column and sample_id plus any condition fields after it. Metadata drives Plotting groups, replicate units and facets.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MetadataTab.tsx",
+   "text": "SingleCellExperiment metadata",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MetadataTab.tsx",
+   "text": "Write sample metadata to SCE",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MetadataTab.tsx",
+   "text": "Write the sample-level fields below across the corresponding events in SCE colData. Existing columns require explicit overwrite confirmation.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MetadataTab.tsx",
+   "text": "Writing…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MiflowcytReportModal.tsx",
+   "text": "A report organised as MIFlowCyt 1.0 (Lee et al., Cytometry A 2008): the instrument and parameter keywords the data carry, the compensation applied with its matrix, every gate's boundary in the space it is evaluated in, and each population's count with its denominator named. The items below are the author's to supply; they are saved with the workspace, and any left empty is listed in the report as not recorded.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/MiflowcytReportModal.tsx",
+   "text": "Counts below this are marked in the report's statistics tables. Empty: none are marked.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PanelTab.tsx",
+   "text": "Persist the current display names in SingleCellExperiment rowData",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PanelTab.tsx",
+   "text": "Rename the display name (marker) for each channel. The FCS channel id ($PnN) is fixed. Scatter, Time/QC and imaging-feature channels are locked. Renames apply to every loaded sample and are cosmetic — gates and statistics are unaffected. Download the template to edit display names in Excel, then upload it here; omitted channels remain unchanged.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PanelTab.tsx",
+   "text": "Write panel to SCE",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PanelTab.tsx",
+   "text": "Writing…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingHeatmap.tsx",
+   "text": "Retry",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "{count} files excluded: selected populations are missing, ambiguous, or structurally changed. {names}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "{count} files have no channel {channel} and are left out: {names}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "{names} share events with another selected population that is not nested in them. A stacked bar draws each event once, in the first population in tree order, so these are drawn smaller than they are; the boxplot shows each population whole.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "A block per panel on the Layout tab, in the arrangement drawn here, and the legend as a block of its own; under a sheet's file iteration, panels that differ only in their populations are drawn for each file",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "A boxplot always takes one value per replicate unit",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "A boxplot draws one point per replicate unit; a stacked bar has none",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "A boxplot shows the quartiles, not an error bar",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "A channel's median, mean or geometric mean in each replicate unit's cells of each population, such as a marker's median per donor",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "A channel's value in every cell of each population, such as cell size by forward scatter",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "A pooled stacked bar has no replicate units; tick Average per unit or draw a boxplot",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Choose a channel to draw under Plot.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Each bar the mean of its replicate units' compositions, each unit weighted equally; off, the bar pools the group's events",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Each file is its own unit, so no unit sits in two groups; choose a Replicate unit such as donor",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Each panel's width in pixels, its margins included; 0 fits it to its contents",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Each point is one replicate unit: the statistic of the channel's linear values in the unit's cells of a population, its files pooled, as the Statistics tab computes it on Raw values. A unit with no cell of a population has no point for it. The axis is linear, so a bar's length and an error bar read as values. A box spans the units' quartiles, its whiskers reaching the furthest units within 1.5 × the interquartile range (Tukey); a bar is the mean with SD or SEM. The rank test compares the groups' unit values in each panel, never the cells.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Each population's share of its parent, per file or replicate unit",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Each violin or box holds every cell of a population in a group, the group's files pooled, on the channel's display scale as the Gating tab draws it. A violin's width is a kernel density of the cells (Silverman's bandwidth), scaled to the same greatest width for every violin. A box spans the quartiles and its whiskers reach the furthest cells within 1.5 × the interquartile range (Tukey); cells beyond them are not drawn one by one. Hover a violin for its cells, files and median.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "File (filename)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Group sets the bars of a stacked bar and the box colours of a boxplot. Facet draws a panel per value. A replicate unit is one observation in each group it has files in: a boxplot draws one point per unit, every unit drawn; its box spans the quartiles, and each whisker reaches the furthest unit within 1.5 × the interquartile range of its quartile (Tukey).",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Grouping",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Include the rest of the parent",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Join each replicate unit's points across the groups, for a design with each unit in every group",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Join each unit across groups",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Lines join a unit's points across a boxplot's groups",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Make each panel the size of an Illustration panel, so the chart sits beside the figure's plots at the same scale",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "No file is ticked. Tick the files to draw under Data.",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "No population is ticked. Tick the populations to draw in the Populations pane under Data.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "None of the ticked files can be drawn; the note above says why.",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "One block on the Layout tab, drawn there as it is here; its files and populations stay its own",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Open files or a workspace to plot.",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Open the Illustration tab to make a figure first",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Plot height",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Put the groups along x to test between them",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Replicate unit",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Show replicate points",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "The channel's range on the Gating tab, so the axis matches a gating plot of the channel; or the range of the cells drawn",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "The chart and its legend as a PNG at 300 dpi",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "The chart and its legend as a vector PDF",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "The chart and its legend as an SVG: shapes and text stay editable",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "The table the chart is drawn from, as CSV, in measured units: counts and percentages per file, each violin's cells and quartiles, or each replicate unit's statistic",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "The ticked populations hold no cells in the ticked files.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Wilcoxon rank-sum for two groups, Kruskal-Wallis for more, on one value per replicate unit",
+   "count": 2
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PopulationTree.tsx",
+   "text": "Counts pooled across {count} files",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PopulationTree.tsx",
+   "text": "keep events outside this gate",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PopulationTree.tsx",
+   "text": "NOT",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PopulationTree.tsx",
+   "text": "Option-click folds every branch under it too",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/PopulationTree.tsx",
+   "text": "Pooling {count} files…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "{count} selected outside the rows being held fixed, so no chip counts them. All / None / Invert stay global.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "Groups from a metadata column…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "Hold {column} at what is selected in it, so chips in the other rows reach only those samples.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "One group per value of a column, each file in the group of its value; a group already named as a value takes the files",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "Sort every loaded file by name, reversed.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "Sort every loaded file by name. This is the order they appear in throughout the app.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SearchableSelect.tsx",
+   "text": "No matches",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SearchableSelect.tsx",
+   "text": "Search {label}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/SearchableSelect.tsx",
+   "text": "Type to search…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StatsTab.tsx",
+   "text": "No file to tabulate: check a file, or view one, under this tree.",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StatsTab.tsx",
+   "text": "Population counts and statistics per file",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StatsTab.tsx",
+   "text": "selected",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StatsTab.tsx",
+   "text": "Statistics channels",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StatsTab.tsx",
+   "text": "Statistics controls",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StatsTab.tsx",
+   "text": "Statistics file",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyProposalReview.tsx",
+   "text": "tree",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "{steps} strategy steps · {count} {unit} pooled",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Draw every step from the checked files' events together, as the Gating tab pools them: the point cap is shared out by population size, the counts are summed, and a gate is drawn where every pooled file has it alike",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Gate edges",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Gates not drawn: {names} (they differ between the pooled files)",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Not pooled: {files}",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Pool checked files",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Pool checked samples",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Preparing {count} {unit}…",
+   "count": 1
+  },
+  {
+   "rule": "no-japanese",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "samples",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/agent/AgentMenu.tsx",
+   "text": "git clone https://github.com/david-priest/GateLab && cd GateLab && npm install",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/agent/AgentMenu.tsx",
+   "text": "ws://127.0.0.1:48123/?token=…",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "· workspace revision",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "${axis} arcsinh cofactor",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "${axis} logicle W",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Choose a FACSDiva gate tree",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Choose a FlowJo sample",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Choose a gating tree",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Clear gates and populations?",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "compensation",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Downsample the points drawn on the plot. Empty, 0 or All events = plot every event (no downsampling). Counts/percentages always use every event.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Drag to resize samples panel",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Drag to resize; double-click to fit content",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "gating",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "images",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Not saved: the workspace changed in the lab Drive",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Open a FlowJo workspace",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Open another workspace?",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Outer contour = this % of the peak density",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "R host",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Rename Gate",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Reset ${axis} arcsinh cofactor to default",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Reset ${axis} logicle W to auto",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Samples and workspace",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Start a new workspace?",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Switch off this gate's tailoring?",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Which file Cytobank tailored gates for",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/App.tsx",
+   "text": "Which loaded file is each sample",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/imaging/PlotThumbnails.tsx",
+   "text": "${entry.name} · ${eventIndex.toLocaleString()}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/tour/HelpMenu.tsx",
+   "text": "doi:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/BiexAxisControl.tsx",
+   "text": "${axis} biex ${field} value",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/BiexAxisControl.tsx",
+   "text": "${axis} biex parameters",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/BiexAxisControl.tsx",
+   "text": "${full}\\n${t(\"The other biexponential parameters. Display only: gates are held in raw values, so no gate moves and no count changes.\")}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/BiexAxisControl.tsx",
+   "text": "Reset ${axis} biex to ${isDefault ? \"default\" : \"recorded\"}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/ChannelTransformSelect.tsx",
+   "text": "${label} imaging scale",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/ChannelTransformSelect.tsx",
+   "text": "${label} scale",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/ChannelTransformSelect.tsx",
+   "text": "${label} scatter scale",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/ChannelTransformSelect.tsx",
+   "text": "${label} signal scale",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/chart/pointShapes.tsx",
+   "text": "Shapes: ${shapes.title}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/ChorusStatisticsModal.tsx",
+   "text": "FACSChorus statistics",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/ChorusTimelineModal.tsx",
+   "text": "Choose which gates to import",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CompensationPlots.tsx",
+   "text": "${pair.source.combined} → ${pair.receiver.combined}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CompensationTab.tsx",
+   "text": "${value.isCurrent ? `${t(\"Current\")} · ` : \"\"}${(value.value * 100).toFixed(2)}%",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": ", and",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": ", and states which of these values it holds.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": ", including all descendants, will not be included in this GatingML file. The saved .gatelab workspace remains complete.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": ". Curved and spider quadrant gates and",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": ". The standard format writes them for other Gating-ML readers, but GateLab leaves OR populations out when it imports Gating-ML; the .gatelab workspace keeps them.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "· quadrant",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "(locked)",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "). A rectangle keeps its edges' raw values; a polygon's or ellipse's edges, curved on arcsinh axes, are written as straight pieces between added vertices, held to this file's events, so another file's events very near an edge may fall on the other side. The standard format keeps logicle and Hyperlog.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "/Users/…/FCS",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Bulk-edit populations",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Confirm separate FCS export",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "curved or spider quadrant gate",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Cytobank-compatible export cannot represent an OR population beneath another population:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "dependent population",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "drawn on logicle or Hyperlog axes",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Each straight quadrant gate is written as four regions, named after the gate with Q1 to Q4, which other programs and GateLab read back as four gates. A region whose divider the file cannot place between the events on either side of it (closer together than its numbers can separate, or at an infinite value) is left out with the populations that use it, and named once the file is written.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Export FCS",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Export FlowJo 11 workbench",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Export FlowJo workspace",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "Export GatingML",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "in all, will not be included. The standard format writes them for other Gating-ML readers; the .gatelab workspace keeps them.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "in all, will not be included. The standard format writes them; the .gatelab workspace keeps them.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "population",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "The Cytobank-compatible format cannot hold a population beneath an OR population, because it ANDs every population with its whole ancestry:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "The Cytobank-compatible format cannot hold a population that excludes a gate a population above it includes, or includes one it excludes; such a population holds no events:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "The Cytobank-compatible format has no logicle or Hyperlog transform:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "The output file is FCS",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "This workspace contains",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "written in raw units, being drawn on FlowJo biex or channel-table axes, which Gating-ML cannot declare, or reaching a log axis's floor, which it cannot hold. Their edges, curved in raw units, are written as straight pieces between added vertices, and an ellipse as a polygon.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/CrudModals.tsx",
+   "text": "written on arcsinh axes (cofactor",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/DensityColourControl.tsx",
+   "text": "Higher values reserve yellow and red for denser event cores; lower values bring warm colours in earlier. This changes colour mapping only.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/DensityColourControl.tsx",
+   "text": "Pseudocolour density contrast",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/DimensionShelves.tsx",
+   "text": "Move ${name} earlier",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/DimensionShelves.tsx",
+   "text": "Place ${name}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/DimensionShelves.tsx",
+   "text": "Remove ${name}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/DivisionTab.tsx",
+   "text": "auto",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/ErrorBoundary.tsx",
+   "text": "something went wrong rendering this view.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/ErrorBoundary.tsx",
+   "text": "Try again",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureChartPanel.tsx",
+   "text": "${String(data.config!.x_label ?? \"Chart\")}; ${count} ${chartData.valueKind === \"proportion\" ? \"events\" : \"cells\"}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureChartPanel.tsx",
+   "text": "No cells in these populations",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureGrid.tsx",
+   "text": "${data.config.x_label} versus ${data.config.y_label ?? \"density\"}; ${count} events",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureGrid.tsx",
+   "text": "Fixed population:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureGrid.tsx",
+   "text": "Preparing panel…",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureGrid.tsx",
+   "text": "Tailored boundary",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureGrid.tsx",
+   "text": "This population does not apply to this file",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureHeatmap.tsx",
+   "text": "events",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FigureHeatmap.tsx",
+   "text": "Summary heatmap of ${rows.length} populations by ${columns.length} channels",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FileChecklist.tsx",
+   "text": "${entry.value}: ${on} of ${total} selected — ${on === total ? `click to deselect all ${total}` : `click to select all ${total}`}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/FlowJoCountCheckModal.tsx",
+   "text": "Counts against the workspace",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/GateList.tsx",
+   "text": "${gate.name}\\n${chText}${badge && !showBadge ? `\\n${badge.text} · ${badge.hint}` : \"\"}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": ". Export is independent of preview zoom.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "A white backing behind each plain gate label, so it reads on a dense pile of points; 0 for none",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Add grouping",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Add plot",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Add selected panels to the Layout tab",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "All",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Arrange dimensions",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "As on the Gating tab",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Automatic correspondence uses provenance, not names. An explicit choice below acknowledges a different population definition.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Automatic provenance mapping",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Axes follow the Gating tab: its transforms and its ranges, as they are now.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Axis ranges",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Biplot",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Bold gate labels",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Capture current channel transforms",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Choose",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Choose field…",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Choose…",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Clear",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Cluster channels",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Cluster rows",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Columns:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Composition",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Data-layer resolution",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Delete preset",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Drag between shelves, or use the placement menus. Earlier dimensions form outer groups.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Drag to resize",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Draw all events in export",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Edges",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Figure inspector",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Figure panel size",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Figure preview",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Figure settings",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Fit data + gates",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Fit every channel this figure plots to its data and the gates on it, on the Gating tab's own range map, and show the figure on those ranges",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Fit width · minimum 50%",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Format",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Gate labels",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Hierarchy mapping",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Histogram",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Label backing",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Leaves",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Line width",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Load",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Map ${p.label} in ${s.name}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Name",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Name and percentage",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Name only",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Next",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "None",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Number only",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "of",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Order populations",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Order the heatmap's channels by clustering, with a dendrogram; off, they follow the plot order under Plots",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Order the heatmap's rows by average-linkage clustering, with a dendrogram; off, they follow the population order under Arrange",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Overlaid populations can overlap. Their membership counts are not a unique event total.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Overlay populations within each panel",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Page",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "panel",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Panel size",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "PDF · high-resolution raster",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Percentage",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Plot definitions",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "PNG",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Pool events",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Population order",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Populations",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Preset",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Preview all events",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Preview zoom",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Previous",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "px",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Refresh",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Remove",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Remove unavailable selection",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Remove unused selections",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Resize the figure inspector",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Resolve unavailable panels before exporting.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Rows:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Save as",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Save figure preset",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "selected",
+   "count": 3
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Selected panels",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Separate panels",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Shared by channel",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Summary heatmap",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "SVG · vector axes and gates",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "SVG keeps labels and gate outlines editable. PDF contains a high-resolution image.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Swap",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Swap rows and columns",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "The populations with nothing beneath them",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Type",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "View",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTab.tsx",
+   "text": "Viridis",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Apply the current controls and rebuild the illustration",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Blend fills",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Choose a bandwidth automatically from the event count and panel size",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Colour each population",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Column gap",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "DPI",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Export resolution for SVG/PDF (72–1200 DPI)",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Fill area",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Fill opacity",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Front opaque",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Grid (one panel / pop)",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Heat gradient fill",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Histogram heat (black→yellow)",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Layout",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Line width",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Maximum rendered panel size; Fit to columns may shrink it to prevent overflow",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Overlay fill",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "PDF",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "PNG",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Population colour",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "px",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "RColorBrewer RdYlBu (blue→yellow→red)",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Ridge overlap",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Ridgeline (stacked)",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Scale these base font sizes with the rendered plot or heatmap cell size",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Scale with plot",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "SVG",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/IllustrationTabLegacy.tsx",
+   "text": "Viridis",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/layout/LayoutGeometryControls.tsx",
+   "text": "Item ${name}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/layout/LayoutRulers.tsx",
+   "text": "mm",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/layout/LayoutTextFormat.tsx",
+   "text": "Layout text",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LayoutChart.tsx",
+   "text": "${title}: ${data.axis} across ${data.points.length} files",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "${entry.value}: ${on} of ${total} pooled — ${on === total ? `click to drop all ${total}` : `click to pool all ${total}`}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "${item.locked ? `${t(\"Locked\")} · ` : \"\"}${itemTitle(item, samples, state)}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Layout controls",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Layout inspector",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LayoutTab.tsx",
+   "text": "Surrounding frame",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LevelOrderControl.tsx",
+   "text": "${label} ${t(\"Order\").toLowerCase()}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LevelOrderControl.tsx",
+   "text": "${t(\"Move down\")}: ${level}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/LevelOrderControl.tsx",
+   "text": "${t(\"Move up\")}: ${level}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/MarkerColourBar.tsx",
+   "text": "${label}, ${shown[0]?.label ?? \"\"} to ${shown[shown.length - 1]?.label ?? \"\"}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/MarkerColourControl.tsx",
+   "text": "Higher values hold the bright end of the ramp back for the brightest events; lower values bring it in earlier. This changes colour mapping only — the scale on the colour bar moves with it.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/MarkerColourControl.tsx",
+   "text": "Marker colour contrast",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/MembershipModals.tsx",
+   "text": "Export event memberships",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/MiflowcytReportModal.tsx",
+   "text": "MIFlowCyt report",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/OrderList.tsx",
+   "text": "Move the chosen ${label.toLowerCase()} earlier",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/OrderList.tsx",
+   "text": "Move the chosen ${label.toLowerCase()} later",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/OrderList.tsx",
+   "text": "Move the chosen rows down one",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/OrderList.tsx",
+   "text": "Move the chosen rows up one",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PanelLayoutControl.tsx",
+   "text": "Place ${label(dimension)}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "All",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Children",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Composition assigns events to their deepest selected population. Excluding ungated events renormalizes percentages to the selected populations.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Composition parent and populations",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Every population beneath the parent; deeper ones nest inside their parents",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "excluded.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "files excluded:",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Grid lines",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "missing, ambiguous, or structurally changed.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "None",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Panel width",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Panels per row",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "PDF",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Plotting controls",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Plotting inspector",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Plotting settings",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "PNG",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Populations",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "px",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "sample",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Sample ID",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "SD",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "selected",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "SEM",
+   "count": 2
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Show legend",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "SVG",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "The parent's direct children: a plain partition",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "This population has nothing beneath it to compose.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Value axis maximum",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Value axis minimum",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "Viridis",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PlottingTab.tsx",
+   "text": "without a compatible division profile",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/PopulationTree.tsx",
+   "text": "${gateRefLabel(gate.name, ref.include, ref.quadrant)}\\n${structureLocked ? t(\"Click to select. This tree follows its group's template: change the reference there, or unlink the tree from its group.\") : t(\"Click to select; Shift-click to change, exclude (NOT), or remove\")}${tailoredGateIds?.has(ref.gate_id) ? `\\n${t(\"Tailored for the file in view.\")}` : \"\"}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "${item.sourcePath ?? item.name}\\n${exactSummary}${item.group ? `\\n${t(\"In the group {name}\", { name: item.group })}` : \"\"}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "ch",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SampleManager.tsx",
+   "text": "Sample ID: ${item.metadata.sample_id}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "All",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "Cancel",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "colData column for ${name}",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "Each exported population needs a unique colData column name.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "Export population memberships to SCE",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "GateLab will save the current workspace first, then write exact full-data membership calls back to the original SingleCellExperiment event order.",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "Inside",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "None",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "Outside",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/SceColDataExportModal.tsx",
+   "text": "Overwrite existing colData column",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Choose a bandwidth automatically from the event count and panel size",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "DPI",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Export resolution for SVG/PDF (72–1200 DPI)",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Fit shown channels in the workspace Scales settings, including the current scale-lock scope",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "Higher bandwidth gives stronger contour smoothing",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "PDF",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "PNG",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/StrategyTab.tsx",
+   "text": "SVG",
+   "count": 1
+  },
+  {
+   "rule": "outside-t",
+   "file": "src/ui/TailoredGatesModal.tsx",
+   "text": "Tailored gates",
+   "count": 1
+  }
+ ]
+}

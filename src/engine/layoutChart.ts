@@ -29,8 +29,22 @@ export interface ChartGroup {
 export interface ChartTest {
   name: "Wilcoxon rank-sum" | "Kruskal–Wallis";
   statistic: number;
+  /** NaN when it cannot be computed (every value tied), as R gives NA: shown "p not available", written empty. */
   p: number;
   label: string;
+  /** Values left out as not finite (NaN, ±Infinity), when any were; the label says how many. */
+  omitted?: number;
+}
+
+/** The finite values, and how many were left out. R's wilcox.test omits non-finite values (?wilcox.test, x and y). */
+export function finiteValues(values: readonly number[]): { values: number[]; omitted: number } {
+  const finite = values.filter((v) => Number.isFinite(v));
+  return { values: finite, omitted: values.length - finite.length };
+}
+
+/** A label's note of the values left out as not finite, empty when none were. */
+export function omittedNote(omitted: number): string {
+  return omitted > 0 ? ` (${omitted} ${omitted === 1 ? "value" : "values"} not finite left out)` : "";
 }
 
 const sorted = (values: readonly number[]) => [...values].sort((a, b) => a - b);
@@ -190,7 +204,14 @@ function wilcoxonLowerTail(u: number, m: number, n: number): number {
  * the normal approximation with the tie correction and a continuity correction. Returns null with
  * fewer than two values on a side.
  */
-export function wilcoxonRankSum(a: readonly number[], b: readonly number[]): ChartTest | null {
+export function wilcoxonRankSum(aIn: readonly number[], bIn: readonly number[]): ChartTest | null {
+  const fa = finiteValues(aIn);
+  const fb = finiteValues(bIn);
+  const a = fa.values;
+  const b = fb.values;
+  const omitted = fa.omitted + fb.omitted;
+  const note = omittedNote(omitted);
+  const extra = omitted > 0 ? { omitted } : {};
   if (a.length < 2 || b.length < 2) return null;
   const n1 = a.length;
   const n2 = b.length;
@@ -203,19 +224,26 @@ export function wilcoxonRankSum(a: readonly number[], b: readonly number[]): Cha
     // not lost by subtracting from 1.
     const tail = u > (n1 * n2) / 2 ? wilcoxonLowerTail(n1 * n2 - u, n1, n2) : wilcoxonLowerTail(u, n1, n2);
     const p = Math.min(1, 2 * tail);
-    return { name: "Wilcoxon rank-sum", statistic: u, p, label: `Wilcoxon ${formatP(p)}` };
+    return { name: "Wilcoxon rank-sum", statistic: u, p, label: `Wilcoxon ${formatP(p)}${note}`, ...extra };
   }
   const n = n1 + n2;
   const mu = (n1 * n2) / 2;
   const sigma = Math.sqrt(((n1 * n2) / 12) * (n + 1 - ties / (n * (n - 1))));
-  if (!(sigma > 0)) return { name: "Wilcoxon rank-sum", statistic: u, p: 1, label: "Wilcoxon p = 1" };
+  // Every value tied: U has no spread, and z is 0 / 0. R's wilcox.test gives p = NA; so does this.
+  if (!(sigma > 0)) return { name: "Wilcoxon rank-sum", statistic: u, p: Number.NaN, label: `Wilcoxon ${formatP(Number.NaN)} (every value tied)${note}`, ...extra };
   const z = (Math.abs(u - mu) - 0.5) / sigma;
   const p = Math.min(1, 2 * normalUpperTail(Math.max(0, z)));
-  return { name: "Wilcoxon rank-sum", statistic: u, p, label: `Wilcoxon ${formatP(p)}` };
+  return { name: "Wilcoxon rank-sum", statistic: u, p, label: `Wilcoxon ${formatP(p)}${note}`, ...extra };
 }
 
 /** The Kruskal–Wallis test across groups, tie-corrected, chi-square with k − 1 degrees of freedom. */
-export function kruskalWallis(groups: readonly (readonly number[])[]): ChartTest | null {
+export function kruskalWallis(groupsIn: readonly (readonly number[])[]): ChartTest | null {
+  // Values that are not finite are left out, as the rank-sum test leaves them out. R's kruskal.test
+  // omits missing ones (NA, NaN) and ranks ±Infinity; GateLab leaves ±Infinity out too, so the
+  // chart's tests agree on what they test.
+  const finite = groupsIn.map((g) => finiteValues(g));
+  const omitted = finite.reduce((sum, f) => sum + f.omitted, 0);
+  const groups = finite.map((f) => f.values);
   const filled = groups.filter((g) => g.length > 0);
   if (filled.length < 2 || filled.some((g) => g.length < 2)) return null;
   const all = filled.flat();
@@ -230,9 +258,13 @@ export function kruskalWallis(groups: readonly (readonly number[])[]): ChartTest
   }
   h = (12 / (n * (n + 1))) * h - 3 * (n + 1);
   const correction = 1 - ties / (n ** 3 - n);
-  if (correction > 0) h /= correction;
+  const note = omittedNote(omitted);
+  const extra = omitted > 0 ? { omitted } : {};
+  // Every value tied: H is 0 / 0 after the tie correction, and R's kruskal.test gives NA.
+  if (!(correction > 0)) return { name: "Kruskal–Wallis", statistic: Number.NaN, p: Number.NaN, label: `Kruskal–Wallis ${formatP(Number.NaN)} (every value tied)${note}`, ...extra };
+  h /= correction;
   const p = chiSquareUpperTail(h, filled.length - 1);
-  return { name: "Kruskal–Wallis", statistic: h, p, label: `Kruskal–Wallis ${formatP(p)}` };
+  return { name: "Kruskal–Wallis", statistic: h, p, label: `Kruskal–Wallis ${formatP(p)}${note}`, ...extra };
 }
 
 /** The test for the groups at hand: rank-sum for two, Kruskal–Wallis for more, none for one. */
@@ -244,7 +276,7 @@ export function testGroups(groups: readonly ChartGroup[]): ChartTest | null {
 }
 
 export function formatP(p: number): string {
-  if (!Number.isFinite(p)) return "p = ?";
+  if (!Number.isFinite(p)) return "p not available";
   if (p < 0.001) return "p < 0.001";
   return `p = ${p < 0.01 ? p.toFixed(3) : p.toFixed(2)}`;
 }

@@ -791,21 +791,37 @@ export function PopulationTree({
 
     const isActive = popId === active_population_id;
     const isRoot = popId === root_population_id;
-    const countVal = stats.event_count[popId] ?? pop.event_count;
-    const pctParent = stats.percent_of_parent[popId] ?? pop.percent_of_parent;
+    // A null in the gating's stats is "not available" (a gate here or above uses a channel this file
+    // lacks; a percentage of no events), not a reason to show the tree's stored count instead.
+    const gated = popId in stats.event_count;
+    const countVal = gated ? stats.event_count[popId] : pop.event_count;
+    const pctParent = popId in stats.percent_of_parent ? stats.percent_of_parent[popId] : pop.percent_of_parent;
     const pctTotal = stats.percent_of_total[popId];
+    const unavailable = gated && countVal === null;
+    const unevaluated = stats.not_evaluated?.[popId] ?? 0;
     const countText = statsPending
       ? "…"
       : countVal != null
         ? countVal.toLocaleString()
-        : "?";
+        : unavailable ? "—" : "?";
+    const countHint = statsPending
+      ? undefined
+      : unavailable
+        ? t("Not available: a gate this population refers to, here or above, uses a channel this file lacks")
+        : unevaluated > 0
+          ? t("{count} events have no value (NaN) on a gate's axis and are counted outside the gate", { count: unevaluated.toLocaleString() })
+          : undefined;
     const low = !isRoot && !statsPending && minEvents !== null && countVal != null && countVal < minEvents;
+    const lowHint = low ? t("Fewer than {min} events", { min: minEvents!.toLocaleString() }) : undefined;
     const lowClass = low ? " pop-row-low" : "";
     let pctText = "";
     if (!isRoot && !statsPending) {
       const parts: string[] = [];
+      // Not available (null from the gating) reads "—": a percentage of a parent or a file with no events.
       if (pctParent != null) parts.push(`${pctParent}% pnt`);
+      else if (gated) parts.push("— pnt");
       if (pctTotal != null) parts.push(`${pctTotal}% tot`);
+      else if (popId in stats.percent_of_total) parts.push("— tot");
       if (parts.length) pctText = `(${parts.join(", ")})`;
     }
 
@@ -1037,10 +1053,10 @@ export function PopulationTree({
             )}
           </span>
         </span>
-        <span className={"pop-row-count" + lowClass} title={low ? t("Fewer than {min} events", { min: minEvents!.toLocaleString() }) : undefined}>{countText}</span>
+        <span className={"pop-row-count" + lowClass} title={[lowHint, countHint].filter(Boolean).join("\n") || undefined}>{countText}</span>
         <span className={"pop-row-pct" + lowClass}>{pctText}</span>
         {/* In a narrow pane the percentage of the parent alone, the full line in the tooltip (styles.css). */}
-        {pctText && <span className={"pop-row-pct-short" + lowClass} title={pctText}>{stats.percent_of_parent[popId] ?? pop.percent_of_parent}%</span>}
+        {pctText && <span className={"pop-row-pct-short" + lowClass} title={pctText}>{pctParent != null ? `${pctParent}%` : "—"}</span>}
       </div>,
     );
 

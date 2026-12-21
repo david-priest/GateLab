@@ -10,6 +10,7 @@
 //   6-channel $SPILLOVER. (Endianness is real, not guessed — see fcs.test.ts.)
 
 import { detectInstrumentType } from "./transforms";
+import { decodeTextSegment, spilloverKeywordOf } from "./codecs/fcsText";
 
 export interface FcsChannel {
   index: number; // 0-based column
@@ -147,37 +148,6 @@ function byteOrderIsLittleEndian(value: string | undefined): boolean {
   throw new Error(`Unsupported $BYTEORD=${value}: the byte order is 1,2,3,4 (little-endian) or 4,3,2,1 (big-endian).`);
 }
 
-/** Split the TEXT segment into a keyword map. FCS escapes a literal delimiter by
- *  doubling it. Keys are stored upper-cased ($-prefixed for standard keywords).
- *  With `emptyValues`, a doubled delimiter is instead a value left empty (see readKeywords). */
-function parseTextSegment(text: string, emptyValues = false): Record<string, string> {
-  const delim = text[0];
-  const body = text.slice(1);
-  // Split on single delimiter, but a doubled delimiter is a literal delimiter char.
-  const tokens: string[] = [];
-  let cur = "";
-  for (let i = 0; i < body.length; i++) {
-    if (body[i] === delim) {
-      if (body[i + 1] === delim && !emptyValues) {
-        cur += delim;
-        i++;
-      } else {
-        tokens.push(cur);
-        cur = "";
-      }
-    } else {
-      cur += body[i];
-    }
-  }
-  if (cur.length) tokens.push(cur);
-
-  const kw: Record<string, string> = {};
-  for (let i = 0; i + 1 < tokens.length; i += 2) {
-    kw[tokens[i].trim().toUpperCase()] = tokens[i + 1];
-  }
-  return kw;
-}
-
 /**
  * The primary TEXT segment's keywords. FCS 3 forbids an empty value, and a doubled delimiter is a
  * delimiter within a value. Some writers leave a value empty all the same
@@ -186,9 +156,9 @@ function parseTextSegment(text: string, emptyValues = false): Record<string, str
  * the other is the file's.
  */
 function parsePrimaryText(text: string): Record<string, string> {
-  const kw = parseTextSegment(text);
+  const kw = decodeTextSegment(text);
   if (namesItsParameters(kw)) return kw;
-  const withEmptyValues = parseTextSegment(text, true);
+  const withEmptyValues = decodeTextSegment(text, true);
   return namesItsParameters(withEmptyValues) ? withEmptyValues : kw;
 }
 
@@ -231,6 +201,62 @@ function parseSpillover(raw: string | undefined): SpilloverMatrix | null {
   // Channels the file does not have stay in the matrix: the Sample reports them (sample.ts,
   // spilloverOrigin) rather than compensating with a submatrix and saying nothing.
   return parsed;
+}
+
+/**
+ * The bits an integer channel uses: the fewest n with 2^n >= $PnR (FCS 3.1 §3.2.20, $PnB).
+ * Computed from the keyword's digits where it is a whole number, since a $PnR above 2^53 is not
+ * held exactly by the parsed `range`; otherwise as ceil(log2(range)), as before.
+ */
+function rangeBits(text: string | undefined, range: number): number {
+  const digits = (text ?? "").trim();
+  if (/^\d+$/.test(digits)) {
+    const r = BigInt(digits);
+    return r <= 1n ? 0 : (r - 1n).toString(2).length;
+  }
+  return Math.ceil(Math.log2(range));
+}
+
+const TWO_32 = 4294967296;
+
+/**
+ * An unsigned integer word wider than 48 bits, masked to the `used` bits its $PnR covers. A word
+ * of 7 or 8 bytes is read as its low 32 bits and the bits above, each exact in a double, and masked
+ * before they are joined; a wider one through BigInt. A value that a double cannot hold exactly
+ * (above 2^53 with low bits set) refuses the file, naming the channel and the event, rather than
+ * being read rounded.
+ */
+function readWideInteger(view: DataView, off: number, bw: number, littleEndian: boolean, used: number, channel: FcsChannel, event: number): number {
+  const byte = (k: number) => view.getUint8(off + (littleEndian ? k : bw - 1 - k)); // k-th least significant
+  let exact: bigint | null = null;
+  let val: number;
+  if (bw <= 8) {
+    const lo = ((byte(3) * 256 + byte(2)) * 256 + byte(1)) * 256 + byte(0);
+    let hi = 0;
+    for (let k = bw - 1; k >= 4; k--) hi = hi * 256 + byte(k);
+    if (used <= 32) {
+      val = used === 32 ? lo : lo % Math.pow(2, used);
+      hi = 0;
+    } else {
+      if (used < bw * 8) hi %= Math.pow(2, used - 32);
+      val = hi * TWO_32 + lo;
+    }
+    if (hi >= 2 ** 21) exact = (BigInt(hi) << 32n) + BigInt(lo);
+  } else {
+    let w = 0n;
+    for (let k = bw - 1; k >= 0; k--) w = (w << 8n) + BigInt(byte(k));
+    if (used < bw * 8) w %= 1n << BigInt(used);
+    val = Number(w);
+    exact = w;
+  }
+  if (exact !== null && BigInt(val) !== exact) {
+    throw new Error(
+      `$P${channel.index + 1}N=${channel.name} ($P${channel.index + 1}B=${channel.bits}) holds the integer ${exact} at event ` +
+        `${(event + 1).toLocaleString("en-US")}, which a 64-bit floating-point number cannot hold exactly; the file is refused ` +
+        `rather than read with that value rounded to ${BigInt(val)}.`,
+    );
+  }
+  return val;
 }
 
 /** Parse `$PnE` as `f1,f2`. `f1 > 0` marks a channel that was logarithmically amplified
@@ -421,7 +447,7 @@ function readKeywords(bytes: Uint8Array, header: DataSetHeader): Record<string, 
   if (begin > header.base && end > begin && end < bytes.length && outsidePrimary) {
     const supplemental = decodeText(bytes, begin, end + 1);
     if (supplemental[0] === primary[0]) {
-      for (const [key, value] of Object.entries(parseTextSegment(supplemental))) if (!(key in kw)) kw[key] = value;
+      for (const [key, value] of Object.entries(decodeTextSegment(supplemental))) if (!(key in kw)) kw[key] = value;
     }
   }
   return kw;
@@ -767,11 +793,13 @@ function parseDataSet(buffer: ArrayBuffer, base: number): FcsFile {
       // both do. Until 2026-09 GateLab masked only log-amplified channels, so a flag bit kept a
       // linear channel's value 32,768 too high. Modulo, not `&`: JavaScript's bitwise operators
       // are 32-bit signed.
-      const modulus = channels.map((c, idx) => {
-        if (kinds[idx] !== "I" || !(c.range > 0)) return 0;
-        const used = Math.ceil(Math.log2(c.range));
-        return used < c.bits ? Math.pow(2, used) : 0;
-      });
+      //
+      // The bits a channel uses are the fewest n with 2^n >= $PnR (rangeBits). A word wider than
+      // 48 bits does not fit a double, so it is read as two parts and masked before they are
+      // joined (readWideInteger): accumulated whole, a 64-bit word with its top flag bit set lost
+      // its low bits before the mask, and 17 read as 0 (E09).
+      const usedBits = channels.map((c, idx) => (kinds[idx] === "I" && c.range > 0 ? Math.min(rangeBits(get(`$P${c.index + 1}R`), c.range), c.bits) : c.bits));
+      const modulus = channels.map((c, idx) => (usedBits[idx] < c.bits ? Math.pow(2, usedBits[idx]) : 0));
       let off = dataStart;
       for (let e = 0; e < tot; e++) {
         for (let c = 0; c < nCh; c++) {
@@ -788,6 +816,8 @@ function parseDataSet(buffer: ArrayBuffer, base: number): FcsFile {
             val = view.getUint16(off, littleEndian);
           } else if (bw === 1) {
             val = view.getUint8(off);
+          } else if (bw > 6) {
+            val = readWideInteger(view, off, bw, littleEndian, usedBits[c], channels[c], e);
           } else {
             // 24-bit and other byte-aligned widths: accumulate bytes (unsigned).
             // Use *256 (not <<) so 32-bit-plus values don't overflow JS bit ops.
@@ -798,7 +828,7 @@ function parseDataSet(buffer: ArrayBuffer, base: number): FcsFile {
               for (let k = 0; k < bw; k++) val = val * 256 + view.getUint8(off + k);
             }
           }
-          if (modulus[c] > 0) val %= modulus[c];
+          if (modulus[c] > 0 && bw <= 6) val %= modulus[c];
           columns[c][e] = val;
           off += bw;
         }
@@ -808,7 +838,7 @@ function parseDataSet(buffer: ArrayBuffer, base: number): FcsFile {
 
   decodeLogAmplification(channels, columns, tot);
 
-  const spillover = parseSpillover(get("$SPILLOVER") || get("$SPILL") || get("SPILL"));
+  const spillover = parseSpillover(spilloverKeywordOf(kw)?.value);
   const instrument = detectInstrumentType(channels.map((c) => c.name));
 
   return { version, nEvents: tot, channels, keywords: kw, columns, spillover, instrument };

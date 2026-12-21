@@ -8,7 +8,7 @@ import {
   pickPopColorSlot,
   ensurePopColorSlots,
 } from "./populations";
-import type { AssayData } from "./gates";
+import type { AssayData, GateAssayData } from "./gates";
 import type { Gate, Population, PopulationMap } from "./models";
 
 // Population constructor (mirrors factors.test.ts, but exposes gate_refs / gate_logic).
@@ -130,11 +130,17 @@ describe("precomputed gate masks", () => {
       inside: pop("inside", "Inside", "root", [], [{ gate_id: "box", include: true }]),
     };
     const gateMasks = computeGateMasks(gates, data);
-    const cachedOnlyData: AssayData = {
+    // Whether each event was measured on the gate's axes is read from its measured values, which
+    // is no gate geometry: only the gate's own columns must not be read.
+    const cachedOnlyData: GateAssayData = {
       n: 4,
-      column: () => {
-        throw new Error("gate geometry was recomputed");
-      },
+      forGate: () => ({
+        n: 4,
+        column: () => {
+          throw new Error("gate geometry was recomputed");
+        },
+      }),
+      measured: (channel) => data.column(channel),
     };
 
     const { masks } = applyGatingStrategy(gates, pops, "root", cachedOnlyData, gateMasks);
@@ -153,11 +159,17 @@ describe("precomputed gate masks", () => {
       q2: pop("q2", "UR", "root", [], [{ gate_id: "q", include: true, quadrant: 2 }]),
     };
     const gateMasks = computeGateMasks(gates, data);
-    const cachedOnlyData: AssayData = {
+    // Whether each event was measured on the gate's axes is read from its measured values, which
+    // is no gate geometry: only the gate's own columns must not be read.
+    const cachedOnlyData: GateAssayData = {
       n: 4,
-      column: () => {
-        throw new Error("quadrant geometry was recomputed");
-      },
+      forGate: () => ({
+        n: 4,
+        column: () => {
+          throw new Error("quadrant geometry was recomputed");
+        },
+      }),
+      measured: (channel) => data.column(channel),
     };
 
     const { masks } = applyGatingStrategy(gates, pops, "root", cachedOnlyData, gateMasks);

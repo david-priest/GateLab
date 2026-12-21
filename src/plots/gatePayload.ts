@@ -5,8 +5,9 @@
 
 import type { GateSpaceRef, Sample } from "../engine/sample";
 import { axesFromCovariance, ellipseBoundary } from "../engine/ellipse";
-import { isUnbounded, UNBOUNDED, type EllipseGate, type Gate } from "../engine/models";
-import { } from "../engine/gates";
+import { isUnbounded, UNBOUNDED, UNBOUNDED_DRAWN_AT, type EllipseGate, type Gate, type QuadrantGate } from "../engine/models";
+import { getGateMask } from "../engine/gates";
+import type { FitGateResult } from "../engine/fitGate";
 import { gateSpaceBadge } from "../engine/gateSpaceBadge";
 import { spiderOverlayShape, type QuadrantArms } from "../engine/quadrantOverlay";
 import type { GateCount } from "../engine/populations";
@@ -72,9 +73,19 @@ export interface PlotGate {
   /** A spider quadrant's label places, Q1 to Q4, inside each sector, in display coordinates. */
   quadrant_anchors?: [number, number][];
   quadrant_counts?: number[];
-  quadrant_pcts?: number[];
+  quadrant_pcts?: (number | null)[];
   /** Drawn with the plot's axes the other way round, and given in its own orientation (buildPlotGates). */
   flipped?: boolean;
+  /**
+   * On an axis where the gate is held on Gating-ML 2.0's standard flog, the display place of raw 0
+   * ([x, y], null on an axis where it is not). Flog has no value at or below raw 0: an event below
+   * it is in no flog gate, and one at it is at −Infinity. The gate is drawn at or above this place
+   * only: the renderer clips a rectangle or polygon there (a side at or below it, open or not, is
+   * drawn on it; `vertices` and `unbounded` are unchanged, so an edit keeps an open side open), a
+   * polygon's `outline` is cut there, and a straight quadrant's lines stop there, on the dashed box
+   * they span, drawn as a spider quadrant's box is (flogFloors; loadPlots.ts patchFlogFloor).
+   */
+  flog_floor?: [number | null, number | null];
 }
 
 /** The scope a gate count was taken over, when it is not simply the plotted file's own. */
@@ -315,32 +326,286 @@ function displayFloor(sample: Sample, channel: string): number | null {
 }
 
 /**
+ * The display value an axis draws every event above its table at, or null for an axis with no
+ * such ceiling: on a biex axis, the table's last display value (displayFloor's counterpart).
+ */
+function displayCeiling(sample: Sample, channel: string): number | null {
+  const ceiling = sample.rawToDisplay(channel, sample.displayToRaw(channel, Infinity));
+  return Number.isFinite(ceiling) ? ceiling : null;
+}
+
+/**
  * One coordinate of a rectangle side drawn on the plot, in the gate's own space. A side drawn at
  * or below the floor of a biex axis holds, on the plot, every event drawn on the floor: all
  * those below the table. Converted to raw it landed on the table's first raw value and left them
  * out, so in a raw-space gate it is stored with no lower bound, as the FlowJo import stores a
- * biex lower bound at or below the table (flowjoWorkspace.ts, openLowerBoundAtOrBelow).
+ * biex lower bound at or below the table (flowjoWorkspace.ts, openLowerBoundAtOrBelow). A side
+ * drawn at or above the ceiling holds every event drawn there, all those above the table, and is
+ * stored with no upper bound in the same way (converted, it landed on the table's last raw value).
  */
 export function rectangleSideFromDisplay(sample: Sample, gate: GateSpaceRef, channel: string, v: number): number {
   if (sample.gateSpace(gate) === "raw") {
     const floor = displayFloor(sample, channel);
     if (floor !== null && v <= floor) return -UNBOUNDED;
+    const ceiling = displayCeiling(sample, channel);
+    if (ceiling !== null && v >= ceiling) return UNBOUNDED;
   }
   return sample.displayToGate(gate, channel, v);
 }
 
 /**
+ * Whether a coordinate the plot hands back is where the plot drew it, up to rounding: one the
+ * user did not move. The plot does not always hand an unmoved coordinate back exactly. Close gaps
+ * and Extend to edges return every corner through the pixel scale, zx.invert(zx(v)), moved or
+ * not (loadPlots.ts), and a quadrant centre is drawn through raw → display and read back through
+ * display → raw, which does not round-trip exactly on logicle or biex. Either is off by about
+ * 1e-16 of the value, relative. The smallest real move is a pixel, about 2e-3 of the plot's span,
+ * so a coordinate within 1e-9 of where it is drawn (relative to its size, absolute below 1) was
+ * not moved, and a moved one is never mistaken for it.
+ */
+export function unmovedOnPlot(moved: number, drawn: number): boolean {
+  if (!Number.isFinite(moved) || !Number.isFinite(drawn)) return moved === drawn;
+  return Math.abs(moved - drawn) <= 1e-9 * Math.max(1, Math.abs(drawn));
+}
+
+/**
+ * One coordinate of a straight quadrant's centre drawn on the plot, in the gate's own space. A
+ * divider drawn on the floor of a biex axis has every event drawn on the floor on it, and an
+ * event on a divider is drawn on its upper or right side. Converted to raw, the centre landed on
+ * the table's first raw value, and every event below the table was counted below it. In a
+ * raw-space gate it is stored at -UNBOUNDED_DRAWN_AT instead: below every event, so those events
+ * are counted above the divider as drawn; still drawn on the floor, where gateToDisplay clamps
+ * it; and finite, so the workspace saves and exports it as a number (a quadrant has no unbounded
+ * centre). A curly or spider quadrant is held in display space and does not come here.
+ */
+export function quadrantCenterFromDisplay(sample: Sample, gate: GateSpaceRef, channel: string, v: number): number {
+  if (sample.gateSpace(gate) === "raw") {
+    const floor = displayFloor(sample, channel);
+    if (floor !== null && v <= floor) return -UNBOUNDED_DRAWN_AT;
+  }
+  return sample.displayToGate(gate, channel, v);
+}
+
+/**
+ * A quadrant's centre as the plot hands it back after its handle is let go of, in the gate's own
+ * space. The plot sends the centre on mouse-up even when it was clicked and not moved; an axis on
+ * which it is where the plot drew it (unmovedOnPlot) keeps the stored coordinate, and a moved one
+ * is converted: a straight quadrant's through quadrantCenterFromDisplay, a curly or spider
+ * quadrant's (held in display space) through displayToGate. Converting an unmoved centre through
+ * the display moved it by a rounding error, and events on its divider changed quadrant.
+ */
+export function quadrantCenterFromPlot(sample: Sample, gate: QuadrantGate, center: [number, number]): [number, number] {
+  const straight = !gate.curl && !gate.arms;
+  const back = (channel: string, k: 0 | 1): number => {
+    if (unmovedOnPlot(center[k], sample.gateToDisplay(gate, channel, gate.center[k]))) return gate.center[k];
+    return straight
+      ? quadrantCenterFromDisplay(sample, gate, channel, center[k])
+      : sample.displayToGate(gate, channel, center[k]);
+  };
+  return [back(gate.x_channel, 0), back(gate.y_channel, 1)];
+}
+
+// --- the slab under a raw polygon's outline on a biex floor or ceiling ------------------------
+//
+// A biex axis draws every event below its table on the table's floor, and every event above it
+// on its ceiling. A raw-space polygon vertex drawn there is stored at the table's first (last)
+// raw value, so the events beyond the table, drawn on the polygon's edge along the floor, were
+// counted outside it (GATE-1 for polygons). A polygon vertex cannot be unbounded, as a
+// rectangle's side can: gateMaskPolygon squares edge lengths. So under each edge whose two ends
+// lie on a floor the stored polygon carries a slab, two vertices straight down from them to
+// -UNBOUNDED_DRAWN_AT (up to +UNBOUNDED_DRAWN_AT at a ceiling; left and right on the x axis): for
+// an edge A→B on the y floor, A, (A.x, -1e12), (B.x, -1e12), B. A vertex on a floor of both axes
+// (a corner of the plot, where every event beyond both tables is drawn) carries a loop out round
+// that quadrant and back to itself: V, (V.x, far y), (far x, far y), (far x, V.y), V. The slab is
+// drawn as a strip of no height on the floor, where gateToDisplay clamps it, so the outline on the
+// plot does not change; it holds exactly the events drawn on that stretch of floor. Its vertices
+// are not the user's: the plot is given the outline without them, as handles (polygonSlabParts),
+// and the slab is rebuilt from that outline after an edit (polygonWithSlab).
+
+/** What the slab helpers read of the events' file: a Sample, or the pooled file Refine reads. */
+export type SlabSample = Pick<Sample, "gateToDisplay" | "displayToGate" | "gateSpace">;
+type SlabGate = GateSpaceRef & { x_channel: string; y_channel: string };
+type Pt = [number, number];
+
+/** A slab vertex's far coordinate: UNBOUNDED_DRAWN_AT, or that value rounded to float32. */
+export function isSlabCoordinate(v: number): boolean {
+  const a = Math.abs(v);
+  return a === UNBOUNDED_DRAWN_AT || a === Math.fround(UNBOUNDED_DRAWN_AT);
+}
+
+const isSlabVertex = (v: Pt): boolean => isSlabCoordinate(v[0]) || isSlabCoordinate(v[1]);
+
+/**
+ * A stored polygon split into the outline the user drew, its handles, and the slab vertices that
+ * follow each outline vertex (`after[i]`, up to the next outline vertex; empty for a polygon with
+ * no slab). A vertex with a slab coordinate is a slab vertex; so is a return to the outline
+ * vertex a corner's loop starts from (a vertex equal to the last outline vertex, with slab
+ * vertices between them). Concatenating each outline vertex with its `after` gives the stored
+ * polygon back, from its first outline vertex on.
+ */
+export function polygonSlabParts(vertices: readonly Pt[]): { outline: Pt[]; after: Pt[][] } {
+  const outline: Pt[] = [];
+  const after: Pt[][] = [];
+  const lead: Pt[] = [];
+  let slabSince = false;
+  for (const v of vertices) {
+    if (isSlabVertex(v)) {
+      (after.length ? after[after.length - 1] : lead).push(v);
+      slabSince = true;
+      continue;
+    }
+    const last = outline[outline.length - 1];
+    if (last && slabSince && v[0] === last[0] && v[1] === last[1]) {
+      after[after.length - 1].push(v);
+      slabSince = false;
+      continue;
+    }
+    outline.push(v);
+    after.push([]);
+    slabSince = false;
+  }
+  // Slab vertices stored before the first outline vertex close the ring: they follow the last.
+  if (lead.length && after.length) after[after.length - 1].push(...lead);
+  return { outline, after };
+}
+
+/**
+ * Where an axis's table ends, in a raw-space gate's values, with the display values it draws
+ * them at; null for an axis with no such end (any axis but biex) or a gate not in raw space.
+ */
+function tableEnds(sample: SlabSample, gate: SlabGate, channel: string): { lo: number; hi: number; dLo: number; dHi: number; tol: number } | null {
+  if (sample.gateSpace(gate) !== "raw") return null;
+  const lo = sample.displayToGate(gate, channel, -Infinity);
+  const hi = sample.displayToGate(gate, channel, Infinity);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || !(hi > lo)) return null;
+  const dLo = sample.gateToDisplay(gate, channel, lo);
+  const dHi = sample.gateToDisplay(gate, channel, hi);
+  if (!Number.isFinite(dLo) || !Number.isFinite(dHi) || !(dHi > dLo)) return null;
+  // A vertex stored at the table's end rounded to float32 is drawn on it, within far less than a
+  // pixel of the axis: 1e-6 of the table's display span.
+  return { lo, hi, dLo, dHi, tol: 1e-6 * (dHi - dLo) };
+}
+
+/**
+ * The stored polygon for an outline (its handles, in the gate's own space) with its slab: under
+ * each edge lying on a biex floor or ceiling, and round each vertex on a corner, as described
+ * above. `keep[i]`, when given, is the slab to keep after outline vertex i as it is (an edge
+ * whose two ends a click or an edit left where they were); every other edge's slab is built from
+ * where its ends are drawn now. A polygon not in raw space, or on axes with no biex table, is
+ * the outline itself.
+ */
+export function polygonWithSlab(sample: SlabSample, gate: SlabGate, outline: readonly Pt[], keep: readonly (readonly Pt[] | null | undefined)[] = []): Pt[] {
+  const n = outline.length;
+  const ends = [tableEnds(sample, gate, gate.x_channel), tableEnds(sample, gate, gate.y_channel)] as const;
+  const channels = [gate.x_channel, gate.y_channel];
+  const on = (v: Pt, k: 0 | 1, side: "lo" | "hi"): boolean => {
+    const e = ends[k];
+    if (!e) return false;
+    const d = sample.gateToDisplay(gate, channels[k], v[k]);
+    return side === "lo" ? d <= e.dLo + e.tol : d >= e.dHi - e.tol;
+  };
+  const far = (side: "lo" | "hi") => (side === "lo" ? -UNBOUNDED_DRAWN_AT : UNBOUNDED_DRAWN_AT);
+  const sideOf = (v: number) => (v < 0 ? "lo" : "hi");
+  // A corner's loop once: two loops round one quadrant cancel under even-odd.
+  const looped = new Set<string>();
+  keep.forEach((kept) => kept?.forEach((p) => {
+    if (isSlabCoordinate(p[0]) && isSlabCoordinate(p[1])) looped.add(`${sideOf(p[0])}${sideOf(p[1])}`);
+  }));
+  const out: Pt[] = [];
+  for (let i = 0; i < n; i++) {
+    const v = outline[i];
+    const w = outline[(i + 1) % n];
+    out.push([v[0], v[1]]);
+    const kept = keep[i];
+    if (kept) {
+      for (const p of kept) out.push([p[0], p[1]]);
+      continue;
+    }
+    if (n < 3 || (!ends[0] && !ends[1])) continue;
+    for (const sx of ["lo", "hi"] as const) {
+      for (const sy of ["lo", "hi"] as const) {
+        if (!on(v, 0, sx) || !on(v, 1, sy) || looped.has(sx + sy)) continue;
+        looped.add(sx + sy);
+        out.push([v[0], far(sy)], [far(sx), far(sy)], [far(sx), v[1]], [v[0], v[1]]);
+      }
+    }
+    for (const k of [0, 1] as const) {
+      const o = (1 - k) as 0 | 1;
+      for (const side of ["lo", "hi"] as const) {
+        if (!on(v, k, side) || !on(w, k, side) || v[o] === w[o]) continue;
+        out.push(k === 1 ? [v[0], far(side)] : [far(side), v[1]], k === 1 ? [w[0], far(side)] : [far(side), w[1]]);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * A polygon's stored vertices with outline vertex `index` deleted: the edge that replaces its two
+ * gets its slab from where it is drawn; every other edge keeps its own.
+ */
+export function polygonWithoutVertex(sample: SlabSample, gate: SlabGate & { vertices: Pt[] }, index: number): Pt[] {
+  const { outline, after } = polygonSlabParts(gate.vertices);
+  const n = outline.length;
+  const keep = after.map((a, i) => (i === index || i === (index + n - 1) % n ? null : a));
+  return polygonWithSlab(sample, gate, outline.filter((_, i) => i !== index), keep.filter((_, i) => i !== index));
+}
+
+/**
+ * A polygon's stored vertices with a vertex added on the outline edge from outline vertex `edge`
+ * to the next, at `point` in the gate's own space: the two edges it makes get their slab from
+ * where they are drawn; every other edge keeps its own.
+ */
+export function polygonWithVertexAdded(sample: SlabSample, gate: SlabGate & { vertices: Pt[] }, edge: number, point: Pt): Pt[] {
+  const { outline, after } = polygonSlabParts(gate.vertices);
+  const nextOutline = [...outline.slice(0, edge + 1), point, ...outline.slice(edge + 1)];
+  const keep: (Pt[] | null)[] = [...after.slice(0, edge), null, null, ...after.slice(edge + 1)];
+  return polygonWithSlab(sample, gate, nextOutline, keep);
+}
+
+/**
+ * A new raw-space polygon from the vertices drawn on the plot (display units), with its slab: every
+ * vertex is drawn now. GateModals stores a drawn polygon through this.
+ */
+export function polygonFromDisplay(sample: SlabSample, gate: SlabGate, drawn: readonly Pt[]): Pt[] {
+  const outline = drawn.map(([x, y]) => [sample.displayToGate(gate, gate.x_channel, x), sample.displayToGate(gate, gate.y_channel, y)] as Pt);
+  return polygonWithSlab(sample, gate, outline);
+}
+
+/**
+ * A Fit gate result (engine/fitGate.ts) with the slab its fitted outline needs, and the events it
+ * then holds. The fit places a polygon's boundary in display units, past the floor where events
+ * pile on it, and its vertices there come back at the table's first raw value: with no slab the
+ * events drawn on the floor fell outside the fitted gate. The fit reads the gate's outline, not
+ * its slab, and a gate with no table on its axes comes back as fitted.
+ */
+export function fitWithSlab(sample: Sample, result: FitGateResult | null, populationMask: Uint8Array | null): FitGateResult | null {
+  if (!result || result.gate.gate_type !== "polygon") return result;
+  const fitted = result.gate;
+  const vertices = polygonWithSlab(sample, fitted, polygonSlabParts(fitted.vertices).outline);
+  if (vertices.length === fitted.vertices.length) return result;
+  const gate = { ...fitted, vertices };
+  const mask = getGateMask(gate, sample.gatingDataFor(gate));
+  let held = 0;
+  for (let i = 0; i < mask.length; i++) if (mask[i] && (!populationMask || populationMask[i])) held++;
+  return { ...result, gate, held };
+}
+
+/**
  * A polygon's or rectangle's vertices as the plot hands them back after a drag or a click, in
- * the gate's own space. A coordinate the plot hands back where it drew it was not moved, and
- * keeps the gate's stored value: converted through the display it would land where the display
+ * the gate's own space. A coordinate the plot hands back where it drew it, up to rounding
+ * (unmovedOnPlot), was not moved, and keeps the gate's stored value: converted through the display it would land where the display
  * can take it, and an edge beyond a biex table's floor moved up onto the floor on a plain click.
  * A moved coordinate is converted (a rectangle's by rectangleSideFromDisplay), and an open side
  * stays open (keepOpenSides). The plot draws a rectangle as its box, corners in the order
- * buildPlotGates gives them, and a polygon as its vertices in their order.
+ * buildPlotGates gives them, and a polygon as its outline vertices in their order, without its
+ * slab (polygonSlabParts): an edge with neither end moved keeps its slab as stored, every other
+ * edge gets the slab of where it is now drawn, and a click that moves nothing changes nothing.
  */
 export function gateVerticesFromPlot(sample: Sample, gate: Gate, edited: [number, number][]): [number, number][] {
   if (gate.gate_type !== "polygon" && gate.gate_type !== "rectangle") return edited;
-  let stored: [number, number][] = gate.vertices;
+  const parts = gate.gate_type === "polygon" ? polygonSlabParts(gate.vertices) : null;
+  let stored: [number, number][] = parts ? parts.outline : gate.vertices;
   if (gate.gate_type === "rectangle") {
     const xs = gate.vertices.map((v) => v[0]);
     const ys = gate.vertices.map((v) => v[1]);
@@ -349,12 +614,18 @@ export function gateVerticesFromPlot(sample: Sample, gate: Gate, edited: [number
   }
   const sameShape = stored.length === edited.length;
   const back = (channel: string, i: number, k: 0 | 1, moved: number): number => {
-    if (sameShape && moved === sample.gateToDisplay(gate, channel, stored[i][k])) return stored[i][k];
+    if (sameShape && unmovedOnPlot(moved, sample.gateToDisplay(gate, channel, stored[i][k]))) return stored[i][k];
     return gate.gate_type === "rectangle"
       ? rectangleSideFromDisplay(sample, gate, channel, moved)
       : sample.displayToGate(gate, channel, moved);
   };
   const converted = edited.map(([x, y], i) => [back(gate.x_channel, i, 0, x), back(gate.y_channel, i, 1, y)] as [number, number]);
+  if (parts) {
+    const moved = converted.map((v, i) => !sameShape || v[0] !== stored[i][0] || v[1] !== stored[i][1]);
+    if (!moved.some(Boolean)) return gate.vertices;
+    const n = converted.length;
+    return polygonWithSlab(sample, gate, converted, parts.after.map((a, i) => (sameShape && !moved[i] && !moved[(i + 1) % n] ? a : null)));
+  }
   return keepOpenSides(sample, gate, converted);
 }
 
@@ -385,6 +656,54 @@ export function ellipseMeanFromPlot(sample: Sample, gate: EllipseGate, edited: [
     return sample.displayToGate(gate, channel, sample.gateToDisplay(gate, channel, gate.mean[k]) + d);
   };
   return [moved(0, gate.x_channel), moved(1, gate.y_channel)];
+}
+
+/**
+ * The display place of raw 0 on each axis where the gate is held on Gating-ML 2.0's standard flog
+ * (PlotGate.flog_floor), or null when it is on neither axis. The count follows the standard (biex.ts
+ * flogTransform: −Infinity at 0, NaN below; gates.ts), as FlowKit and flowCore do; this is where
+ * the drawing stops so that it shows the same events.
+ */
+function flogFloors(sample: Sample, gate: Gate, xChannel: string, yChannel: string): [number | null, number | null] | null {
+  if (sample.gateSpace(gate) === "raw") return null;
+  const floor = (ch: string): number | null => {
+    const spec = gate.transforms?.[ch];
+    if (!spec || spec.kind !== "flog" || !spec.standard) return null;
+    const d0 = sample.rawToDisplay(ch, 0);
+    return Number.isFinite(d0) ? d0 : null;
+  };
+  const f: [number | null, number | null] = [floor(xChannel), floor(yChannel)];
+  return f[0] === null && f[1] === null ? null : f;
+}
+
+/**
+ * A ring cut to the half-planes at or above each floor (Sutherland-Hodgman, one pass per axis with
+ * a floor). Returns the ring itself when every point is finite and none lies below a floor. A point
+ * that is not finite (an edge to a vertex at flog −Infinity interpolates to NaN) cannot be drawn
+ * and is left out.
+ */
+function clipRingAtFloors(ring: [number, number][], floors: [number | null, number | null]): [number, number][] {
+  let out = ring.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
+    ? ring
+    : ring.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  for (const k of [0, 1] as const) {
+    const f = floors[k];
+    if (f === null || !out.some((p) => p[k] < f)) continue;
+    const next: [number, number][] = [];
+    for (let i = 0; i < out.length; i++) {
+      const a = out[i], b = out[(i + 1) % out.length];
+      const aIn = a[k] >= f, bIn = b[k] >= f;
+      if (aIn) next.push(a);
+      if (aIn !== bIn) {
+        const t = (f - a[k]) / (b[k] - a[k]);
+        const p: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        p[k] = f;
+        next.push(p);
+      }
+    }
+    out = next;
+  }
+  return out;
 }
 
 /**
@@ -437,6 +756,7 @@ export function plotGatesInPlotOrientation(gates: readonly PlotGate[]): PlotGate
       ...(gate.vertices ? { vertices: swapAll(gate.vertices) } : {}),
       ...(gate.outline ? { outline: swapAll(gate.outline) } : {}),
       ...(gate.unbounded ? { unbounded: { x: gate.unbounded.y, y: gate.unbounded.x } } : {}),
+      ...(gate.flog_floor ? { flog_floor: [gate.flog_floor[1], gate.flog_floor[0]] as [number | null, number | null] } : {}),
       ...(gate.center ? { center: swap(gate.center) } : {}),
       ...(gate.arms
         ? { arms: Object.fromEntries(Object.entries(gate.arms).map(([key, value]) => [key, Array.isArray(value) ? swapAll(value as [number, number][]) : value])) as PlotGate["arms"] }
@@ -487,6 +807,7 @@ function buildOrientedPlotGates(
     // Two-letter space badge, drawn under the label. Null on CyTOF, where it would read the
     // same on every gate forever.
     const badge = gateSpaceBadge(sample, gate);
+    const floors = flogFloors(sample, gate, xChannel, yChannel);
     const common = {
       gate_id: gid,
       x_channel: xChannel,
@@ -498,6 +819,7 @@ function buildOrientedPlotGates(
       ...(countScope
         ? { percent_scope: countScope.text, percent_scope_hint: countScope.hint }
         : {}),
+      ...(floors ? { flog_floor: floors } : {}),
     };
 
     if (gate.gate_type === "quadrant") {
@@ -600,7 +922,10 @@ function buildOrientedPlotGates(
           const sides = k === 0 ? unbounded.x : unbounded.y;
           if (!frame) return v;
           const ends = displayVerts.map((p) => p[k]);
-          if (sides[0] && v === Math.min(...ends)) return frame[0];
+          // An open lower side on a standard flog axis is drawn from raw 0 (flog_floor), which
+          // may lie inside the range.
+          const f = floors?.[k] ?? null;
+          if (sides[0] && v === Math.min(...ends)) return f !== null ? Math.max(frame[0], f) : frame[0];
           if (sides[1] && v === Math.max(...ends)) return frame[1];
           return v;
         };
@@ -679,12 +1004,21 @@ function buildOrientedPlotGates(
         percent_of_parent: counts?.percent_of_parent ?? null,
       });
     } else {
-      const displayVerts = gate.vertices.map(toDisplay);
+      // A raw polygon's slab (polygonWithSlab) is not the user's: its handles are the outline's
+      // vertices only, and the slab is drawn as part of the outline, a strip of no height on a
+      // biex floor (or reaching past the plot on an axis with no table, where it holds events).
+      const parts = gate.gate_type === "polygon" && sample.gateSpace(gate) === "raw" ? polygonSlabParts(gate.vertices) : null;
+      const slabbed = !!parts && parts.outline.length !== gate.vertices.length;
+      const displayVerts = (slabbed ? parts!.outline : gate.vertices).map(toDisplay);
+      const outline = polygonOutline(gate.vertices, toDisplay, displayVerts) ?? (slabbed ? gate.vertices.map(toDisplay) : undefined);
+      // On a standard flog axis the outline is cut at raw 0 (the renderer clips the drawn polygon
+      // there too); `vertices` stays the editable set.
+      const cut = floors ? clipRingAtFloors(outline ?? displayVerts, floors) : undefined;
       out.push({
         ...common,
         gate_type: gate.gate_type,
         vertices: displayVerts,
-        outline: polygonOutline(gate.vertices, toDisplay, displayVerts),
+        outline: cut && cut !== (outline ?? displayVerts) ? cut : outline,
         label_offset: usableLabelOffset(gate.label_offset, displayVerts, labelFrames)
           ?? displayLabelOffset(displayVerts),
         percent_of_parent: counts?.percent_of_parent ?? null,

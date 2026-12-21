@@ -24,12 +24,13 @@ import { findDisplayPlanes, learnBarcodeTemplate, BARCODE_BELOW_ZERO, BARCODE_ST
 import { getGateMask } from "../engine/gates";
 import { isUnbounded, type Gate, type PolyRectGate, type PopulationMap, type Vertex } from "../engine/models";
 import type { Sample } from "../engine/sample";
+import { polygonSlabParts, polygonWithSlab } from "../plots/gatePayload";
 
 /**
  * What the refinement reads of the events: one file (a Sample), or several pooled into one run of
  * events (pooledSample), whose `segments` say where each file's events start.
  */
-export type RefineSample = Pick<Sample, "index" | "displayColumn" | "gatingDataFor" | "gateToDisplay" | "displayToGate"> & {
+export type RefineSample = Pick<Sample, "index" | "displayColumn" | "gatingDataFor" | "gateToDisplay" | "displayToGate" | "gateSpace"> & {
   segments?: readonly number[];
 };
 
@@ -74,6 +75,7 @@ export function pooledSample(samples: readonly Sample[]): RefineSample {
     }),
     gateToDisplay: (gate, channel, v) => first.gateToDisplay(gate, channel, v),
     displayToGate: (gate, channel, v) => first.displayToGate(gate, channel, v),
+    gateSpace: (gate) => first.gateSpace(gate),
   };
 }
 
@@ -1005,7 +1007,8 @@ function polygonShape(gate: PolyRectGate, sample: RefineSample, flip: boolean, p
         const [dx, dy] = flip ? [py, px] : [px, py];
         return [sample.displayToGate(gate, gate.x_channel, dx), sample.displayToGate(gate, gate.y_channel, dy)] as Vertex;
       });
-      return vertices.every((v) => Number.isFinite(v[0]) && Number.isFinite(v[1])) ? { ...gate, vertices } : null;
+      // The shape is the gate's outline; a raw polygon's slab is rebuilt under where it now lies.
+      return vertices.every((v) => Number.isFinite(v[0]) && Number.isFinite(v[1])) ? { ...gate, vertices: polygonWithSlab(sample, gate, vertices) } : null;
     },
   };
 }
@@ -1093,8 +1096,10 @@ function rectangleShape(gate: PolyRectGate, sample: RefineSample, flip: boolean,
 /** The gate as a shape on its plane, or null for a gate the search does not move. */
 function shapeOf(gate: Gate, sample: RefineSample, flip: boolean, frame: Pick<CountImage, "x0" | "y0" | "cellX" | "cellY" | "nx" | "ny">): Shape | null {
   if (gate.gate_type === "polygon") {
-    if (gate.vertices.length < 3) return null;
-    const points = gate.vertices.map(([x, y]) => {
+    // A raw polygon's slab is not part of its shape (gatePayload.ts, polygonWithSlab).
+    const outline = polygonSlabParts(gate.vertices).outline;
+    if (outline.length < 3) return null;
+    const points = outline.map(([x, y]) => {
       const dx = sample.gateToDisplay(gate, gate.x_channel, x), dy = sample.gateToDisplay(gate, gate.y_channel, y);
       return (flip ? [dy, dx] : [dx, dy]) as Vertex;
     });

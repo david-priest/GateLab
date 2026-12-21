@@ -738,7 +738,7 @@ function rawCoordinates(sample: Sample, g: Gate, channel: string): number[] {
     for (const pt of points) {
       if (isUnbounded(pt[k])) continue;
       const raw = sample.gateToRaw(g, channel, pt[k]);
-      if (Number.isFinite(raw) && !isOpenBound(raw)) out.push(raw);
+      if (Number.isFinite(raw) && !leftOffAxis(raw)) out.push(raw);
     }
   }
   return out;
@@ -1236,12 +1236,27 @@ function polygonXml(
 }
 
 /**
- * A bound a gate holds as no bound: the importer's ±1e9 for one a file leaves out (gatingml.ts, until
- * 2026-09), or a coordinate at or beyond the largest double, as the Gating-ML hardening branch holds
- * one. rectangleForFlowJo never moves such a bound for FlowJo's rule.
+ * A bound a gate holds as no bound: a coordinate at or beyond the largest double, as the importer
+ * holds one a file leaves out. rectangleForFlowJo never moves such a bound for FlowJo's rule.
  */
 function isOpenBound(v: number): boolean {
-  return !(Math.abs(v) < Number.MAX_VALUE) || Math.abs(v) === 1e9;
+  // Only a coordinate at or beyond the largest double, as gateMaskRectangle reads one (UNBOUNDED):
+  // a bound of exactly ±1e9 is counted as a bound, so it is written as one (E15). The importer's
+  // old ±1e9 for a bound a Gating-ML file left out was counted as a bound too.
+  return !(Math.abs(v) < Number.MAX_VALUE);
+}
+
+/**
+ * A coordinate the axis a parameter is declared on need not reach: an open bound, or one of exactly
+ * ±1e9, the importer's old marker for a bound a file left out. Since E15 such a bound is counted and
+ * written as a bound (isOpenBound), but it lies beyond every event of a file read in float32 range
+ * below it, and FlowJo, moving an event beyond the declared axis onto its edge, holds the same
+ * events whether the axis reaches it or not. Reaching it declared a biex topped at 1e9 and made
+ * other gates on the parameter look misread at the floor (interoperability sweep, random-0040 and
+ * random-0057 on integrate/2026-12-20: FlowKit read the export's alpha4beta7 306 events off).
+ */
+function leftOffAxis(v: number): boolean {
+  return isOpenBound(v) || Math.abs(v) === 1e9;
 }
 
 /**
@@ -1973,7 +1988,7 @@ function rectangleXml(
  * It gives GateLab back its rectangle exactly: the bounds above are raw values that come back into
  * a float32 display column, where an event on the edge can land on either side of them.
  *
- * A bound held as no bound (isOpenBound, the importer's ±1e9 included) is never moved or taken
+ * A bound held as no bound (isOpenBound: at or beyond the largest double) is never moved or taken
  * through the axis's inverse: rectangleXml leaves it out. FlowJo's own rectangle, imported by
  * FlowJo's rule (raw, closed, with PolyRectGate.flowjo_axes or flowjo_bounds), goes back as FlowJo
  * saved it: every bound with every digit, no record, and a bound the rule opened as FlowJo's own
@@ -2900,9 +2915,22 @@ function emitPopulation(
   const pop = ctx.populations[popId];
   if (!pop) return [];
   const refs = pop.gate_refs.filter((r) => ctx.gates[r.gate_id]);
+  const missing = pop.gate_refs.filter((r) => !ctx.gates[r.gate_id]).map((r) => r.gate_id);
   if (!refs.length) {
-    ctx.warnings.push(`"${pop.name}" has no gate; it and the populations beneath it were left out.`);
+    const message = `"${pop.name}" has no gate; it and the populations beneath it were left out.`;
+    // A reference to a gate the tree does not hold: a named refusal (pattern 1). A population
+    // with no reference at all is said only, as before.
+    if (missing.length) refuse(ctx, { gate_id: missing[0], name: missing[0] }, "no-gate", message);
+    else ctx.warnings.push(message);
     return [];
+  }
+  if (missing.length) {
+    // GateLab counts the population from the gates the tree holds, dropping the reference to one
+    // it does not (populations.ts applyGatingStrategy); it is written the same way, and said.
+    ctx.warnings.push(
+      `"${pop.name}" refers to ${missing.length === 1 ? "a gate" : `${missing.length} gates`} the gating does not hold (${missing.join(", ")}); ` +
+        `it is written from its other ${refs.length === 1 ? "gate" : `${refs.length} gates`}, as GateLab counts it.`,
+    );
   }
   const mask = ctx.masks?.[popId] ?? null;
   const name = names.get(popId) ?? flowJoName(ctx.populations, popId);
@@ -3147,7 +3175,7 @@ function sampleBlock(entry: FlowJoExportSample, sampleId: number, opts: FlowJoEx
     if (!Number.isFinite(v)) return;
     const cur = gateMins.get(ch);
     if (cur === undefined || v < cur) gateMins.set(ch, v);
-    if (isOpenBound(v)) return;
+    if (leftOffAxis(v)) return;
     const list = gateValues.get(ch);
     if (list) list.push(v);
     else gateValues.set(ch, [v]);

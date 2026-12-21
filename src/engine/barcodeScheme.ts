@@ -25,6 +25,7 @@ import {
 } from "./models";
 import { isDnaChannel, legacyMassLabel, legacyMassToken, massLabel, massToken, planeLabel, tokenMatchesChannel, type MassToken } from "./barcodeMass";
 import { punctuationInsensitive } from "./channelMatch";
+import { quote, takeQuoted, withoutPadding } from "./codecs/delimitedText";
 import { DEFAULT_BARCODE_TEMPLATE } from "./barcodeTemplate";
 import { gateCorners, resolveGateSpace, toAsinhUnits, type GateSpaceContext, type ResolvedGateSpace } from "./gateSpace";
 import {
@@ -285,20 +286,92 @@ function parseGateDeclaration(text: string, line: number): GateDeclaration | str
   return { name, gate_type, x: channels[0], y: channels[1], ...scale, vertices, xFull: ax === "full", yFull: ay === "full", bounds, line };
 }
 
+/**
+ * A population or parent name as a "# population:" or "# samples under:" line writes it: as it is
+ * where it reads back as itself, in double quotes (each quote doubled) where it holds "<", "=",
+ * the word "under", a quote at its start, or ends in a delimiter a spreadsheet's padding would be
+ * taken for; null where no line can carry it (a line break). The reader takes a quoted name
+ * (quotedPopulationHead); a name that needs no quotes is written as every earlier build wrote it.
+ */
+export function hierarchyNameText(name: string): string | null {
+  if (/[\r\n]/.test(name)) return null;
+  return /[=<]|\bunder\b/i.test(name) || /^\s*"/.test(name) || /[,;\t]\s*$/.test(name) ? quote(name) : name;
+}
+
+const POPULATION_LINE_FORM = '"# population: Name = gate, gate, …" or "# population: Name < Parent = gate, …"';
+
+/**
+ * The name, parent and gate list of a population line whose name, or whose parent, is quoted
+ * (hierarchyNameText); null when neither is, and the line is read as before. A quoted name ends at
+ * its closing quote, so it may hold "<", "=" and "under".
+ */
+function quotedPopulationHead(body: string, line: number): { name: string; parent: string | null; gates: string } | string | null {
+  const unclosed = `Line ${line}: a quoted name on this population line has no closing quote (got "${body}").`;
+  let name: string;
+  let after: string;
+  const quotedName = takeQuoted(body);
+  if (quotedName) {
+    name = quotedName.value;
+    after = quotedName.rest;
+  } else {
+    if (body.startsWith('"')) return unclosed;
+    // A bare name: it ends where the reader has always ended it, at the first "<" or "under"
+    // before the first "=". Only a quoted parent after it takes this path.
+    const eq = body.indexOf("=");
+    const head = eq < 0 ? body : body.slice(0, eq);
+    const sep = /^(.+?)\s*(?:<|\bunder\b)\s*/i.exec(head);
+    if (!sep || head[sep[0].length] !== '"') return null;
+    name = sep[1].trim();
+    after = body.slice(sep[1].length);
+  }
+  let rest = after.trimStart();
+  let parent: string | null = null;
+  const separator = /^(?:<|under\b)\s*/i.exec(rest);
+  if (separator) {
+    rest = rest.slice(separator[0].length);
+    const quotedParent = takeQuoted(rest);
+    if (quotedParent) {
+      parent = quotedParent.value;
+      rest = quotedParent.rest.trimStart();
+    } else {
+      if (rest.startsWith('"')) return unclosed;
+      const eq = rest.indexOf("=");
+      if (eq < 0) return `Line ${line}: a population line reads ${POPULATION_LINE_FORM} (got "${body}").`;
+      parent = rest.slice(0, eq).trim();
+      rest = rest.slice(eq);
+    }
+    if (!parent) return `Line ${line}: population "${name}" names no parent after "<".`;
+  }
+  const gates = /^=\s*(.*)$/.exec(rest);
+  if (!gates) return `Line ${line}: a population line reads ${POPULATION_LINE_FORM} (got "${body}").`;
+  return { name, parent, gates: gates[1] };
+}
+
 /** Parse one "# population: Cells = A, B, C" or "# population: B cells < Live = CD19+, not CD3+" line. */
 function parsePopulationDeclaration(text: string, line: number): PopulationDeclaration | string {
   const body = text.replace(/^#\s*(?:population|qc|parent)\s*:\s*/i, "").trim();
-  const m = /^([^=]+?)\s*=\s*(.*)$/.exec(body);
-  if (!m) return `Line ${line}: a population line reads "# population: Name = gate, gate, …" or "# population: Name < Parent = gate, …" (got "${body}").`;
-  const head = m[1].trim();
-  const pm = /^(.+?)\s*(?:<|\bunder\b)\s*(.+)$/i.exec(head);
-  const name = (pm ? pm[1] : head).trim();
-  const parent = pm ? pm[2].trim() : null;
-  if (!name) return `Line ${line}: the population has no name.`;
-  if (pm && !parent) return `Line ${line}: population "${name}" names no parent after "<".`;
+  const quoted = quotedPopulationHead(body, line);
+  if (typeof quoted === "string") return quoted;
+  let name: string;
+  let parent: string | null;
+  let gateList: string;
+  if (quoted) {
+    ({ name, parent, gates: gateList } = quoted);
+    if (!name) return `Line ${line}: the population has no name.`;
+  } else {
+    const m = /^([^=]+?)\s*=\s*(.*)$/.exec(body);
+    if (!m) return `Line ${line}: a population line reads ${POPULATION_LINE_FORM} (got "${body}").`;
+    const head = m[1].trim();
+    const pm = /^(.+?)\s*(?:<|\bunder\b)\s*(.+)$/i.exec(head);
+    name = (pm ? pm[1] : head).trim();
+    parent = pm ? pm[2].trim() : null;
+    if (!name) return `Line ${line}: the population has no name.`;
+    if (pm && !parent) return `Line ${line}: population "${name}" names no parent after "<".`;
+    gateList = m[2];
+  }
   const gates: string[] = [];
   const excluded: string[] = [];
-  for (const token of m[2].split(/\s*[,;&]\s*|\s+and\s+/i).map((g) => g.trim()).filter(Boolean)) {
+  for (const token of gateList.split(/\s*[,;&]\s*|\s+and\s+/i).map((g) => g.trim()).filter(Boolean)) {
     const neg = /^(?:not\s+|!\s*)(.+)$/i.exec(token);
     const gate = (neg ? neg[1] : token).trim();
     if (!gate) continue;
@@ -309,9 +382,13 @@ function parsePopulationDeclaration(text: string, line: number): PopulationDecla
   return { name, parent, gates, excluded, line };
 }
 
-/** A comment line as Excel may have written it: wrapped in quotes with inner quotes doubled. */
+/**
+ * A comment line as Excel may have written it: wrapped in quotes with inner quotes doubled, and
+ * padded with trailing delimiters to the table's width ("# gate: … | y 3..4,,,"), which are not
+ * part of the line: a rectangle's last range was refused with them, and its populations lost.
+ */
 function unquoteComment(raw: string): string {
-  const t = raw.trim();
+  const t = withoutPadding(raw.trim());
   if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) return t.slice(1, -1).replace(/""/g, '"').trim();
   return t;
 }
@@ -326,7 +403,10 @@ export function parseBarcodeTable(text: string): BarcodeTable {
   const readComment = (raw: string, line: number): void => {
     const t = unquoteComment(raw);
     if (/^#\s*samples?\s+under\s*:/i.test(t)) {
-      const name = t.replace(/^#\s*samples?\s+under\s*:\s*/i, "").trim();
+      const written = t.replace(/^#\s*samples?\s+under\s*:\s*/i, "").trim();
+      // Quoted as a "# population:" line quotes the name (hierarchyNameText).
+      const quoted = takeQuoted(written);
+      const name = quoted && !quoted.rest.trim() ? quoted.value : written;
       if (!name) problems.push(`Line ${line}: "# samples under:" names no population.`);
       else samplesUnder = name;
     } else if (/^#\s*planes?\s*:/i.test(t)) {
@@ -1613,7 +1693,7 @@ export function exportBarcodeScheme(
   };
   const qcLines = learned.template.qc.flatMap((pop) => pop.gates.map(gateLine));
   const populationLines = learned.template.qc.map((pop) => populationLine(pop));
-  const samplesUnderLine = learned.template.qc.length ? [`# samples under: ${learned.template.qc[learned.template.qc.length - 1].name}`] : [];
+  const samplesUnderLine = learned.template.qc.length ? [`# samples under: ${(({ name }) => hierarchyNameText(name) ?? name)(learned.template.qc[learned.template.qc.length - 1])}`] : [];
   const gateById = new Map(gates.map((g) => [g.gate_id, g]));
   const barcodeLines = planes.flatMap((p) => p.gateIds.flatMap((id) => {
     const g = gateById.get(id);
@@ -1646,7 +1726,10 @@ const RESERVED_EXPORT_COLUMNS = new Set(["name", "file_name", "sample_id", "barc
 function populationLine(pop: QcPopulationTemplate): string {
   const excluded = new Set(pop.excluded ?? []);
   const gates = pop.gates.map((g) => (excluded.has(g.name) ? `not ${g.name}` : g.name)).join(", ");
-  return `# population: ${pop.name}${pop.parent ? ` < ${pop.parent}` : ""} = ${gates}`;
+  // Quoted where a bare name would not read back (hierarchyNameText). A name holding a line break
+  // is written as before: this writer has no refusal path.
+  const nameText = (name: string) => hierarchyNameText(name) ?? name;
+  return `# population: ${nameText(pop.name)}${pop.parent ? ` < ${nameText(pop.parent)}` : ""} = ${gates}`;
 }
 
 /**
@@ -1843,13 +1926,25 @@ export function exportHierarchyCsv(
       notes.push(`${pop.name}: has no gates, so the population is left out.`);
       continue;
     }
-    populationLines.push(`# population: ${pop.name} < ${parentName} = ${refs.join(", ")}`);
+    // A name is quoted where it would not read back bare (hierarchyNameText); one holding a line
+    // break cannot be written on a line, and the population is left out, with everything beneath.
+    const nameText = hierarchyNameText(pop.name);
+    if (nameText === null) {
+      leftOut.set(id, JSON.stringify(pop.name));
+      notes.push(`${JSON.stringify(pop.name)}: a population name holding a line break cannot be written on a "# population:" line, so the population is left out; rename it to write it.`);
+      continue;
+    }
+    // A parent holding a line break was left out above, and this population with it.
+    const parentText = hierarchyNameText(parentName) ?? parentName;
+    populationLines.push(`# population: ${nameText} < ${parentText} = ${refs.join(", ")}`);
     nPopulations += 1;
   }
   const lines = [
     `# GateLab hierarchy, saved ${new Date().toISOString().slice(0, 10)} from ${source}.`,
     "# Gates first, then populations naming their parent; import this file to rebuild the hierarchy.",
-    ...notes.map((n) => `# not written: ${n}`),
+    // A note names what it leaves out, and a name may hold a line break, which would end the
+    // comment and start a line the reader takes for data.
+    ...notes.map((n) => `# not written: ${n.replace(/\r/g, "\\r").replace(/\n/g, "\\n")}`),
     ...written.values(),
     ...populationLines,
     "",

@@ -173,7 +173,7 @@ describe("prepareOpenedWorkspace", () => {
     expect(log).toEqual([]);
   });
 
-  it("refuses a version 2 workspace saved compensated whose file has a matrix it cannot be compensated with, naming the file (C-D3)", async () => {
+  it("opens a version 2 workspace saved compensated whose file has a matrix it cannot be compensated with, uncompensated, with a one-line notice naming the file and the reason (C-D3)", async () => {
     const bytes = writeFcs([[1000, 1010, 1020], [100, 150, 200], [50, 70, 90]], [
       { name: "FSC-A", desc: "" }, { name: "FL1-A", desc: "CD3" }, { name: "FL2-A", desc: "CD4" },
     ], { keywords: [["$DATE", "01-JAN-2026"], ["$BTIM", B1], ["$ETIM", "23:59:00"], ["$SPILLOVER", "2,FL1-A,FL2-A,1,0.1,0.05,1"]] });
@@ -182,14 +182,20 @@ describe("prepareOpenedWorkspace", () => {
     (raw.samples as Record<string, unknown>[])[0] = { ...(raw.samples as Record<string, unknown>[])[0], compensationOn: true, instrumentMode: "cytof" };
     const { io, log, pending } = fakeIo();
     const prepared = await prepareOpenedWorkspace(envelope(raw, { "data/0_D1.fcs": bytes }), io, {}, { wsH: null });
-    expect(prepared.kind).toBe("refused");
-    if (prepared.kind !== "refused") return;
-    expect(String((prepared.cause as Error).message)).toBe(
-      "D1.fcs was saved compensated, and its compensation could not be turned on: The spillover matrix applies to flow data, and this file is read as CyTOF (chosen by hand), so it was not compensated. " +
-        "Its gates would count other events. The current workspace was not changed.",
-    );
-    expect(log).toEqual([]);
-    expect([...pending()]).toEqual(["before"]);
+    expect(prepared.kind).toBe("prepared");
+    if (prepared.kind !== "prepared") return;
+    // David, 2026-12-16 (decision 5): opened, the file left uncompensated, said in one line.
+    expect(prepared.dataSetNotes).toEqual([
+      "D1.fcs was saved compensated and opens uncompensated, so its gates count the stored values: " +
+        "The spillover matrix applies to flow data, and this file is read as CyTOF (chosen by hand), so it was not compensated.",
+    ]);
+    const [entry] = prepared.entries;
+    expect(entry.sample.compensationEnabled).toBe(false);
+    expect(entry.sample.activeLayer).toBe("original");
+    // Not pending a matrix: it has one, which does not apply.
+    expect(prepared.pendingCompensation).toEqual([]);
+    expect([...pending()]).toEqual([]);
+    expect(log).toEqual(["pending", "checkpoint", "reset ws-saved"]);
   });
 
   it("refuses a lab Drive open whose files do not include a declaration", async () => {

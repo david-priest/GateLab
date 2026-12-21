@@ -4,10 +4,10 @@
 // test on its side is listed in the pull request. Part of the invariant harness
 // (compensation.invariant.test.ts).
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CYTOF_METALS, CYTOF_GATE_RECT, FLOW_DETECTORS, R_UNIT, ASINH5,
-  applyProfile, asinhColumn, counted, cytofCompensated, cytofProfile, cytofStored, flowCompensated, keyOf,
+  asinhColumn, counted, cytofCompensated, cytofProfile, cytofStored, flowCompensated, keyOf,
   linearColumns, rectGate, stateOf, treeOf, worstRelative, TOLERANCE, gateColumns, openBytes, cytofFcsBytes,
 } from "./compTransformFixtures";
 import { hostedDataset } from "./hostedPayloads";
@@ -22,11 +22,58 @@ import { hostedEntriesOf, prepareHostedRestore } from "../workflows/hostedOpen";
 import { GATELAB_HOST_WORKSPACE_CONTRACT_VERSION } from "../host/workspaceContract";
 import { saveWorkspace } from "../headless/saveWorkspace";
 import type { Sample } from "../engine/sample";
+import type { CompensationProfileRecord } from "../engine/compensationProfileRecord";
+import { createShinySceHost } from "../host/shinySceHost";
+import { GATELAB_HOST_COMPENSATION_CONTRACT_VERSION } from "../host/compensationContract";
 
 async function load(input: ReturnType<typeof rHostUnitInput>, assayId?: string): Promise<Sample> {
   const { dataset, port } = hostedDataset(input);
   const [loaded] = await loadHostedDataset(port, dataset, undefined, assayId);
   return loaded.sample;
+}
+
+/**
+ * An Apply through GateLab's Shiny adapter (what a hosted SCE's Apply runs on), answered as GateLabR
+ * answers an Apply it refuses: the error response, in place of the first progress message, before
+ * any chunk. Returns the error GateLab gives, which is R's text as it came.
+ */
+async function refusedHostApply(profile: CompensationProfileRecord, sampleId: string): Promise<string> {
+  const text = "Compensation Apply refused: the source assay 'counts' is taken as uncompensated from its name alone, and " +
+    "metadata(sce)$spillover holds a spillover matrix. Then apply again if it is uncompensated.";
+  const handlers = new Map<string, (message: unknown) => void>();
+  const shiny = {
+    addCustomMessageHandler(type: string, handler: (message: unknown) => void) { handlers.set(type, handler); },
+    setInputValue(name: string, value: unknown) {
+      const request = value as { requestId: string; operation: string };
+      if (name === "gatelabr_host_request" && request.operation === "apply-compensation") {
+        queueMicrotask(() => handlers.get("gatelabr-host-response")!({ requestId: request.requestId, ok: false, result: null, error: text }));
+      }
+    },
+    shinyapp: { isConnected: () => true },
+  };
+  const fetchImpl = vi.fn(async () => { throw new Error("no chunk is read after a refusal"); });
+  vi.stubGlobal("window", { Shiny: shiny, setTimeout, clearTimeout });
+  try {
+    const host = createShinySceHost({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const onProgress = vi.fn();
+    let refusal = "";
+    try {
+      await host.compensation!.applyProfile({
+        contractVersion: GATELAB_HOST_COMPENSATION_CONTRACT_VERSION,
+        datasetId: "sce",
+        profile,
+        targets: [{ sampleId, sourceAssayId: "counts", expectedAssayRevision: 0, activeLayer: "compensated" }],
+      }, undefined, onProgress);
+    } catch (e) {
+      refusal = e instanceof Error ? e.message : String(e);
+    }
+    expect(refusal).toBe(text);
+    expect(onProgress).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    return refusal;
+  } finally {
+    vi.unstubAllGlobals();
+  }
 }
 
 describe("compensation invariant: hosted flow", () => {
@@ -62,23 +109,19 @@ describe("compensation invariant: hosted flow", () => {
 });
 
 describe("compensation invariant: hosted CyTOF", () => {
-  // Stays an expected failure in GateLab: the question is GateLabR's to ask, as a note on its Apply
-  // result (GateLabHostCompensationApplyResult.notes), which the Compensation tab shows
-  // (App.hostedApplyNotes.test.tsx). GateLab alone cannot tell that counts is compensated.
-  it.fails("H-D4 (hosted-cytof-catalyst-in-place): counts compensated in place with the matrix stored beside them: the matrix is not applied again without a question", async () => {
+  // Fixed (David, 2026-12-16, decision 3): GateLabR refuses the Apply, and GateLab passes its refusal
+  // on as it comes, applying nothing (App.hostedApplyRefusal.test.tsx shows it in the app, with no
+  // layer change and no fallback to GateLab's NNLS). A fake Shiny sending GateLabR's confirmed error
+  // response stands in for R; GateLab alone still cannot tell that counts is compensated.
+  it("H-D4 (hosted-cytof-catalyst-in-place): counts compensated in place with the matrix stored beside them: the matrix is not applied again without a question", async () => {
     const input = hostedCatalystInput();
     const s = await load(input, "counts");
-    // GateLab cannot tell from what it receives that counts is compensated. The offered matrix,
-    // applied (GateLab's NNLS standing in for R's, which the app asks for on a hosted SCE):
     const { dataset } = hostedDataset(input);
     expect(dataset.compensationMatrix?.kind).toBe("cytof-spillover");
-    let refusal = "";
-    try {
-      await applyProfile(await cytofProfile(), [s]);
-    } catch (e) {
-      refusal = String(e);
-    }
+    const refusal = await refusedHostApply(await cytofProfile(), dataset.samples[0].id);
     expect(refusal).toMatch(/counts[\s\S]*spillover|spillover[\s\S]*counts/i);
+    // Nothing applied: the values are counts as stored, compensated once (by CATALYST).
+    expect(stateOf(s)).toMatchObject({ compensationEnabled: false, hostedAssayId: "counts" });
     expect(worstRelative(linearColumns(s, CYTOF_METALS), cytofCompensated())).toBeLessThanOrEqual(TOLERANCE);
   });
 

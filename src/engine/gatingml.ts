@@ -54,6 +54,7 @@ import { Hyperlog } from "./hyperlog";
 import { metalOf, punctuationInsensitive } from "./channelMatch";
 import { COMPENSATION_REFERENCE, GATELAB_ABOUT_LOGICLE_SCALE, GATELAB_COMPENSATION_TAG, GATELAB_FORMAT_TAG, GATELAB_OPERAND_TAG, type GatelabCompensationRecord } from "./gatingmlExport";
 import { FCS_COMP_PROFILE_KEYWORD } from "./fcsExport";
+import { spilloverKeywordOf } from "./codecs/fcsText";
 
 const LN10 = Math.log(10);
 const uuid = () => crypto.randomUUID();
@@ -2599,8 +2600,8 @@ function singlePrecisionHolds(values: ArrayLike<number>): boolean {
 /**
  * Whether the loaded FCS declares a compensation of its own, for a dimension that asks for it
  * ("FCS"; resolveGatingMLCompensation's fcsHasSpillover). The FCS reader gives no matrix
- * (FcsFile.spillover null) for three things: no $SPILLOVER, $SPILL or SPILL keyword (or a blank
- * one), an identity matrix, which compensates nothing, and a keyword it cannot read as a matrix.
+ * (FcsFile.spillover null) for three things: no spillover keyword (codecs/fcsText.ts,
+ * SPILLOVER_KEYWORDS; or a blank one), an identity matrix, which compensates nothing, and a keyword it cannot read as a matrix.
  * Only the first two declare none. The third says the file was compensated with something GateLab
  * cannot read, and "FCS" is refused, as it was for every file before 2026-09; taken for none, a
  * file whose $SPILLOVER was "2,FITC-A,PE-A,1,0.2" (three of four coefficients) was evaluated
@@ -2610,7 +2611,7 @@ export function fcsDeclaresCompensation(fcs: Pick<FcsFile, "keywords" | "spillov
   if (fcs.spillover !== null) return true;
   const kw = fcs.keywords;
   // The keywords and their order as the FCS reader takes them.
-  const raw = kw["$SPILLOVER"] || kw["$SPILL"] || kw["SPILL"];
+  const raw = spilloverKeywordOf(kw)?.value;
   if (raw === undefined || raw.trim() === "") return false;
   const parts = raw.split(",").map((p) => p.trim());
   const n = Number(parts[0]);
