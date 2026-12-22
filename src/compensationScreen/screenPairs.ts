@@ -13,6 +13,9 @@
 //                  cells. The events give only an upper bound, and the matrix is inside it.
 //   consistent     the matrix value lies between the floor and the upper bound.
 //   too-dim        the source is not bright enough in these events for the pair to be read.
+//   unreadable     the receiver has no value (NaN, ±Infinity) on some of the source's grouped
+//                  events, or the fit through its floors is undefined: nothing is read, and the
+//                  pair asks for a look rather than passing (I02).
 //
 // Nothing here changes a matrix or solves a compensation. A verdict is a reading of one file's
 // events: a prompt to look at the pair, with the numbers it rests on.
@@ -88,7 +91,8 @@ export type ScreenVerdict =
   | "below-floor"
   | "upper-bound-only"
   | "consistent"
-  | "too-dim";
+  | "too-dim"
+  | "unreadable";
 
 /** Why a floor that rises faster than the matrix explains is not read as spillover. */
 export type UpperBoundReason = "wide-floor" | "above-plausible" | "no-physical-route" | "loose-bound";
@@ -115,6 +119,8 @@ export interface ScreenPair {
    * How much the disagreement matters to the data; the screen is ordered by it.
    */
   readonly impact: number;
+  /** With "unreadable": the source's grouped events on which the receiver has no finite value. */
+  readonly unmeasuredEvents?: number;
 }
 
 /** The oxide (+16) pairs of a run share their plasma conditions, so they are read together. */
@@ -145,6 +151,7 @@ const VERDICT_ORDER: Record<ScreenVerdict, number> = {
   "upper-bound-only": 1,
   consistent: 2,
   "too-dim": 3,
+  unreadable: 0,
 };
 
 /** A channel whose $PnS names no antigen: nothing, the $PnN again, or only the channel's own isotope. */
@@ -247,6 +254,11 @@ function classify(
   floor: FloorEstimate,
   settings: ScreenSettings,
 ): Pick<ScreenPair, "verdict" | "upperBoundReason" | "floorLower" | "detectionLimit"> {
+  // A fit that is not a number reads nothing: every comparison below would be false and fall
+  // through to "consistent" (I02).
+  if (![floor.slope, floor.standardError, floor.upperBound, floor.span].every(Number.isFinite)) {
+    return { floorLower: null, detectionLimit: null, upperBoundReason: null, verdict: "unreadable" };
+  }
   const floorLower = Math.max(0, floor.slope - 1.96 * floor.standardError);
   const detectionLimit = settings.minimumCounts / floor.span;
   const base = { floorLower, detectionLimit, upperBoundReason: null };
@@ -307,6 +319,19 @@ function screenSource(
     const others = spillInto(prepared, receiver);
     for (let event = 0; event < adjusted.length; event++) {
       adjusted[event] = measured[event] - others[event] + coefficient * signal[event];
+    }
+    // The receiver must have a value on every event the floors are read from: a group with events
+    // it did not measure would be read on the rest, or not at all, and pass as agreeing (I02).
+    let unmeasuredEvents = 0;
+    for (const group of groups.groups) for (const event of group) if (!Number.isFinite(adjusted[event])) unmeasuredEvents++;
+    if (unmeasuredEvents > 0) {
+      pairs.push({
+        source, receiver, coefficient, interaction,
+        receiverUnlabelled: prepared.unlabelled.has(receiver),
+        verdict: "unreadable", upperBoundReason: null, floor: null, floorLower: null, detectionLimit: null,
+        impact: 0, unmeasuredEvents,
+      });
+      continue;
     }
     const floor = estimateFloor(groups, adjusted);
     const reading = classify(coefficient, interaction, floor, settings);

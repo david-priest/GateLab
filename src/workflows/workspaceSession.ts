@@ -30,6 +30,12 @@ import type { MiflowcytAuthorInput } from "../reports/miflowcytReport";
 import type { TailoringReasons } from "../reports/tailoringReport";
 import type { SavedGatingState } from "../gatingStates";
 import { fileGateTransforms, recordLegacyCytofTransforms, withCopiedPopulationMetadata, type TailoredForTransform } from "../gating/cytofGateTransforms";
+import { DEFAULT_MARKER_PALETTE, type PaletteName } from "../engine/palettes";
+import { DEFAULT_MARKER_COLOR_POWER } from "../engine/markerColour";
+import type { ColourByKind } from "../workspaceViewState";
+import { ONE_GATING_PLOT, type GatingPlots } from "../ui/gatingPlotViews";
+import type { ChorusImportRecord } from "../engine/chorusStatistics";
+import type { FlowJoReference } from "../engine/flowjoCountCheck";
 
 /** The main plot's point opacity and mark radius (px) for a new workspace (David, 2026-10-23). */
 export const DEFAULT_POINT_ALPHA = 0.75;
@@ -89,6 +95,64 @@ export interface WorkspaceSession {
    * sentence the side pane shows (gating/cytofGateTransforms.ts); null when it gave no file a copy.
    */
   transformCopiesNote: string | null;
+  // The view (workspaceViewState.ts): every workspace starts from WORKSPACE_VIEW_DEFAULTS, and an
+  // opened one's saved view is put back over them, so nothing of the previous workspace's view
+  // stays showing, or is saved into another workspace, when a part is absent from the file.
+  activeTab: string;
+  poolSelection: boolean;
+  /** The files left unchecked; none, every file checked. */
+  excludedSampleIds: Set<string>;
+  overlayBy: ColourByKind;
+  overlayChannelKey: string | null;
+  overlayColDataColumn: string | null;
+  overlayPalette: PaletteName;
+  overlayMarkerPalette: PaletteName;
+  markerColorPower: number;
+  controlFileId: string | null;
+  controlAlpha: number;
+  sizeByKey: string | null;
+  sizeByClass: string;
+  gatingPlots: GatingPlots;
+  gatingPlotSide: number | null;
+  histogramView: boolean;
+  // Records of what was imported into this workspace, not saved: they describe its own files and
+  // tree, so another workspace starts without them.
+  /** The FACSChorus experiment (.cef) an export writes the tree into; asked for when null. */
+  chorusSource: { name: string; bytes: Uint8Array } | null;
+  /** The FACSChorus import, for the comparison with its statistics. */
+  chorusImport: ChorusImportRecord | null;
+  /** The counts the last FlowJo import recorded, for the check against them. */
+  flowJoReferences: readonly FlowJoReference[];
+}
+
+/** The control's opacity before one is chosen (loadPlots: underlay_alpha). */
+export const DEFAULT_CONTROL_ALPHA = 0.3;
+
+/** The view and import records every workspace starts from: New Workspace, and every open before its saved view is put back. */
+export const WORKSPACE_VIEW_DEFAULTS = {
+  activeTab: "gating",
+  poolSelection: false,
+  overlayBy: "none",
+  overlayChannelKey: null,
+  overlayColDataColumn: null,
+  overlayPalette: "default",
+  overlayMarkerPalette: DEFAULT_MARKER_PALETTE,
+  markerColorPower: DEFAULT_MARKER_COLOR_POWER,
+  controlFileId: null,
+  controlAlpha: DEFAULT_CONTROL_ALPHA,
+  sizeByKey: null,
+  sizeByClass: "all",
+  gatingPlots: ONE_GATING_PLOT,
+  gatingPlotSide: null,
+  histogramView: false,
+  chorusSource: null,
+  chorusImport: null,
+  flowJoReferences: [],
+} as const satisfies Partial<WorkspaceSession>;
+
+/** WORKSPACE_VIEW_DEFAULTS with a set of its own for the unchecked files. */
+function viewDefaults(): typeof WORKSPACE_VIEW_DEFAULTS & Pick<WorkspaceSession, "excludedSampleIds"> {
+  return { ...WORKSPACE_VIEW_DEFAULTS, excludedSampleIds: new Set<string>() };
 }
 
 /**
@@ -150,6 +214,7 @@ export function emptySession({ workspaceId }: { workspaceId: string }): EmptySes
     miflowcytAuthor: {},
     titrationRecord: undefined,
     transformCopiesNote: null,
+    ...viewDefaults(),
   };
 }
 
@@ -359,6 +424,8 @@ export function sessionFromWorkspace(
     yIdx: active.index(currentKey(ws.display?.yChannel ?? "")) ?? dy,
     xRange: null,
     yRange: null,
+    // The caller puts the workspace's saved view back over these (App restoreWorkspaceViewState).
+    ...viewDefaults(),
     ...identity,
   };
   // The panes as the user left them; a saved right width is theirs, so the auto-fit stands down.
@@ -415,6 +482,27 @@ export const SESSION_FIELDS_NOT_MARKING_CHANGED = {
   sideWidth: "a pane width: window layout, changed by the right pane's auto-fit; saved but not an edit of the analysis",
   transformCopiesNote: "the note the open shows about the transform copies it made: not saved, and hiding it is not an edit",
   matrixNumbers: "the Compensation list's M-numbers, assigned by the app when a matrix is first listed; the matrices themselves are workspaceCompensation",
+  // The view is saved but has not marked the workspace changed (workspaceKeys.ts calls it display
+  // only); whether it should is David's question 5 of the 2026-12-20 bug hunt, still open.
+  activeTab: "the view: saved, does not mark the workspace changed (an open question)",
+  poolSelection: "the view: saved, does not mark the workspace changed (an open question)",
+  excludedSampleIds: "the view: saved, does not mark the workspace changed (an open question)",
+  overlayBy: "the view: saved, does not mark the workspace changed (an open question)",
+  overlayChannelKey: "the view: saved, does not mark the workspace changed (an open question)",
+  overlayColDataColumn: "the view: saved, does not mark the workspace changed (an open question)",
+  overlayPalette: "the view: saved, does not mark the workspace changed (an open question)",
+  overlayMarkerPalette: "the view: saved, does not mark the workspace changed (an open question)",
+  markerColorPower: "the view: saved, does not mark the workspace changed (an open question)",
+  controlFileId: "the view: saved, does not mark the workspace changed (an open question)",
+  controlAlpha: "the view: saved, does not mark the workspace changed (an open question)",
+  sizeByKey: "the view: saved, does not mark the workspace changed (an open question)",
+  sizeByClass: "the view: saved, does not mark the workspace changed (an open question)",
+  gatingPlots: "the view: saved, does not mark the workspace changed (an open question)",
+  gatingPlotSide: "the view: saved, does not mark the workspace changed (an open question)",
+  histogramView: "the view: saved, does not mark the workspace changed (an open question)",
+  chorusSource: "an import record, not saved",
+  chorusImport: "an import record, not saved",
+  flowJoReferences: "an import record, not saved",
 } as const satisfies { readonly [K in keyof WorkspaceSession]?: string };
 
 /** The saved settings: the session fields whose change marks the workspace changed. */

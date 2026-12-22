@@ -15,7 +15,8 @@
 // is given those values instead (restorePortableAssayLayers), as the app gives them.
 
 import { parseFcs, parseFcsDataSetFileName, extractNamedFcsDataSet, extractFcsDataSet, readFcsKeywords, FcsMultipleDataSetsError } from "../engine/fcs";
-import { Sample, storedCompensationRefusal } from "../engine/sample";
+import { Sample } from "../engine/sample";
+import { storedCompensatedOpenWarning } from "../storedCompensatedOpen";
 import {
   readWorkspaceEnvelope,
   migrateWorkspaceToV2,
@@ -373,14 +374,26 @@ export async function openWorkspaceState(bytes: Uint8Array, workspacePath: strin
     }
     if (ws.version === 2 && "compensationOn" in wss && wss.compensationOn) {
       if (sample.storedCompensation) {
-        throw new HeadlessError(`${wss.fileName} was saved compensated: ${storedCompensationRefusal(sample.storedCompensation)}`);
+        // Saved by an earlier GateLab over values the file states are compensated: opened as
+        // stored, said, and not compensated again (David, 2026-12-16, decision 7). Turning
+        // compensation on stays refused (Sample.setCompensation).
+        notes.push(storedCompensatedOpenWarning(wss.fileName, sample.storedCompensation));
+      } else {
+        // A matrix that cannot be applied to the file now (C-D3): the file opens on its stored
+        // values and the notes say so, as the app's notice does (David, 2026-12-16, decision 5).
+        let refused: string | null = null;
+        try {
+          sample.setCompensation(true);
+        } catch (cause) {
+          refused = cause instanceof Error ? cause.message : String(cause);
+        }
+        if (refused !== null) {
+          // The line of savedCompensatedOpensUncompensated (src/workflows/openWorkspace.ts).
+          notes.push(`${wss.fileName} was saved compensated and opens uncompensated, so its gates count the stored values: ${refused}`);
+        } else if (!sample.compensationEnabled) {
+          throw new HeadlessError(`${wss.fileName} was saved compensated, and its compensation could not be turned on.`);
+        }
       }
-      try {
-        sample.setCompensation(true);
-      } catch (cause) {
-        throw new HeadlessError(`${wss.fileName} was saved compensated, and its compensation could not be turned on: ${cause instanceof Error ? cause.message : String(cause)}`);
-      }
-      if (!sample.compensationEnabled) throw new HeadlessError(`${wss.fileName} was saved compensated, and its compensation could not be turned on.`);
     }
   }
 

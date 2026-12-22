@@ -138,6 +138,40 @@ export function simplifyConvex(hull: Vertex[], maxVertices: number): Vertex[] {
   return out;
 }
 
+/**
+ * The convex hull with at most `maxVertices` corners, never smaller than the hull: an edge is taken
+ * out by extending its two neighbours to where they meet beyond it, the edge whose removal adds
+ * the least area first. Every point the hull enclosed stays enclosed. Where no edge can be taken
+ * out that way (two neighbours parallel or turning away, as on a square asked for three corners)
+ * the hull keeps more corners than asked rather than cut any off. simplifyConvex, which drops a
+ * corner and the events beyond it, is no longer used by the fit.
+ */
+export function simplifyConvexEnclosing(hull: Vertex[], maxVertices: number): Vertex[] {
+  const out = hull.slice();
+  const limit = Math.max(3, Math.round(maxVertices));
+  while (out.length > limit) {
+    const n = out.length;
+    let best = -1, least = Infinity, meetAt: Vertex | null = null;
+    for (let i = 0; i < n; i++) {
+      const p0 = out[(i + n - 1) % n], a = out[i], b = out[(i + 1) % n], p3 = out[(i + 2) % n];
+      // The line through p0 -> a, carried on past a, and the line through p3 -> b, past b.
+      const ux = a[0] - p0[0], uy = a[1] - p0[1], vx = b[0] - p3[0], vy = b[1] - p3[1];
+      const den = ux * vy - uy * vx;
+      if (Math.abs(den) < 1e-12) continue;
+      const wx = b[0] - a[0], wy = b[1] - a[1];
+      const t = (wx * vy - wy * vx) / den, u = (wx * uy - wy * ux) / den;
+      if (!(t > 0) || !(u > 0)) continue; // they meet behind the edge: removing it would cut
+      const m: Vertex = [a[0] + t * ux, a[1] + t * uy];
+      const added = Math.abs((b[0] - a[0]) * (m[1] - a[1]) - (b[1] - a[1]) * (m[0] - a[0])) / 2;
+      if (added < least) { least = added; best = i; meetAt = m; }
+    }
+    if (best < 0 || !meetAt) break;
+    out.splice(best, 1, meetAt);
+    out.splice((best + 1) % out.length, 1);
+  }
+  return out;
+}
+
 /** The points scaled about a centre by a factor: the margin, applied the same on every side. */
 export function scaleAbout(points: Vertex[], centre: Vertex, factor: number): Vertex[] {
   return points.map(([px, py]) => [centre[0] + (px - centre[0]) * factor, centre[1] + (py - centre[1]) * factor]);
@@ -200,7 +234,7 @@ export function fitPolygonBoundary(
   const pts: Vertex[] = [];
   for (let k = 0; k < kept.length; k++) pts.push([x[kept[k]], y[kept[k]]]);
   for (const p of extra) pts.push(p);
-  const hull = simplifyConvex(convexHull(pts), settings.maxVertices);
+  const hull = simplifyConvexEnclosing(convexHull(pts), settings.maxVertices);
   if (hull.length < 3) return null;
   return scaleAbout(hull, centroid(x, y, kept), 1 + settings.margin);
 }
@@ -319,24 +353,59 @@ export function fitGateToEvents(
     x: FLOOR_SPILL * span(sample.displayRange(xIdx)),
     y: FLOOR_SPILL * span(sample.displayRange(yIdx)),
   });
+  // The fitted gate holds every kept event by the engine's own test, not only on the plot: a
+  // boundary fitted through an event in display units and converted back can land a rounding
+  // error short of it (Margin 0), a raw polygon's edges, straight in raw values, bow inward on a
+  // logicle, arcsinh or biex plot, and a side at the top of a biex table converts to a raw value
+  // below a pile at the scale maximum. Each candidate is checked with getGateMask; one that
+  // leaves a kept event out is grown about its centre by the smallest of a doubling series of
+  // factors that holds them all.
+  const gx = data.column(gate.x_channel), gy = data.column(gate.y_channel);
+  if (!gx || !gy) return null;
+  const holdsKept = (g: Gate): boolean => {
+    const m = getGateMask(g, data);
+    for (let k = 0; k < kept.length; k++) if (!m[kept[k]]) return false;
+    return true;
+  };
+  const GROWTH = [0, 1e-9, 1e-7, 1e-5, 1e-4, 1e-3, 3e-3, 0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64];
   let fitted: Gate | null = null;
   if (gate.gate_type === "ellipse") {
-    const gx = data.column(gate.x_channel), gy = data.column(gate.y_channel);
-    if (!gx || !gy) return null;
     const params = fitEllipseParameters(gx, gy, kept, s, gate.distance_square);
-    if (params) fitted = { ...gate, mean: params.mean, covariance: params.covariance } satisfies EllipseGate;
+    if (!params) return null;
+    for (const g of GROWTH) {
+      const f = (1 + g) * (1 + g);
+      const candidate = { ...gate, mean: params.mean, covariance: params.covariance.map((row) => row.map((v) => v * f)) as [[number, number], [number, number]] } satisfies EllipseGate;
+      fitted = candidate;
+      if (holdsKept(candidate)) break;
+    }
   } else {
     const boundary = gate.gate_type === "rectangle"
       ? fitRectangleBoundary(dx, dy, kept, s, gate.vertices, spill)
       : fitPolygonBoundary(dx, dy, kept, s, spill);
-    if (boundary) {
-      const vertices: Vertex[] = boundary.map(([vx, vy]) => [
+    if (!boundary) return null;
+    // A rectangle's sides reach at least the kept events' own extent in the gate's space.
+    let gxMin = Infinity, gxMax = -Infinity, gyMin = Infinity, gyMax = -Infinity;
+    for (let k = 0; k < kept.length; k++) {
+      const vx = gx[kept[k]], vy = gy[kept[k]];
+      if (vx < gxMin) gxMin = vx; if (vx > gxMax) gxMax = vx;
+      if (vy < gyMin) gyMin = vy; if (vy > gyMax) gyMax = vy;
+    }
+    const cx = boundary.reduce((t, v) => t + v[0], 0) / boundary.length, cy = boundary.reduce((t, v) => t + v[1], 0) / boundary.length;
+    for (const g of GROWTH) {
+      const vertices: Vertex[] = scaleAbout(boundary, [cx, cy], 1 + g).map(([vx, vy]) => [
         sample.displayToGate(gate, gate.x_channel, vx),
         sample.displayToGate(gate, gate.y_channel, vy),
       ]);
-      if (vertices.every((v) => Number.isFinite(v[0]) && Number.isFinite(v[1]))) {
-        fitted = { ...gate, vertices } satisfies PolyRectGate;
+      if (!vertices.every((v) => Number.isFinite(v[0]) && Number.isFinite(v[1]))) break;
+      if (gate.gate_type === "rectangle") {
+        const xs = vertices.map((v) => v[0]), ys = vertices.map((v) => v[1]);
+        const [lx, hx, ly, hy] = [Math.min(...xs, gxMin), Math.max(...xs, gxMax), Math.min(...ys, gyMin), Math.max(...ys, gyMax)];
+        const mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+        for (const v of vertices) { v[0] = v[0] > mx ? hx : lx; v[1] = v[1] > my ? hy : ly; }
       }
+      const candidate = { ...gate, vertices } satisfies PolyRectGate;
+      fitted = candidate;
+      if (holdsKept(candidate)) break;
     }
   }
   if (!fitted) return null;

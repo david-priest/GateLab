@@ -101,6 +101,14 @@ function round2(x: number): number {
 export interface GatingResult {
   masks: MaskMap;
   populations: PopulationMap;
+  /**
+   * Per population, how many of its parent's events have no value (NaN) on an axis of a gate it
+   * references. Each such event is outside that gate, as FlowJo, FlowKit, flowCore and Gating-ML
+   * readers have it, so it is in a NOT population and not in the gate's own; the count is shown
+   * beside both, so the reader sees how many of those events had no value. Populations with none
+   * are left out.
+   */
+  notEvaluated: Record<string, number>;
 }
 
 /**
@@ -111,6 +119,8 @@ export interface GatingResult {
 export interface GatingReuse {
   masks: MaskMap;
   counts: Record<string, number | null>;
+  /** The earlier gating's GatingResult.notEvaluated; a population left out had none. */
+  notEvaluated?: Record<string, number>;
   /** gateMaskKey of every gate mask that is not the very one the earlier gating used. */
   changed: ReadonlySet<string>;
 }
@@ -120,6 +130,16 @@ export interface GatingReuse {
  * Mutates and returns `populations` (event_count / percent_of_parent) plus the
  * per-population event masks. `gateMasks` optionally supplies precomputed masks
  * for every gate (including each quadrant).
+ *
+ * Two things are "not available" rather than a number, so that no count is silently wrong:
+ *   - A population referring to a gate on a channel the file lacks, and every population beneath
+ *     it, has event_count and percent_of_parent null and an empty mask. Before, the gate's mask was
+ *     all-false, so the population counted 0 and its NOT population counted every event.
+ *   - percent_of_parent is null when the parent holds no event (and the root's when the file has
+ *     none); it was 0.
+ * An event whose measured value on an axis of a referenced gate is NaN is outside that gate, and
+ * so inside its NOT population, as Gating-ML readers have it; membership is as it was. The number
+ * of such events in the parent is counted in notEvaluated.
  */
 export function applyGatingStrategy(
   gates: Record<string, Gate>,
@@ -144,8 +164,30 @@ export function applyGatingStrategy(
   const rootMask = new Uint8Array(n).fill(1);
   result[rootPopulationId] = rootMask;
   populations[rootPopulationId].event_count = n;
-  populations[rootPopulationId].percent_of_parent = 100.0;
-  const populationCounts: Record<string, number> = { [rootPopulationId]: n };
+  populations[rootPopulationId].percent_of_parent = n > 0 ? 100.0 : null;
+  // null: not available (a referenced channel is missing here or above).
+  const populationCounts: Record<string, number | null> = { [rootPopulationId]: n };
+  const notEvaluated: Record<string, number> = {};
+
+  // Each channel's measured column, looked up once, and whether it holds any NaN at all: a column
+  // without one costs the walk nothing.
+  const measuredByChannel = new Map<string, { column: ArrayLike<number> | undefined; hasNaN: boolean }>();
+  const measuredColumn = (channel: string, gateDef: Gate) => {
+    let entry = measuredByChannel.get(channel);
+    if (!entry) {
+      const column = "measured" in data && data.measured ? data.measured(channel) : columnsForGate(data, gateDef).column(channel);
+      const known = column && "measuredHasNaN" in data && data.measuredHasNaN ? data.measuredHasNaN(channel) : undefined;
+      let hasNaN = known ?? false;
+      if (column && known === undefined) {
+        for (let i = 0; i < column.length; i++) {
+          if (Number.isNaN(column[i])) { hasNaN = true; break; }
+        }
+      }
+      entry = { column, hasNaN };
+      measuredByChannel.set(channel, entry);
+    }
+    return entry;
+  };
 
   // Which events each population actually holds, carried down the tree.
   //
@@ -167,7 +209,7 @@ export function applyGatingStrategy(
     if (indices) return indices;
     const mask = reusedMask[popId];
     if (mask) {
-      indices = new Uint32Array(populationCounts[popId]);
+      indices = new Uint32Array(populationCounts[popId] ?? 0);
       let k = 0;
       for (let i = 0; i < n; i++) if (mask[i]) indices[k++] = i;
     } else {
@@ -210,35 +252,57 @@ export function applyGatingStrategy(
         const parentCount = populationCounts[popId];
         populationCounts[childId] = childCount;
         child.event_count = childCount;
-        child.percent_of_parent = parentCount > 0 ? round2((childCount / parentCount) * 100) : 0;
+        child.percent_of_parent = percentOf(childCount, parentCount);
+        const unevaluated = reuse!.notEvaluated?.[childId];
+        if (unevaluated) notEvaluated[childId] = unevaluated;
         queue.push(childId);
         continue;
       }
       regated.add(childId);
-      const parentIndices = indicesOf(popId);
 
       // Resolve each reference's mask once, dropping references to gates that no longer exist.
       // An "and" over no surviving reference is still the parent, and an "or" over none is still
-      // empty, which is what the mask-at-a-time form did.
-      const refs: { mask: Uint8Array; include: boolean }[] = [];
+      // empty, which is what the mask-at-a-time form did. A reference's measured columns are kept
+      // only when they hold a NaN, for the walk to count.
+      const refs: { mask: Uint8Array; include: boolean; x: ArrayLike<number> | null; y: ArrayLike<number> | null }[] = [];
+      let available = populationCounts[popId] !== null;
       for (const ref of child.gate_refs) {
+        if (!available) break;
         const gateDef = gates[ref.gate_id];
         if (!gateDef) continue;
+        const mx = measuredColumn(gateDef.x_channel, gateDef);
+        const my = measuredColumn(gateDef.y_channel, gateDef);
+        if (!mx.column || !my.column) { available = false; break; }
         refs.push({
           mask: resolveGateMask(ref.gate_id, gateDef, ref.quadrant),
           include: ref.include,
+          x: mx.hasNaN ? mx.column : null,
+          y: my.hasNaN ? my.column : null,
         });
       }
+      if (!available) {
+        result[childId] = new Uint8Array(n);
+        memberIndices[childId] = EMPTY_INDICES;
+        populationCounts[childId] = null;
+        child.event_count = null;
+        child.percent_of_parent = null;
+        queue.push(childId);
+        continue;
+      }
+      const parentIndices = indicesOf(popId);
 
       const childMask = new Uint8Array(n);
       const kept = (scratch ??= new Uint32Array(parentIndices.length));
       let keptCount = 0;
+      let noValueCount = 0;
       const requireAll = child.gate_refs.length === 0 || child.gate_logic !== "or";
+      const anyNaN = refs.some((ref) => ref.x !== null || ref.y !== null);
 
       for (let k = 0; k < parentIndices.length; k++) {
         const i = parentIndices[k];
         // "and" starts inside and falls out on the first failing reference; "or" starts outside
         // and stops at the first satisfied one. Either way the remaining references are skipped.
+        // A gate's mask is 0 for an event with a NaN on its axis, so the event is outside it.
         let inside = requireAll;
         for (let r = 0; r < refs.length; r++) {
           const gm = refs[r].mask;
@@ -247,11 +311,21 @@ export function applyGatingStrategy(
             if (!bit) { inside = false; break; }
           } else if (bit) { inside = true; break; }
         }
+        if (anyNaN) {
+          for (let r = 0; r < refs.length; r++) {
+            const ref = refs[r];
+            if ((ref.x !== null && Number.isNaN(ref.x[i])) || (ref.y !== null && Number.isNaN(ref.y[i]))) {
+              noValueCount++;
+              break;
+            }
+          }
+        }
         if (inside) {
           childMask[i] = 1;
           kept[keptCount++] = i;
         }
       }
+      if (noValueCount > 0) notEvaluated[childId] = noValueCount;
 
       result[childId] = childMask;
       memberIndices[childId] = child.children.length ? kept.slice(0, keptCount) : EMPTY_INDICES;
@@ -260,19 +334,24 @@ export function applyGatingStrategy(
       const parentCount = populationCounts[popId];
       populationCounts[childId] = childCount;
       child.event_count = childCount;
-      child.percent_of_parent = parentCount > 0 ? round2((childCount / parentCount) * 100) : 0;
+      child.percent_of_parent = percentOf(childCount, parentCount);
 
       queue.push(childId);
     }
   }
 
-  return { masks: result, populations };
+  return { masks: result, populations, notEvaluated };
+}
+
+/** count as a percentage of `of`, or null (not available) when `of` is 0 or not available. */
+function percentOf(count: number, of: number | null): number | null {
+  return of !== null && of > 0 ? round2((count / of) * 100) : null;
 }
 
 export interface GateCount {
   event_count: number | null;
   percent_of_parent: number | null;
-  quadrants?: { event_count: number; percent_of_parent: number }[];
+  quadrants?: { event_count: number; percent_of_parent: number | null }[];
 }
 
 /**
@@ -288,9 +367,16 @@ export function computeGateCounts(
   const mask = popMask ?? new Uint8Array(data.n).fill(1);
   const parentCount = countMask(mask);
   const counts: Record<string, GateCount> = {};
+  // A gate on a channel the file lacks has no count here (null, not available), rather than 0.
+  const lacks = (channel: string, gate: Gate) =>
+    !("measured" in data && data.measured ? data.measured(channel) : columnsForGate(data, gate).column(channel));
 
   for (const gid of Object.keys(gates)) {
     const gate = gates[gid];
+    if (lacks(gate.x_channel, gate) || lacks(gate.y_channel, gate)) {
+      counts[gid] = { event_count: null, percent_of_parent: null };
+      continue;
+    }
     if (gate.gate_type === "quadrant") {
       const quads = [1, 2, 3, 4].map((q) => {
         const gm = gateMasks?.[gateMaskKey(gid, q)] ?? getGateMask(gate, columnsForGate(data, gate), q);
@@ -298,7 +384,7 @@ export function computeGateCounts(
         for (let i = 0; i < mask.length; i++) if (mask[i] && gm[i]) nIn++;
         return {
           event_count: nIn,
-          percent_of_parent: parentCount > 0 ? round2((nIn / parentCount) * 100) : 0,
+          percent_of_parent: percentOf(nIn, parentCount),
         };
       });
       counts[gid] = { event_count: null, percent_of_parent: null, quadrants: quads };
@@ -308,7 +394,7 @@ export function computeGateCounts(
       for (let i = 0; i < mask.length; i++) if (mask[i] && gm[i]) nIn++;
       counts[gid] = {
         event_count: nIn,
-        percent_of_parent: parentCount > 0 ? round2((nIn / parentCount) * 100) : 0,
+        percent_of_parent: percentOf(nIn, parentCount),
       };
     }
   }

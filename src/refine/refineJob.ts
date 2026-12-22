@@ -165,7 +165,10 @@ export function refineJobSample(data: RefineJobData, group: RefineJobGroup): Ref
     if (spec.kind === "flowjoChannels") return flowJoGridScale(spec).vertexCell(v);
     const f = transformFromSpec(spec).forward;
     const y = f(v);
-    if (!Number.isFinite(y) && Number.isFinite(v) && spec.kind === "flog" && spec.standard) return f(Number.MIN_VALUE);
+    // As far down as flog goes, in log space: f(Number.MIN_VALUE) underflows to -Infinity (Sample.rawToGate).
+    if (!Number.isFinite(y) && Number.isFinite(v) && spec.kind === "flog" && spec.standard) {
+      return (Math.log10(Number.MIN_VALUE) - Math.log10(spec.T)) / spec.M + 1;
+    }
     return y;
   };
   return {
@@ -189,6 +192,7 @@ export function refineJobSample(data: RefineJobData, group: RefineJobGroup): Ref
     }),
     gateToDisplay: (gate, channel, v) => (byKey.has(channel) ? view(channel).forward(drawnRaw(gateToRaw(gate, channel, v))) : drawnRaw(gateToRaw(gate, channel, v))),
     displayToGate: (gate, channel, v) => rawToGate(gate, channel, byKey.has(channel) ? view(channel).inverse(v) : v),
+    gateSpace: (gate) => space(gate),
   } as RefineSample & { n: number };
 }
 

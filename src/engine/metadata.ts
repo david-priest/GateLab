@@ -4,6 +4,8 @@
 // values become the Group / Unit / Facet grouping variables in the Proportions tab (broadcast to
 // every event of the sample at plot time), mirroring GateLabR's per-event colData factors.
 
+import { chooseDelimiter, splitFields, splitRecords } from "./codecs/delimitedText";
+
 export interface MetadataColumn {
   name: string;
   /** Explicit categorical level order (for ordered factors / stable colours). Undefined → natural. */
@@ -33,85 +35,21 @@ export interface ParsedMetadata {
   rowCount: number;
 }
 
-/**
- * Split one delimited line into fields, honouring double-quoted fields (RFC-4180-ish). As in
- * splitRecords, a cell is quoted only when the quote opens it (after any spaces); a quote further
- * into a cell (5" dish) is a character, and the delimiters after it still end cells.
- */
+/** One record's fields, each trimmed (the table's cells are read without their edge spaces). */
 function splitLine(line: string, delim: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let inQuotes = false;
-  let cellStart = true;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (inQuotes) {
-      if (c === '"') {
-        if (line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else inQuotes = false;
-      } else cur += c;
-    } else if (c === '"' && cellStart) {
-      inQuotes = true;
-      cellStart = false;
-    } else if (c === delim) {
-      out.push(cur);
-      cur = "";
-      cellStart = true;
-    } else {
-      cur += c;
-      cellStart = cellStart && c === " ";
-    }
-  }
-  out.push(cur);
-  return out.map((s) => s.trim());
-}
-
-/**
- * Split the table text into records at line breaks outside a quoted cell, so a quoted cell that
- * holds a line break (a spreadsheet cell with Alt-Enter) stays inside its row. A cell is quoted
- * only when the quote opens it; a quote further into a cell (5" dish) does not join the rows after.
- */
-function splitRecords(text: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let inQuotes = false;
-  let cellStart = true;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inQuotes) {
-      if (c === '"' && text[i + 1] === '"') {
-        cur += '""';
-        i++;
-      } else {
-        if (c === '"') inQuotes = false;
-        cur += c;
-      }
-    } else if (c === "\r" || c === "\n") {
-      if (c === "\r" && text[i + 1] === "\n") i++;
-      out.push(cur);
-      cur = "";
-      cellStart = true;
-    } else {
-      if (c === '"' && cellStart) inQuotes = true;
-      cellStart = c === "," || c === "\t" || (cellStart && c === " ");
-      cur += c;
-    }
-  }
-  out.push(cur);
-  return out;
+  return splitFields(line, delim).map((s) => s.trim());
 }
 
 /**
  * Parse a CSV or TSV metadata table. First column = FCS file name (the join key); the remaining
- * columns are metadata fields. Delimiter auto-detected (tab if the header has more tabs than commas).
+ * columns are metadata fields. Delimiter auto-detected: tab if the header has more tabs than commas
+ * outside quoted fields (codecs/delimitedText.ts, the codec the table's writer also uses).
  */
 export function parseMetadataTable(text: string): ParsedMetadata {
   const lines = splitRecords(text).filter((l) => l.trim().length > 0);
   if (lines.length === 0) throw new Error("Metadata file is empty.");
   const header0 = lines[0];
-  const delim = (header0.match(/\t/g)?.length ?? 0) > (header0.match(/,/g)?.length ?? 0) ? "\t" : ",";
+  const delim = chooseDelimiter(header0);
   const header = splitLine(header0, delim);
   if (header.length < 2) throw new Error("Metadata table needs a filename column plus at least one field column.");
   const fileNameColumn = header[0];

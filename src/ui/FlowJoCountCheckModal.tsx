@@ -35,6 +35,7 @@ export function FlowJoCountCheckModal({ check, onExport, onClose }: Props) {
       case "flowjo-only": return t("in the workspace's record, not in this tree");
       case "gatelab-only": return t("not in the workspace's record");
       case "unrecorded": return t("no count recorded in the workspace");
+      case "not-available": return t("not available on this file: a gate it uses needs a channel the file lacks");
     }
   };
   const rows = current ? (differingOnly ? current.rows.filter((row) => row.delta !== 0) : current.rows) : [];

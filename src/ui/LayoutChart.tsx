@@ -35,6 +35,11 @@ export interface ChartData {
   missing: string[];
   /** Files without the median's channel. */
   noChannel: string[];
+  /**
+   * Files whose value is not available: a percentage of a parent or a file with no events, or a
+   * population beneath a gate on a channel the file lacks. They have no point and no value in the test.
+   */
+  notAvailable: string[];
 }
 
 /** How a median is drawn on the axis: the display scale its values are in. */
@@ -67,6 +72,7 @@ export function chartData(
   const points: ChartPoint[] = [];
   const missing: string[] = [];
   const noChannel: string[] = [];
+  const notAvailable: string[] = [];
   const scales = new Set<string>();
   for (const source of drawn) {
     let populationId = recipe.populationId;
@@ -105,6 +111,10 @@ export function chartData(
         missing.push(source.name);
         continue;
       }
+      if (value === null) {
+        notAvailable.push(source.name);
+        continue;
+      }
     }
     if (typeof value !== "number" || !Number.isFinite(value)) continue;
     const group = recipe.groupBy ? metadataById[source.id]?.[recipe.groupBy]?.trim() || UNASSIGNED_METADATA_VALUE : source.name;
@@ -115,7 +125,7 @@ export function chartData(
   const scale = scales.size ? ` (${[...scales].join(", ")})` : "";
   const axis = recipe.statistic === "median" ? `Median ${channelLabel}`.trim() + scale : CHART_STATISTIC_LABELS[recipe.statistic];
   const tested = recipe.groupBy ? groups.filter((g) => g.label !== UNASSIGNED_METADATA_VALUE) : [];
-  return { points, groups, test: recipe.test && recipe.groupBy ? testGroups(tested) : null, population: populationName, axis, missing, noChannel };
+  return { points, groups, test: recipe.test && recipe.groupBy ? testGroups(tested) : null, population: populationName, axis, missing, noChannel, notAvailable };
 }
 
 const format = (v: number): string => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Number(v.toPrecision(3))));

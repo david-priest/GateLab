@@ -5,6 +5,7 @@
 import type { WorkspaceFile } from "./engine/workspace";
 import type { WorkspaceFileV3 } from "./engine/workspaceV3";
 import { SAMPLE_ID_FIELD, type MetadataColumn } from "./engine/metadata";
+import { savedHostedSampleFor } from "./identity/identity";
 
 interface HostedSampleRef {
   readonly id: string;
@@ -13,8 +14,8 @@ interface HostedSampleRef {
 
 /**
  * The saved sample ids that now have other ids, each to the id its sample has in the reopened
- * object. The pairing is the hosted restore's own (src/host/hostedWorkspace.ts, hostedSamples):
- * the saved sample with the new id, else one with the sample's label, else the saved sample at
+ * object. The pairing is the hosted restore's own (src/host/hostedWorkspace.ts, hostedSamples;
+ * src/identity/identity.ts savedHostedSampleFor here): the saved sample with the new id, else one with the sample's label, else the saved sample at
  * the same place when it has no id. An object reopened under another R name has another dataset
  * id, so every saved id differs from the new one; a saved id that pairs with nothing is absent.
  */
@@ -36,11 +37,7 @@ export function savedSampleIdMap(
   });
   dataset.samples.forEach((sample, index) => {
     const next = `${dataset.id}:${sample.id}`;
-    const positional = saved[index];
-    const prior =
-      saved.find((candidate) => candidate.sampleId === next) ??
-      saved.find((candidate) => candidate.fileName === sample.label) ??
-      (positional && !positional.sampleId ? positional : undefined);
+    const prior = savedHostedSampleFor(saved, sample, dataset.id, index);
     if (prior?.sampleId && prior.sampleId !== next && !out.has(prior.sampleId)) out.set(prior.sampleId, next);
   });
   return out;

@@ -167,7 +167,7 @@ export function GateList({ state, derived, dispatch, labelForKey = (k) => k, bad
         const countText = isQuad
           ? t("4 populations")
           : counts && counts.event_count != null
-            ? `${counts.event_count.toLocaleString()} (${counts.percent_of_parent}%)` +
+            ? `${counts.event_count.toLocaleString()} (${counts.percent_of_parent != null ? `${counts.percent_of_parent}%` : "—"})` +
               (countScope ? ` · ${countScope}` : "")
             : "";
         const chText = `${labelForKey(gate.x_channel)} / ${labelForKey(gate.y_channel)}${isQuad ? `  · ${t("quadrant")}` : ""}`;

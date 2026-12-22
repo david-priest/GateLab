@@ -3,7 +3,7 @@
 // pairwise.wilcox.test(values, groups, p.adjust.method = "holm"), and the Wilcoxon signed-rank
 // test as wilcox.test(a, b, paired = TRUE). Pure; the rank-sum test itself is layoutChart's.
 
-import { formatP, normalUpperTail, wilcoxonRankSum } from "./layoutChart";
+import { formatP, normalUpperTail, omittedNote, wilcoxonRankSum } from "./layoutChart";
 
 export interface PairwiseComparison {
   /** Indices of the two groups compared, a < b. */
@@ -23,17 +23,19 @@ export interface SignedRankTest {
   /** The number of non-zero differences. */
   n: number;
   label: string;
+  /** Pairs left out because a value or their difference is not finite, when any were. */
+  omitted?: number;
 }
 
 /**
  * Holm's step-down adjustment, as R's p.adjust(p, "holm"): the i-th smallest of n p values is
- * multiplied by n − i + 1, kept from falling below the ones before it and capped at 1. Nulls stay
- * null and are not counted in n.
+ * multiplied by n − i + 1, kept from falling below the ones before it and capped at 1. Nulls and p
+ * values not available (NaN) stay null and are not counted in n, as R's p.adjust leaves NA out.
  */
 export function holmAdjust(p: readonly (number | null)[]): (number | null)[] {
   const order = p
     .map((value, index) => ({ value, index }))
-    .filter((e): e is { value: number; index: number } => e.value !== null)
+    .filter((e): e is { value: number; index: number } => e.value !== null && Number.isFinite(e.value))
     .sort((x, y) => x.value - y.value || x.index - y.index);
   const n = order.length;
   const out: (number | null)[] = p.map(() => null);
@@ -90,7 +92,11 @@ function signedRankCounts(n: number): Float64Array {
  */
 export function wilcoxonSignedRank(a: readonly number[], b: readonly number[]): SignedRankTest | null {
   if (a.length !== b.length) return null;
-  const all = a.map((v, i) => v - b[i]);
+  // A pair with a value or a difference that is not finite is left out, as R's wilcox.test omits
+  // non-finite values (?wilcox.test); the label says how many.
+  const differences = a.map((v, i) => v - b[i]);
+  const all = differences.filter((d) => Number.isFinite(d));
+  const omitted = differences.length - all.length;
   const zeroes = all.some((d) => d === 0);
   const diffs = all.filter((d) => d !== 0);
   const n = diffs.length;
@@ -123,5 +129,5 @@ export function wilcoxonSignedRank(a: readonly number[], b: readonly number[]): 
     const z = (d - 0.5 * Math.sign(d)) / sigma;
     p = Math.min(1, 2 * normalUpperTail(Math.abs(z)));
   }
-  return { name: "Wilcoxon signed-rank", statistic: v, p, n, label: `Wilcoxon signed-rank ${formatP(p)}` };
+  return { name: "Wilcoxon signed-rank", statistic: v, p, n, label: `Wilcoxon signed-rank ${formatP(p)}${omittedNote(omitted)}`, ...(omitted > 0 ? { omitted } : {}) };
 }

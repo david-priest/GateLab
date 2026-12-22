@@ -821,83 +821,7 @@ export function validateWorkspace(ws: WorkspaceFile): true {
   if (!isRecord(populations)) invalidWorkspace("populations must be an object keyed by population_id.");
 
   const gateIds = Object.keys(gates);
-  for (const [gateId, value] of Object.entries(gates)) {
-    if (!isRecord(value)) invalidWorkspace(`gate "${gateId}" is not an object.`);
-    const gate = value as unknown as Gate;
-    if (gate.gate_id !== gateId) invalidWorkspace(`gate map key "${gateId}" does not match its gate_id.`);
-    if (typeof gate.name !== "string" || gate.name.trim().length === 0) invalidWorkspace(`gate "${gateId}" has no name.`);
-    if (typeof gate.x_channel !== "string" || !gate.x_channel || typeof gate.y_channel !== "string" || !gate.y_channel) {
-      invalidWorkspace(`gate "${gateId}" has invalid channel identifiers.`);
-    }
-    // The transforms introduced with FlowJo's own rule are held to their readers' checks: a grid
-    // (flowjoChannels) that cannot be built, or a biex table this build cannot build, would
-    // otherwise be evaluated as something else. Every other kind is read as it always was.
-    for (const spec of Object.values((gate as { transforms?: Record<string, unknown> }).transforms ?? {})) {
-      if (!isRecord(spec)) continue;
-      const table = spec.tableChannels;
-      const bad = spec.kind === "flowjoChannels"
-        ? parseFlowJoGridSpec(spec) === null
-        : spec.kind === "biex" && table !== undefined && !(typeof table === "number" && Number.isInteger(table) && table > 1);
-      if (bad) invalidWorkspace(`gate "${gateId}" has an invalid ${String(spec.kind)} transform.`);
-    }
-    if (gate.gate_type === "polygon" || gate.gate_type === "rectangle") {
-      const minVertices = gate.gate_type === "polygon" ? 3 : 2;
-      if (!Array.isArray(gate.vertices) || gate.vertices.length < minVertices || !gate.vertices.every(finitePair)) {
-        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid geometry.`);
-      }
-      // A value this build does not know would be evaluated as the default rule without a word.
-      // Absent is valid: a rectangle saved before the field existed is closed (RectangleBounds).
-      if (gate.bounds !== undefined && (gate.gate_type !== "rectangle" || !isRectangleBounds(gate.bounds))) {
-        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has an invalid bounds value.`);
-      }
-      // FlowJo's raw vertices for a grid polygon, and the axes a rule-imported FlowJo rectangle was
-      // saved on (models.ts): read only by the FlowJo export, and refused whole when malformed.
-      if (gate.flowjo_vertices !== undefined && (gate.gate_type !== "polygon" || !Array.isArray(gate.flowjo_vertices)
-        || gate.flowjo_vertices.length !== gate.vertices.length || !gate.flowjo_vertices.every(finitePair))) {
-        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid vertices from a FlowJo workspace.`);
-      }
-      if (gate.flowjo_axes !== undefined && (gate.gate_type !== "rectangle" || !isRecord(gate.flowjo_axes)
-        || !Object.values(gate.flowjo_axes).every((axis) => parseFlowJoGridAxis(axis) !== null))) {
-        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid axes from a FlowJo workspace.`);
-      }
-      // The bounds FlowJo saved where its rule opened one: finite or null, per channel.
-      const boundOrNull = (n: unknown): boolean => n === null || (typeof n === "number" && Number.isFinite(n));
-      if (gate.flowjo_bounds !== undefined && (gate.gate_type !== "rectangle" || !isRecord(gate.flowjo_bounds)
-        || !Object.values(gate.flowjo_bounds).every((b) => Array.isArray(b) && b.length === 2 && b.every(boundOrNull)))) {
-        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid bounds from a FlowJo workspace.`);
-      }
-      const fp = gate.flowjo_polygon as unknown;
-      if (fp !== undefined && (gate.gate_type !== "polygon" || !isRecord(fp) || !Number.isInteger(fp.quadId)
-        || !(fp.gateResolution === null || Number.isInteger(fp.gateResolution)))) {
-        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid polygon attributes from a FlowJo workspace.`);
-      }
-    } else if (gate.gate_type === "quadrant") {
-      if (!finitePair(gate.center)) invalidWorkspace(`quadrant gate "${gateId}" has an invalid center.`);
-      if (gate.curl !== undefined && !validCurl(gate.curl)) {
-        invalidWorkspace(`quadrant gate "${gateId}" has an invalid curl.`);
-      }
-      if (gate.arms !== undefined && (gate.curl !== undefined || !validArms(gate.center, gate.arms))) {
-        invalidWorkspace(`quadrant gate "${gateId}" has invalid arms.`);
-      }
-    } else if (gate.gate_type === "ellipse") {
-      // An ellipse carries the Gating-ML form and no vertices at all: mean, a symmetric 2x2
-      // covariance, and the distanceSquare the boundary sits at. Everything drawn or evaluated
-      // is derived from those, so they are what has to survive the round trip.
-      if (!finitePair(gate.mean)) invalidWorkspace(`ellipse gate "${gateId}" has an invalid mean.`);
-      const cov = gate.covariance as unknown;
-      if (!Array.isArray(cov) || cov.length !== 2 || !cov.every(finitePair)) {
-        invalidWorkspace(`ellipse gate "${gateId}" has an invalid covariance matrix.`);
-      }
-      const [[, b], [c]] = cov as [[number, number], [number, number]];
-      if (b !== c) invalidWorkspace(`ellipse gate "${gateId}" has a non-symmetric covariance matrix.`);
-      if (typeof gate.distance_square !== "number" || !Number.isFinite(gate.distance_square)
-        || gate.distance_square <= 0) {
-        invalidWorkspace(`ellipse gate "${gateId}" has an invalid distance_square.`);
-      }
-    } else {
-      invalidWorkspace(`gate "${gateId}" has unsupported gate_type "${String((gate as { gate_type?: unknown }).gate_type)}".`);
-    }
-  }
+  validateWorkspaceGates(gates);
 
   const order = ws.gating.gate_order;
   if (!Array.isArray(order) || !order.every((id) => typeof id === "string")) {
@@ -1043,6 +967,92 @@ export function validateWorkspace(ws: WorkspaceFile): true {
     invalidWorkspace("selected_gate_id does not identify a gate.");
   }
   return true;
+}
+
+/**
+ * Each gate on its own: its id, name, channels and transforms, and its geometry (every vertex,
+ * centre, mean and covariance finite). validateWorkspace applies it to every saved workspace, and
+ * the version 3 packers (workspaceV3.ts) before they write, so that no save writes a gate the
+ * reopen would refuse: JSON writes a non-finite coordinate as null.
+ */
+export function validateWorkspaceGates(gates: Record<string, unknown>): void {
+  for (const [gateId, value] of Object.entries(gates)) {
+    if (!isRecord(value)) invalidWorkspace(`gate "${gateId}" is not an object.`);
+    const gate = value as unknown as Gate;
+    if (gate.gate_id !== gateId) invalidWorkspace(`gate map key "${gateId}" does not match its gate_id.`);
+    if (typeof gate.name !== "string" || gate.name.trim().length === 0) invalidWorkspace(`gate "${gateId}" has no name.`);
+    if (typeof gate.x_channel !== "string" || !gate.x_channel || typeof gate.y_channel !== "string" || !gate.y_channel) {
+      invalidWorkspace(`gate "${gateId}" has invalid channel identifiers.`);
+    }
+    // The transforms introduced with FlowJo's own rule are held to their readers' checks: a grid
+    // (flowjoChannels) that cannot be built, or a biex table this build cannot build, would
+    // otherwise be evaluated as something else. Every other kind is read as it always was.
+    for (const spec of Object.values((gate as { transforms?: Record<string, unknown> }).transforms ?? {})) {
+      if (!isRecord(spec)) continue;
+      const table = spec.tableChannels;
+      const bad = spec.kind === "flowjoChannels"
+        ? parseFlowJoGridSpec(spec) === null
+        : spec.kind === "biex" && table !== undefined && !(typeof table === "number" && Number.isInteger(table) && table > 1);
+      if (bad) invalidWorkspace(`gate "${gateId}" has an invalid ${String(spec.kind)} transform.`);
+    }
+    if (gate.gate_type === "polygon" || gate.gate_type === "rectangle") {
+      const minVertices = gate.gate_type === "polygon" ? 3 : 2;
+      if (!Array.isArray(gate.vertices) || gate.vertices.length < minVertices || !gate.vertices.every(finitePair)) {
+        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid geometry.`);
+      }
+      // A value this build does not know would be evaluated as the default rule without a word.
+      // Absent is valid: a rectangle saved before the field existed is closed (RectangleBounds).
+      if (gate.bounds !== undefined && (gate.gate_type !== "rectangle" || !isRectangleBounds(gate.bounds))) {
+        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has an invalid bounds value.`);
+      }
+      // FlowJo's raw vertices for a grid polygon, and the axes a rule-imported FlowJo rectangle was
+      // saved on (models.ts): read only by the FlowJo export, and refused whole when malformed.
+      if (gate.flowjo_vertices !== undefined && (gate.gate_type !== "polygon" || !Array.isArray(gate.flowjo_vertices)
+        || gate.flowjo_vertices.length !== gate.vertices.length || !gate.flowjo_vertices.every(finitePair))) {
+        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid vertices from a FlowJo workspace.`);
+      }
+      if (gate.flowjo_axes !== undefined && (gate.gate_type !== "rectangle" || !isRecord(gate.flowjo_axes)
+        || !Object.values(gate.flowjo_axes).every((axis) => parseFlowJoGridAxis(axis) !== null))) {
+        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid axes from a FlowJo workspace.`);
+      }
+      // The bounds FlowJo saved where its rule opened one: finite or null, per channel.
+      const boundOrNull = (n: unknown): boolean => n === null || (typeof n === "number" && Number.isFinite(n));
+      if (gate.flowjo_bounds !== undefined && (gate.gate_type !== "rectangle" || !isRecord(gate.flowjo_bounds)
+        || !Object.values(gate.flowjo_bounds).every((b) => Array.isArray(b) && b.length === 2 && b.every(boundOrNull)))) {
+        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid bounds from a FlowJo workspace.`);
+      }
+      const fp = gate.flowjo_polygon as unknown;
+      if (fp !== undefined && (gate.gate_type !== "polygon" || !isRecord(fp) || !Number.isInteger(fp.quadId)
+        || !(fp.gateResolution === null || Number.isInteger(fp.gateResolution)))) {
+        invalidWorkspace(`${gate.gate_type} gate "${gateId}" has invalid polygon attributes from a FlowJo workspace.`);
+      }
+    } else if (gate.gate_type === "quadrant") {
+      if (!finitePair(gate.center)) invalidWorkspace(`quadrant gate "${gateId}" has an invalid center.`);
+      if (gate.curl !== undefined && !validCurl(gate.curl)) {
+        invalidWorkspace(`quadrant gate "${gateId}" has an invalid curl.`);
+      }
+      if (gate.arms !== undefined && (gate.curl !== undefined || !validArms(gate.center, gate.arms))) {
+        invalidWorkspace(`quadrant gate "${gateId}" has invalid arms.`);
+      }
+    } else if (gate.gate_type === "ellipse") {
+      // An ellipse carries the Gating-ML form and no vertices at all: mean, a symmetric 2x2
+      // covariance, and the distanceSquare the boundary sits at. Everything drawn or evaluated
+      // is derived from those, so they are what has to survive the round trip.
+      if (!finitePair(gate.mean)) invalidWorkspace(`ellipse gate "${gateId}" has an invalid mean.`);
+      const cov = gate.covariance as unknown;
+      if (!Array.isArray(cov) || cov.length !== 2 || !cov.every(finitePair)) {
+        invalidWorkspace(`ellipse gate "${gateId}" has an invalid covariance matrix.`);
+      }
+      const [[, b], [c]] = cov as [[number, number], [number, number]];
+      if (b !== c) invalidWorkspace(`ellipse gate "${gateId}" has a non-symmetric covariance matrix.`);
+      if (typeof gate.distance_square !== "number" || !Number.isFinite(gate.distance_square)
+        || gate.distance_square <= 0) {
+        invalidWorkspace(`ellipse gate "${gateId}" has an invalid distance_square.`);
+      }
+    } else {
+      invalidWorkspace(`gate "${gateId}" has unsupported gate_type "${String((gate as { gate_type?: unknown }).gate_type)}".`);
+    }
+  }
 }
 
 /** Pack workspace JSON + each sample's FCS bytes (keyed by dataPath) into a bundled .gatelab zip. */

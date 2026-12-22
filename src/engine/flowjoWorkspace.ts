@@ -1557,7 +1557,7 @@ function summariseTree(roots: Element[], index: number): FlowJoTreeSummary {
   const shown = roots.filter((r) => !isOperandHelper(r));
   const first = shown[0] ?? roots[0];
   const counted = roots.length > 1 ? first.parentElement?.parentElement ?? first : first;
-  const raw = Number(counted.getAttribute("count"));
+  const raw = recordedCount(counted);
   return {
     index,
     name: roots.length > 1
@@ -1778,7 +1778,7 @@ export function listFlowJoWorkspaceSamples(xmlText: string, translate: NoteTrans
       if (unsupported) unsupportedCount++;
       return false;
     });
-    const rawCount = Number(node.getAttribute("count"));
+    const rawCount = recordedCount(node);
     const name = node.getAttribute("name") ?? "";
     const trees = sampleTrees(node).map(summariseTree);
     return {
@@ -2923,7 +2923,7 @@ export function flowJoWorkspaceToGatingML(
 
   const visitPopulation = (pop: Element, depth: number): boolean => {
     const name = qualifiedNames.get(pop) ?? pop.getAttribute("name") ?? `population_${serial + 1}`;
-    const count = Number(pop.getAttribute("count"));
+    const count = recordedCount(pop);
 
     // A Boolean node has no gate of its own: an AndNode names the populations it intersects,
     // and a NotNode names the population it is the complement of. Resolving those needs gate
@@ -4127,4 +4127,14 @@ export function resolveFlowJoTarget(
   if (target.entryId !== null && target.entryId === activeId) return { kind: "apply" };
   if (target.entryId !== null && loaded.some((e) => e.id === target.entryId)) return { kind: "switch", id: target.entryId };
   return { kind: "absent", wanted: [...target.names] };
+}
+
+/**
+ * The event count FlowJo recorded on a node, or NaN where it recorded none: an absent or blank
+ * `count` is not a measured 0 (`Number(null)` is 0), and a workbench with no saved result writes
+ * none (V04). An explicit 0 stays 0.
+ */
+function recordedCount(node: Element): number {
+  const text = node.getAttribute("count");
+  return text === null || text.trim() === "" ? Number.NaN : Number(text);
 }

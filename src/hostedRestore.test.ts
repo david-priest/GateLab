@@ -32,6 +32,21 @@ describe("savedSampleIdMap", () => {
   });
 });
 
+describe("savedSampleIdMap, unchanged by its move onto src/identity", () => {
+  it("gives two samples of one label the first saved sample of that label, and the second saved id no new id", () => {
+    const saved = { samples: [{ sampleId: "sce-old:s0", fileName: "D1" }, { sampleId: "sce-old:s1", fileName: "D1" }] };
+    const twoOfOneLabel = { id: "sce-new", samples: [{ id: "s0", label: "D1" }, { id: "s1", label: "D1" }] };
+    expect([...savedSampleIdMap(saved, twoOfOneLabel)]).toEqual([["sce-old:s0", "sce-new:s0"]]);
+  });
+
+  it("compares a label with a saved name exactly: no case or Unicode form is ignored", () => {
+    const nfc = "Caf\u00e9";
+    const saved = { samples: [{ sampleId: "sce-old:a", fileName: "D1" }, { sampleId: "sce-old:b", fileName: nfc.normalize("NFD") }] };
+    const reopened = { id: "sce-new", samples: [{ id: "s0", label: "d1" }, { id: "s1", label: nfc }] };
+    expect(savedSampleIdMap(saved, reopened).size).toBe(0);
+  });
+});
+
 describe("remapSampleIds", () => {
   it("replaces ids in strings, lists and keys, and leaves every other value as it is", () => {
     const ids = new Map([["a:1", "b:1"]]);

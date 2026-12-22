@@ -85,7 +85,8 @@ export function pooledGateOverlays(
   if (!reference) return [];
   const parentCount = parts.reduce((total, part) => total + Math.max(0, part.populationCount), 0);
   const round2 = (value: number) => Math.round(value * 100) / 100;
-  const percent = (count: number) => (parentCount > 0 ? round2((count / parentCount) * 100) : 0);
+  // Of no events a percentage is not available (null), not 0.
+  const percent = (count: number) => (parentCount > 0 ? round2((count / parentCount) * 100) : null);
   const out: GateOverlay[] = [];
   for (const overlay of reference.gates) {
     const canonical = canonicalGateId(overlay.gate_id, reference.tree, trees);
@@ -98,6 +99,12 @@ export function pooledGateOverlays(
       const quadrantCounts = (overlay.quadrant_counts ?? []).map((_, index) =>
         counterparts.reduce((total, part) => total + (part?.quadrant_counts?.[index] ?? 0), 0));
       out.push({ ...overlay, quadrant_counts: quadrantCounts, quadrant_pcts: quadrantCounts.map(percent) });
+      continue;
+    }
+    // A file the gate cannot be counted on (its count null: a channel it lacks) leaves the pooled
+    // count not available rather than a sum over the other files.
+    if (counterparts.some((part) => part?.event_count === null)) {
+      out.push({ ...overlay, event_count: null, percent_of_parent: null });
       continue;
     }
     const inside = counterparts.reduce((total, part) => total + (part?.event_count ?? 0), 0);

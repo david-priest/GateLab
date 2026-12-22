@@ -4,6 +4,7 @@
 //   *_toggle_select → selected_gate_ids / selected_pop_ids (no re-render / scroll reset)
 // Counts/percentages come from applyGatingStrategy (gate_engine.R) on gating-space data.
 
+import { isFiniteEllipse } from "./plots/ellipseHandles";
 import {
   newGate,
   newQuadrantGate,
@@ -563,25 +564,105 @@ export type Action =
   | { type: "undo" }
   | { type: "redo" };
 
-const LOCKED_STRUCTURE_ACTIONS = new Set<Action["type"]>([
-  "addGate", "addEllipse", "addQuadrant", "addPopulation",
-  "renameGate", "renamePopulation", "renamePopulations", "setPopulationColor", "setPopulationGateRefs",
-  "movePopulation", "movePopulations", "copyPopulations", "editPopulation",
-  "deletePopulations", "bulkRenamePopulations", "bulkEditPopulations",
-  "moveSelectedPopulations", "duplicateSelectedPopulations", "deleteGates",
-  "importGating",
-]);
+/**
+ * How an action reaches a hierarchy's structure-locked copies, one entry per action type, so a new
+ * action does not compile until it is classed:
+ * - "structure": changes the tree's structure. On a structure-locked tree it is routed to the tree
+ *   it follows (routeAdditionToTemplate), and it reaches the locked copies (propagateToLockedCopies).
+ * - "geometry": changes a gate's geometry, or the tree's order, and reaches the locked copies.
+ * - "local": reaches no copy. A label move reaches its gate's family itself (moveGateLabel),
+ *   copies and originals alike, not only the locked copies.
+ */
+export type ActionPropagation = "structure" | "geometry" | "local";
+export const ACTION_PROPAGATION: Readonly<Record<Action["type"], ActionPropagation>> = {
+  newWorkspace: "local",
+  loadSample: "local",
+  clearGating: "local",
+  addGate: "structure",
+  addGates: "local",
+  addEllipse: "structure",
+  addQuadrant: "structure",
+  setQuadrantCurl: "geometry",
+  setQuadrantArm: "geometry",
+  growSpiderBox: "geometry",
+  addPopulation: "structure",
+  setActivePopulation: "local",
+  selectPopulations: "local",
+  selectGates: "local",
+  selectGate: "local",
+  toggleGateSelect: "local",
+  togglePopSelect: "local",
+  renameGate: "structure",
+  setGateColour: "local",
+  moveGateLabel: "local",
+  editGate: "geometry",
+  editGates: "geometry",
+  moveEllipse: "geometry",
+  reshapeEllipse: "geometry",
+  moveQuadrantCenter: "geometry",
+  renamePopulation: "structure",
+  renamePopulations: "structure",
+  setPopulationColor: "structure",
+  setPopulationGateRefs: "structure",
+  movePopulation: "structure",
+  movePopulations: "structure",
+  copyPopulations: "structure",
+  editPopulation: "structure",
+  deletePopulations: "structure",
+  bulkRenamePopulations: "structure",
+  bulkEditPopulations: "structure",
+  moveSelectedPopulations: "structure",
+  setPopSelection: "local",
+  addHierarchy: "local",
+  addHierarchyCopies: "local",
+  switchHierarchy: "local",
+  revertGateToGroup: "local",
+  applyGateToGroup: "local",
+  editGateIn: "local",
+  editGatesIn: "local",
+  setGateTailored: "local",
+  promoteCopyToTemplate: "local",
+  replaceHierarchyCopies: "local",
+  assignFileHierarchies: "local",
+  removeFiles: "local",
+  setHierarchyStructureLocked: "local",
+  unlinkHierarchy: "local",
+  renameHierarchy: "local",
+  deleteHierarchy: "local",
+  makeCurrentHierarchy: "local",
+  addHierarchyFamily: "local",
+  deleteHierarchyFamily: "local",
+  duplicateSelectedPopulations: "structure",
+  deleteGates: "structure",
+  clearGateSelection: "local",
+  clearPopSelection: "local",
+  sortGatesAlpha: "geometry",
+  sortPopulationsAlpha: "geometry",
+  importGating: "structure",
+  loadWorkspace: "local",
+  addGroup: "local",
+  renameGroup: "local",
+  reorderGroups: "local",
+  setGroupColour: "local",
+  setFileGroup: "local",
+  deleteGroup: "local",
+  revertCopyToSource: "local",
+  followSourceAgain: "local",
+  adoptStrategy: "local",
+  undo: "local",
+  redo: "local",
+};
+
+const actionsOfClass = (...classes: ActionPropagation[]) =>
+  new Set((Object.keys(ACTION_PROPAGATION) as Action["type"][]).filter((type) => classes.includes(ACTION_PROPAGATION[type])));
+
+const LOCKED_STRUCTURE_ACTIONS = actionsOfClass("structure");
 
 /**
  * Edits to a hierarchy that reach its structure-locked copies: everything that changes the
- * tree's structure, and every change of a gate's geometry. A label move reaches its gate's
- * family itself (moveGateLabel), copies and originals alike, not only the locked copies.
+ * tree's structure, and every change of a gate's geometry.
  */
-const PROPAGATED_ACTIONS = new Set<Action["type"]>([
-  ...LOCKED_STRUCTURE_ACTIONS,
-  "editGate", "editGates", "moveEllipse", "reshapeEllipse", "moveQuadrantCenter", "setQuadrantCurl",
-  "setQuadrantArm", "growSpiderBox", "sortGatesAlpha", "sortPopulationsAlpha",
-]);
+const PROPAGATED_ACTIONS = actionsOfClass("structure", "geometry");
 
 /**
  * The factor a spider quadrant's arm ends move out by, about its centre, for its box to hold `box`
@@ -1455,6 +1536,10 @@ function reduceCore(state: CoreState, action: Action): CoreState {
     case "moveEllipse": {
       const g = state.gates[action.gateId];
       if (!g || g.gate_type !== "ellipse") return state;
+      if (!action.mean.every(Number.isFinite)) {
+        console.error(`[GateLab] refused a non-finite ellipse centre for ${action.gateId}`, action.mean);
+        return state;
+      }
       const gates = { ...state.gates, [action.gateId]: { ...withEditRecord(g, action.record), mean: action.mean } };
       return { ...state, ...pushUndo(state), gates, gate_version: state.gate_version + 1 };
     }
@@ -1462,6 +1547,12 @@ function reduceCore(state: CoreState, action: Action): CoreState {
     case "reshapeEllipse": {
       const g = state.gates[action.gateId];
       if (!g || g.gate_type !== "ellipse") return state;
+      // A handle conversion that went wrong (NaN, an infinite or a non-positive covariance) must not
+      // be stored: the gate would vanish from the plot and hold no event.
+      if (!isFiniteEllipse(action.mean, action.covariance)) {
+        console.error(`[GateLab] refused a non-finite ellipse for ${action.gateId}`, action.mean, action.covariance);
+        return state;
+      }
       const gates = {
         ...state.gates,
         [action.gateId]: { ...withEditRecord(g, action.record), mean: action.mean, covariance: action.covariance },
@@ -2806,9 +2897,15 @@ function reduceCore(state: CoreState, action: Action): CoreState {
     }
 
     default:
+      // Every Action type has its case above, or this does not compile. At run time an action from
+      // outside the type (an untyped caller) is still ignored, as before.
+      assertNever(action);
       return state;
   }
 }
+
+/** Compile-time exhaustiveness: `action` is `never` only when every Action type has its case. */
+function assertNever(_action: never): void {}
 
 /** Drop quadrant gates once no population references them any more
  *  (.prune_orphaned_quadrant_gates). Poly/rect gates persist even if unreferenced. */
@@ -2883,6 +2980,11 @@ export interface TreeStats {
   event_count: Record<string, number | null>;
   percent_of_parent: Record<string, number | null>;
   percent_of_total: Record<string, number | null>;
+  /**
+   * Per population, its parent's events with no value (NaN) on a referenced gate's axis, which are
+   * counted outside that gate (applyGatingStrategy). A population left out, or no record, means none.
+   */
+  not_evaluated?: Record<string, number>;
 }
 
 export interface Derived {
@@ -3068,7 +3170,7 @@ function recomputeGatingWith(sample: Sample | null, state: GatingTree, memos: We
   // that depend on none of the changed masks are taken from it (a moved leaf gate regates only the
   // leaves that use it). Each such population's members are the same, so its mask and count are.
   const reuse = reuseOfLastGating(lastGatings.get(memos)?.get(sample), state, data.n, gateMasks);
-  const { masks, populations } = applyGatingStrategy(
+  const { masks, populations, notEvaluated } = applyGatingStrategy(
     state.gates,
     pops,
     state.root_population_id,
@@ -3078,6 +3180,8 @@ function recomputeGatingWith(sample: Sample | null, state: GatingTree, memos: We
   );
 
   const rootCount = populations[state.root_population_id].event_count ?? 0;
+  // Of total is not available (null) in a file with no events, and for a population whose count is
+  // not available; it was 0, and 100 for the root of an empty file.
   const event_count: Record<string, number | null> = {};
   const percent_of_parent: Record<string, number | null> = {};
   const percent_of_total: Record<string, number | null> = {};
@@ -3085,16 +3189,17 @@ function recomputeGatingWith(sample: Sample | null, state: GatingTree, memos: We
     const pop = populations[pid];
     event_count[pid] = pop.event_count;
     percent_of_parent[pid] = pop.percent_of_parent;
-    if (pid === state.root_population_id) percent_of_total[pid] = 100;
-    else percent_of_total[pid] = rootCount > 0 ? round2(((pop.event_count ?? 0) / rootCount) * 100) : 0;
+    if (rootCount <= 0 || pop.event_count === null) percent_of_total[pid] = null;
+    else if (pid === state.root_population_id) percent_of_total[pid] = 100;
+    else percent_of_total[pid] = round2((pop.event_count / rootCount) * 100);
   }
 
   let byMemo = lastGatings.get(memos);
   if (!byMemo) lastGatings.set(memos, (byMemo = new WeakMap()));
-  byMemo.set(sample, { populations: state.populations, rootId: state.root_population_id, n: data.n, gateMasks, masks, counts: event_count });
+  byMemo.set(sample, { populations: state.populations, rootId: state.root_population_id, n: data.n, gateMasks, masks, counts: event_count, notEvaluated });
 
   const result = withRetainedMasks<GatingDerived>(
-    { stats: { event_count, percent_of_parent, percent_of_total }, populations, gateMasks },
+    { stats: { event_count, percent_of_parent, percent_of_total, not_evaluated: notEvaluated }, populations, gateMasks },
     masks,
     masksRebuiltFrom(sample, state.gates, state.populations, state.root_population_id, gateMasks),
     memos,
@@ -3144,7 +3249,7 @@ function reuseOfLastGating(last: LastGating | undefined, state: GatingTree, n: n
     if (!(key in last.gateMasks)) return undefined;
     if (gateMasks[key] !== last.gateMasks[key]) changed.add(key);
   }
-  return { masks: last.masks, counts: last.counts, changed };
+  return { masks: last.masks, counts: last.counts, notEvaluated: last.notEvaluated, changed };
 }
 
 interface LastGating {
@@ -3154,6 +3259,7 @@ interface LastGating {
   gateMasks: GateMaskCache;
   masks: MaskMap;
   counts: Record<string, number | null>;
+  notEvaluated: Record<string, number>;
 }
 
 /** The last gating made with each memo map for each sample, and what it was made from (recomputeGatingWith). */

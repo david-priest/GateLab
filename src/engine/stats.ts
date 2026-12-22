@@ -78,12 +78,18 @@ export function computePopulationStats(
   const rows: StatsRow[] = order.map(({ popId, depth, isLastPath }) => {
     const pop = populations[popId];
     const mask = masks[popId] ?? null;
-    const n = eventCount[popId] ?? (mask ? countMask(mask) : sample.fcs.nEvents);
     const cells: Record<string, number | null> = {};
+    // A count of null is "not available" (the population refers to a channel this file lacks, or
+    // lies beneath one that does): every cell of its row is too, rather than a count of the mask.
+    if (popId in eventCount && eventCount[popId] === null) {
+      for (const column of columns) cells[column.key] = null;
+      return { popId, depth, isLastPath, name: pop?.name ?? popId, cells };
+    }
+    const n = eventCount[popId] ?? (mask ? countMask(mask) : sample.fcs.nEvents);
 
     if (statTypes.includes("count")) cells.count = n;
     if (statTypes.includes("pct_parent")) {
-      if (popId === rootId || !pop?.parent_id) cells.pct_parent = 100;
+      if (popId === rootId || !pop?.parent_id) cells.pct_parent = nTotal > 0 ? 100 : null;
       else {
         const pn = eventCount[pop.parent_id] ?? 0;
         cells.pct_parent = pn > 0 ? round((n / pn) * 100, 2) : null;

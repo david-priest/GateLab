@@ -1250,9 +1250,15 @@ export function buildFigurePanel(
         reference &&
         (source.sample.activeLayer !== reference.sample.activeLayer ||
           (type === "heatmap" ? present : [x, ...(type === "biplot" ? [y] : [])]).some((key) => {
+            // A heatmap channel is compared with the first file of the panel that has it: one the
+            // first file lacks is left blank for the panel below, not an identity mismatch, so the
+            // panel no longer depends on which file comes first (E20).
+            const holder = type === "heatmap"
+              ? panel.samples.map((id) => sources.find((s) => s.id === id)).find((s) => s !== undefined && s.sample.index(key) !== undefined) ?? reference
+              : reference;
             const a = source.sample.channels[source.sample.index(key)!],
-              ri = reference.sample.index(key),
-              b = ri === undefined ? undefined : reference.sample.channels[ri];
+              ri = holder.sample.index(key),
+              b = ri === undefined ? undefined : holder.sample.channels[ri];
             return !b || a.marker !== b.marker || a.pnn !== b.pnn;
           }))
       )

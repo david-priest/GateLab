@@ -14,7 +14,7 @@ import { gateChannelKeys, remapGateChannels } from "./engine/workspaceChannelKey
 import type { StoredHierarchy } from "./engine/hierarchies";
 import type { Gate, PopulationMap } from "./engine/models";
 import type { WorkspaceFile } from "./engine/workspace";
-import { coreReducer, type Action, type CoreState } from "./store";
+import { coreReducer, initialCoreState, type Action, type CoreState } from "./store";
 import { recordLegacyCytofTransforms, type FileGateTransforms, type TailoredForTransform } from "./gating/cytofGateTransforms";
 import { workspaceGatingRecord } from "./workspaceRecords";
 
@@ -88,15 +88,32 @@ export function restoredGatingStateOn(
   saved: SavedGatingState,
   loadedFileIds: readonly string[],
   files?: readonly FileGateTransforms[],
-): { state: CoreState; note: string | null; tailored: TailoredForTransform[] } {
-  const gating = structuredClone(saved.gating);
+): { state: CoreState; note: string | null; tailored: TailoredForTransform[]; recordedGates: string[] } {
   const known = new Set(saved.files);
   const assignments = (then: Record<string, string>, now: Record<string, string>) =>
     Object.fromEntries(loadedFileIds.flatMap((fileId) => {
       const to = known.has(fileId) ? then[fileId] : now[fileId];
       return to ? [[fileId, to]] : [];
     }));
-  const load: Extract<Action, { type: "loadWorkspace" }> = {
+  // The reducer drops an assignment naming a tree or a group the saved state does not hold.
+  const load = savedStateLoad(saved, assignments(saved.file_hierarchies, state.file_hierarchies), assignments(saved.file_groups, state.file_groups));
+  const migrated = files ? recordLegacyCytofTransforms(load, files) : { load, note: null, tailored: [], recordedGates: [] };
+  const restored = coreReducer(state, migrated.load);
+  const loaded = new Set(loadedFileIds);
+  const absentOwners = [...new Set(restored.hierarchies.flatMap((tree) =>
+    tree.owner_sample_id !== undefined && !loaded.has(tree.owner_sample_id) ? [tree.owner_sample_id] : []))];
+  return {
+    state: absentOwners.length > 0 ? coreReducer(restored, { type: "removeFiles", fileIds: absentOwners }) : restored,
+    note: migrated.note,
+    tailored: migrated.tailored,
+    recordedGates: migrated.recordedGates,
+  };
+}
+
+/** A saved state's gating as the reducer's loadWorkspace installs it, with the given file assignments. */
+function savedStateLoad(saved: SavedGatingState, fileHierarchies: Record<string, string>, fileGroups: Record<string, string>): Extract<Action, { type: "loadWorkspace" }> {
+  const gating = structuredClone(saved.gating);
+  return {
     type: "loadWorkspace",
     gates: gating.gates,
     gate_order: gating.gate_order,
@@ -112,21 +129,34 @@ export function restoredGatingStateOn(
       gate_order: tree.gate_order ?? Object.keys(tree.gates ?? {}),
       selected_pop_ids: [],
     }) as StoredHierarchy),
-    // The reducer drops an assignment naming a tree or a group the saved state does not hold.
-    file_hierarchies: assignments(saved.file_hierarchies, state.file_hierarchies),
+    file_hierarchies: fileHierarchies,
     groups: gating.groups ?? [],
-    file_groups: assignments(saved.file_groups, state.file_groups),
+    file_groups: fileGroups,
   };
-  const migrated = files ? recordLegacyCytofTransforms(load, files) : { load, note: null, tailored: [] };
-  const restored = coreReducer(state, migrated.load);
-  const loaded = new Set(loadedFileIds);
-  const absentOwners = [...new Set(restored.hierarchies.flatMap((tree) =>
-    tree.owner_sample_id !== undefined && !loaded.has(tree.owner_sample_id) ? [tree.owner_sample_id] : []))];
-  return {
-    state: absentOwners.length > 0 ? coreReducer(restored, { type: "removeFiles", fileIds: absentOwners }) : restored,
-    note: migrated.note,
-    tailored: migrated.tailored,
-  };
+}
+
+/**
+ * `saved` with each legacy CyTOF gate given the transform the loaded `files` it was saved with read
+ * it in now (gating/cytofGateTransforms.ts), for a file's cofactor or instrument about to change:
+ * restored later, the state counts what it counts restored now (TI-1, TI-2). A file at another
+ * cofactor than the tree's other files gets its own copy in the state, as on open. The same object
+ * when the state holds no legacy CyTOF gate.
+ */
+export function gatingStateWithLegacyTransforms(
+  saved: SavedGatingState,
+  files: readonly FileGateTransforms[],
+): { saved: SavedGatingState; recordedGates: string[]; tailored: TailoredForTransform[] } {
+  const migrated = recordLegacyCytofTransforms(savedStateLoad(saved, saved.file_hierarchies, saved.file_groups), files.filter((f) => saved.files.includes(f.id)));
+  if (!migrated.recordedGates.length) return { saved, recordedGates: [], tailored: [] };
+  const installed = coreReducer(initialCoreState(), migrated.load);
+  // Through JSON, as captureGatingState keeps a state.
+  const next = JSON.parse(JSON.stringify({
+    ...saved,
+    gating: workspaceGatingRecord(installed),
+    file_hierarchies: installed.file_hierarchies,
+    file_groups: installed.file_groups,
+  })) as SavedGatingState;
+  return { saved: next, recordedGates: migrated.recordedGates, tailored: migrated.tailored };
 }
 
 /** Keys sorted, so two records holding the same values read the same whatever built them. */

@@ -17,11 +17,11 @@ import type { CompensationScreenState } from "./useCompensationScreen";
 type ScreenFilter = "attention" | "bound" | "consistent" | "dim" | "all";
 
 const FILTER_VERDICTS: Record<ScreenFilter, readonly ScreenVerdict[]> = {
-  attention: ["above-data", "below-floor"],
+  attention: ["above-data", "below-floor", "unreadable"],
   bound: ["upper-bound-only"],
   consistent: ["consistent"],
   dim: ["too-dim"],
-  all: ["above-data", "below-floor", "upper-bound-only", "consistent", "too-dim"],
+  all: ["above-data", "below-floor", "unreadable", "upper-bound-only", "consistent", "too-dim"],
 };
 
 const FILTER_LABELS: Record<ScreenFilter, string> = {

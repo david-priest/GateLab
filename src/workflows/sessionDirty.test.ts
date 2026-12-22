@@ -59,8 +59,11 @@ describe("dirty marking follows the session record", () => {
 
   it("lists the fields that do not mark the workspace changed", () => {
     expect(Object.keys(SESSION_FIELDS_NOT_MARKING_CHANGED).sort()).toEqual([
-      "autoSizePopulations", "driveTarget", "leftWidth", "matrixNumbers", "sideWidth", "transformCopiesNote",
-      "workspaceId", "wsHandle", "wsName", "wsStorage", "xRange", "yRange",
+      "activeTab", "autoSizePopulations", "chorusImport", "chorusSource", "controlAlpha", "controlFileId", "driveTarget",
+      "excludedSampleIds", "flowJoReferences", "gatingPlotSide", "gatingPlots", "histogramView", "leftWidth",
+      "markerColorPower", "matrixNumbers", "overlayBy", "overlayChannelKey", "overlayColDataColumn",
+      "overlayMarkerPalette", "overlayPalette", "poolSelection", "sideWidth", "sizeByClass", "sizeByKey",
+      "transformCopiesNote", "workspaceId", "wsHandle", "wsName", "wsStorage", "xRange", "yRange",
     ]);
   });
 

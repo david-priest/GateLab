@@ -23,14 +23,15 @@ import { Sample, type GateSpaceRef } from "../engine/sample";
 import type { FcsFile } from "../engine/fcs";
 import { type BiexParams } from "../engine/biex";
 import { UNBOUNDED, flowJoCurlForDisplay, isUnbounded, type EllipseGate, type Gate, type PolyRectGate, type QuadrantGate, type TransformSpec } from "../engine/models";
-import { rectangleSideFromDisplay } from "./gatePayload";
+import { quadrantCenterFromDisplay, rectangleSideFromDisplay } from "./gatePayload";
 import {
   applyGateEdit, applyQuadrantMove, applyRangeEdit, compareDrawnCounted, countedMask, draggedVertices, drawnMembership,
-  drawnEvents, framesShowingEvery, payloadFor, probeColumns, rangeBodyDrag, rendererData, rendererEdgeActions,
+  drawnEvents, drawnPolygonVertices, framesShowingEvery, payloadFor, probeColumns, rangeBodyDrag, rendererData, rendererEdgeActions,
   type Frames, type Pt,
 } from "./drawnCounted";
 import { getGateMask } from "../engine/gates";
 import { ellipseBoundary } from "../engine/ellipse";
+import { xfId } from "../expectedFailures/xfId";
 
 const FLOWJO_BIEX: BiexParams = {
   maxValue: 262144, pos: 4.418539922, neg: 0, widthBasis: -100, channelRange: 256, tableChannels: 4096,
@@ -175,15 +176,23 @@ function buildGate(s0: Sample, setup: Setup, kind: GateKind, space: Space): Buil
   const fields = spaceFields(s0, space, xCh, yCh);
   const toGate = ([dx, dy]: Pt): Pt => [onFloat32(space, s0.displayToGate(fields, xCh, dx)), onFloat32(space, s0.displayToGate(fields, yCh, dy))];
   const rectSide = (ch: string, v: number) => onFloat32(space, rectangleSideFromDisplay(s0, fields, ch, v));
+  // A straight crosshair's centre, as GateModals stores it.
+  const crosshair = ([dx, dy]: Pt): Pt => [
+    onFloat32(space, quadrantCenterFromDisplay(s0, fields, xCh, dx)), onFloat32(space, quadrantCenterFromDisplay(s0, fields, yCh, dy)),
+  ];
   const base: Base = { name: kind.replace(/ /g, "_"), color: "#000", label_offset: null, ...fields };
   const rect = (a: Pt, b: Pt, ch: [string, string] = [xCh, yCh]): PolyRectGate => {
     const [ax, ay] = [rectSide(ch[0], a[0]), rectSide(ch[1], a[1])];
     const [bx, by] = [rectSide(ch[0], b[0]), rectSide(ch[1], b[1])];
     return { ...base, gate_id: gid(), gate_type: "rectangle", x_channel: ch[0], y_channel: ch[1], vertices: [[ax, ay], [bx, ay], [bx, by], [ax, by]] };
   };
-  const poly = (pts: Pt[]): PolyRectGate => ({ ...base, gate_id: gid(), gate_type: "polygon", x_channel: xCh, y_channel: yCh, vertices: pts.map(toGate) });
+  // A polygon as GateModals stores it, with a slab under any edge drawn on a biex floor.
+  const poly = (pts: Pt[]): PolyRectGate => ({
+    ...base, gate_id: gid(), gate_type: "polygon", x_channel: xCh, y_channel: yCh,
+    vertices: drawnPolygonVertices(s0, fields, xCh, yCh, pts).map(([x, y]): Pt => [onFloat32(space, x), onFloat32(space, y)]),
+  });
   if (!applicable(setup, kind, space)) return null;
-  const built = placeGate(kind, F, rect, poly, toGate, rectSide, base, fields, [xCh, yCh], [[x0, x1], [y0, y1]], s0);
+  const built = placeGate(kind, F, rect, poly, toGate, crosshair, rectSide, base, fields, [xCh, yCh], [[x0, x1], [y0, y1]], s0);
   if (!built) return null;
   // Something on the plot for "Extend to edges" to stop at, so the extended gate leaves events out.
   return { ...built, wall: rect(F(0.86, 0.05), F(0.97, 0.95)) };
@@ -191,7 +200,7 @@ function buildGate(s0: Sample, setup: Setup, kind: GateKind, space: Space): Buil
 
 function placeGate(
   kind: GateKind, F: (fx: number, fy: number) => Pt, rect: (a: Pt, b: Pt, ch?: [string, string]) => PolyRectGate,
-  poly: (pts: Pt[]) => PolyRectGate, toGate: (p: Pt) => Pt, rectSide: (ch: string, v: number) => number,
+  poly: (pts: Pt[]) => PolyRectGate, toGate: (p: Pt) => Pt, crosshair: (p: Pt) => Pt, rectSide: (ch: string, v: number) => number,
   base: Base, fields: GateSpaceRef, [xCh, yCh]: [string, string], [[x0, x1], [y0, y1]]: Frames, s0: Sample,
 ): Built | null {
   switch (kind) {
@@ -244,7 +253,7 @@ function placeGate(
       return { gate: { ...base, gate_id: gid(), gate_type: "rectangle", x_channel: xCh, y_channel: xCh, vertices: [[lo, lo], [hi, lo], [hi, hi], [lo, hi]] } };
     }
     case "quadrant":
-      return { gate: { ...base, gate_id: gid(), gate_type: "quadrant", x_channel: xCh, y_channel: yCh, center: toGate(F(0.45, 0.5)) } };
+      return { gate: { ...base, gate_id: gid(), gate_type: "quadrant", x_channel: xCh, y_channel: yCh, center: crosshair(F(0.45, 0.5)) } };
     case "curly quadrant": {
       // Created in display space whatever the selector says (GateModals), as FlowJo's bend.
       return {
@@ -283,7 +292,7 @@ function placeGate(
     }
     case "quadrant on floor":
       // A crosshair whose horizontal line is drawn on the floor of the biex y axis.
-      return { gate: { ...base, gate_id: gid(), gate_type: "quadrant", x_channel: xCh, y_channel: yCh, center: toGate([F(0.45, 0)[0], s0.rawToDisplay(yCh, -Infinity)]) } };
+      return { gate: { ...base, gate_id: gid(), gate_type: "quadrant", x_channel: xCh, y_channel: yCh, center: crosshair([F(0.45, 0)[0], s0.rawToDisplay(yCh, -Infinity)]) } };
   }
 }
 
@@ -383,7 +392,12 @@ function expectDrawnIsCounted(s: Sample, gate: Gate, frames: Frames, when: strin
   for (const q of quadrantsOf(gate)) {
     const r = compareDrawnCounted(s, gate, frames, { quadrant: q });
     const label = `${gate.name}${q ? ` Q${q}` : ""} ${when}`;
-    expect(r.insideCount, `${label}: events counted inside`).toBeGreaterThan(0);
+    // A horizontal divider drawn on a biex floor has every event drawn on the floor on it, and so
+    // on its upper side: the quadrants below it (Q3, Q4) hold no event, as drawn and as counted.
+    const belowFloor = gate.gate_type === "quadrant" && (q === 3 || q === 4)
+      && s.gateToDisplay(gate, gate.y_channel, gate.center[1]) <= s.rawToDisplay(gate.y_channel, -Infinity);
+    if (belowFloor) expect(r.insideCount, `${label}: events counted below a divider on the floor`).toBe(0);
+    else expect(r.insideCount, `${label}: events counted inside`).toBeGreaterThan(0);
     expect(r.outsideCount, `${label}: events counted outside`).toBeGreaterThan(0);
     const show = r.differing.slice(0, 5).map((i) => {
       const { xs, ys } = drawnEvents(s, gate.x_channel, gate.y_channel);
@@ -421,53 +435,16 @@ function editsFor(kind: GateKind): Edit[] {
  */
 const DEFECTS: { reason: string; cases: string[] }[] = [
   {
-    // gatePayload.ts: GateModals and gateVerticesFromPlot convert a polygon vertex with
-    // displayToGate, which lands at the table's first raw value; only rectangles get
-    // rectangleSideFromDisplay. The events below the table are drawn on the bottom edge.
-    reason: "GATE-1 variant: a polygon vertex drawn or extended below a biex floor is stored at the table's start, leaving out the events drawn on the floor",
-    cases: [
-      ...["none", "click", "drag", "drag down", "extend"].flatMap((e) => [`biex | polygon below floor | raw | ${e}`, `linear x biex | polygon below floor | raw | ${e}`]),
-      "biex | polygon | raw | extend", "linear x biex | polygon | raw | extend",
-    ],
-  },
-  {
-    // App.tsx onRangeEdit converts a dragged end with displayToGate, not rectangleSideFromDisplay.
-    reason: "GATE-1 variant: a range end dragged below a biex floor is stored at the table's start, leaving out the events drawn on the floor",
-    cases: ["biex | range near floor | raw | drag down", "linear x biex | range near floor | raw | drag down"],
-  },
-  {
-    reason: "GATE-1 variant: a raw quadrant centred on a biex floor puts the events drawn on its divider below it",
-    cases: ["none", "click", "drag", "drag down"].flatMap((e) => [`biex | quadrant on floor | raw | ${e}`, `linear x biex | quadrant on floor | raw | ${e}`]),
-  },
-  {
-    // rectangleSideFromDisplay opens a side drawn at or below the floor, not one at or above the
-    // top of the table (raw 262,868 for FlowJo's 262,144 biex).
-    reason: "GATE-1 variant at the top of a biex axis: a side extended to the plot's top is stored at the table's end, leaving out the events drawn on the ceiling",
-    cases: ["rectangle", "rectangle open left", "rectangle below floor"].flatMap((k) => [`biex | ${k} | raw | extend`, `linear x biex | ${k} | raw | extend`]),
-  },
-  {
-    // App.tsx onQuadrantMove converts the unmoved centre through the display and back.
-    reason: "GATE-2 variant: a click on a raw quadrant's centre moves it by a rounding error, and events on its divider change quadrant",
-    cases: ["logicle | quadrant | raw | click", "biex | quadrant | raw | click", "linear x biex | quadrant | raw | click"],
-  },
-  {
-    // The renderer hands back every corner through its pixel scale (zx.invert(zx(v))), so
-    // gateVerticesFromPlot no longer sees the sides Close gaps did not move as unmoved.
-    reason: "GATE-2 variant: Close gaps moves a rectangle's or polygon's unmoved sides by a rounding error, and events on them change membership",
-    cases: [
-      ...["linear scatter", "arcsinh scatter", "logicle", "arcsinh", "biex", "linear x biex"].map((s) => `${s} | rectangle | raw | close gaps`),
-      "linear scatter | polygon | raw | close gaps",
-    ],
-  },
-  {
-    // Gating-ML 2.0's flog has no value at or below zero, so an event there is in no flog gate,
-    // while the plot draws it inside one that reaches below zero. Sample.rawToGate also stores a
-    // vertex dragged below zero as forward(Number.MIN_VALUE), which underflows to -Infinity.
+    // Gating-ML 2.0's flog has no value at or below zero, so an event there is in no flog gate.
+    // The plot now draws a flog gate from raw 0 (gatePayload flog_floor), and a vertex dragged below
+    // zero is stored at flog's finite floor (Sample.rawToGate). Left: the three biex cases extend a
+    // side to the top of the biex table, leaving out the events drawn on its ceiling (the GATE-1
+    // ceiling variant, here in flog); and a polygon vertex dragged below zero is stored at that
+    // finite floor (#1098) but drawn on raw 0's line (#1100), not where it was dropped (#1091's
+    // open question, integrate/2026-12-20).
     reason: "FLOG-0: events at or below zero are in no flog gate but are drawn inside one reaching below zero; a vertex dragged there becomes -Infinity",
     cases: [
-      ...["none", "click", "drag", "drag down"].flatMap((e) => [`logicle | quadrant | flog | ${e}`, `biex | quadrant | flog | ${e}`]),
-      ...["none", "click", "drag", "drag down", "extend"].flatMap((e) => [`logicle | rectangle open left | flog | ${e}`, `biex | rectangle open left | flog | ${e}`]),
-      ...["rectangle", "rectangle open top", "polygon"].flatMap((k) => [`logicle | ${k} | flog | extend`, `biex | ${k} | flog | extend`]),
+      ...["rectangle", "rectangle open left", "polygon"].map((k) => `biex | ${k} | flog | extend`),
       "logicle | polygon | flog | drag down",
     ],
   },
@@ -526,11 +503,17 @@ function runCase({ setup, kind, space, edit }: Case): void {
       after = applyGateEdit(s, gate, verts);
       if (gate.gate_type === "rectangle") dropped = { ...pg, vertices: verts };
       if (gate.gate_type === "polygon" && edit !== "click") {
-        // Each vertex lands where it was dropped.
+        // Each vertex lands where it was dropped; dropped past a raw gate's biex table, on the
+        // table's floor or ceiling, where the plot draws every raw value beyond it.
+        const onAxis = (ch: string, v: number): number => {
+          const lo = s.rawToDisplay(ch, -Infinity), hi = s.rawToDisplay(ch, Infinity);
+          if (s.gateSpace(gate) !== "raw" || !Number.isFinite(lo) || !Number.isFinite(hi)) return v;
+          return Math.min(Math.max(v, lo), hi);
+        };
         const landed = payloadFor(s, after, viewFrames).vertices!;
         landed.forEach((p, i) => {
-          expect(Math.abs(p[0] - verts[i][0]) / (x1 - x0), `${gate.name}: vertex ${i} x lands where dropped`).toBeLessThan(1e-6);
-          expect(Math.abs(p[1] - verts[i][1]) / (y1 - y0), `${gate.name}: vertex ${i} y lands where dropped`).toBeLessThan(1e-6);
+          expect(Math.abs(p[0] - onAxis(xCh, verts[i][0])) / (x1 - x0), `${gate.name}: vertex ${i} x lands where dropped`).toBeLessThan(1e-6);
+          expect(Math.abs(p[1] - onAxis(yCh, verts[i][1])) / (y1 - y0), `${gate.name}: vertex ${i} y lands where dropped`).toBeLessThan(1e-6);
         });
       }
       if (gate.gate_type === "ellipse" && after.gate_type === "ellipse") {
@@ -608,7 +591,7 @@ describe("drawn membership equals counted membership", () => {
   for (const c of CASES) {
     const key = keyOfCase(c);
     const known = KNOWN[key];
-    if (known) it.fails(`${key} (${known})`, () => runCase(c));
+    if (known) it.fails(`${xfId("DC", c.setup.name, c.kind, c.space, c.edit)} ${key} (${known})`, () => runCase(c));
     else it(key, () => runCase(c));
   }
 });

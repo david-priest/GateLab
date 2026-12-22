@@ -1804,9 +1804,9 @@ export function LayoutTab({
   /** The files a selected chart draws no point for, and why, for the inspector. */
   const selectedChartSkips = useMemo(() => {
     if (!selectedChartRecipe) return null;
-    const { missing, noChannel, groups } = chartData(selectedChartRecipe, samples, metadataById, checkedSampleIds, state);
+    const { missing, noChannel, notAvailable, groups } = chartData(selectedChartRecipe, samples, metadataById, checkedSampleIds, state);
     const unassigned = !!selectedChartRecipe.groupBy && groups.some((group) => group.label === UNASSIGNED_METADATA_VALUE);
-    return missing.length || noChannel.length || unassigned ? { missing, noChannel, unassigned } : null;
+    return missing.length || noChannel.length || notAvailable.length || unassigned ? { missing, noChannel, notAvailable, unassigned } : null;
   }, [selectedChartRecipe, samples, metadataById, checkedSampleIds, state]);
   /** The tile a page id carries, so a group on a tiled page is taken within its tile. */
   const tileOf = (id: string) => id.split("::")[1] ?? "";
@@ -3788,13 +3788,16 @@ export function LayoutTab({
                         />
                         {t("Test between groups")}
                       </label>
-                      {selectedChartSkips && (selectedChartSkips.missing.length > 0 || selectedChartSkips.noChannel.length > 0) && (
+                      {selectedChartSkips && (selectedChartSkips.missing.length > 0 || selectedChartSkips.noChannel.length > 0 || selectedChartSkips.notAvailable.length > 0) && (
                         <p className="gl-hint gl-layout-warning">
                           {selectedChartSkips.missing.length > 0 &&
                             t("No point for {files}: the population is not on these files.", { files: selectedChartSkips.missing.join(", ") })}
                           {selectedChartSkips.missing.length > 0 && selectedChartSkips.noChannel.length > 0 && " "}
                           {selectedChartSkips.noChannel.length > 0 &&
                             t("No point for {files}: the channel is not on these files.", { files: selectedChartSkips.noChannel.join(", ") })}
+                          {(selectedChartSkips.missing.length > 0 || selectedChartSkips.noChannel.length > 0) && selectedChartSkips.notAvailable.length > 0 && " "}
+                          {selectedChartSkips.notAvailable.length > 0 &&
+                            t("No point for {files}: the value is not available there (a percentage of no events, or a gate on a channel the file lacks).", { files: selectedChartSkips.notAvailable.join(", ") })}
                         </p>
                       )}
                       {selectedChartSkips?.unassigned && (

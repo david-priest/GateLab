@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 // H-D4, GateLab's half: what the R host says about an Apply (GateLabHostCompensationApplyResult.notes)
-// is shown beside the Apply result in the Compensation tab, as the host wrote it. GateLabR sends a
-// note when counts' role is unstated and a matrix stored in the object suggests the values may be
-// compensated already. The host here is a fake that returns the notes.
+// is shown beside the Apply result in the Compensation tab, as the host wrote it. For CyTOF counts
+// that may be compensated in place, GateLabR refuses the Apply instead of sending a note
+// (App.hostedApplyRefusal.test.tsx); flow Applies still carry notes. The host here is a fake that
+// returns the notes.
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

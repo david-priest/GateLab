@@ -33,6 +33,7 @@ import { DEFAULT_BARCODE_TEMPLATE } from "../engine/barcodeTemplate";
 import { packWorkspaceV3Reference } from "../engine/workspaceV3";
 import { buildGatingTemplate, templateCompensationFor, templateFromWorkspace } from "../gatingTemplate";
 import { importGatingOnto, type GatingTree } from "../headless/headless";
+import { openWorkspace } from "../headless/workspace";
 import { applyChorusRecordingCompensation } from "../chorusRecordingCompensation";
 
 // ── Flow: the file and its switch ────────────────────────────────────────────────────────────
@@ -159,6 +160,22 @@ describe("compensation invariant: workspaces (flow)", () => {
     // The same file without its matrix: the workspace asks for compensation the file cannot give.
     const bare = flowFcsBytes({ spillover: null });
     await expect(reopen(saved.bytes, bare)).rejects.toThrow(/compensat/i);
+  });
+
+  // David, 2026-12-16 (decision 5): a version 2 workspace saved compensated over a file with a
+  // matrix it cannot be compensated with (C-D3) opens it uncompensated, and the headless reader's
+  // notes say so in one line, naming the file and the reason.
+  it("C-D3 (headless open): the file opens on its stored values, and one note names the file and the reason", async () => {
+    const s = openFlow();
+    s.setCompensation(true);
+    const { workspace } = savedV2(s, FLOW_FCS);
+    const bytes = packWorkspaceReference({ ...workspace, samples: workspace.samples.map((w) => ({ ...w, compensationOn: true, instrumentMode: "cytof" as const })) });
+    const [opened] = await openWorkspace(bytes, "ws.gatelab", [{ name: "D1.fcs", path: "D1.fcs", bytes: FLOW_FCS }]);
+    expect(opened.notes.filter((n) => n.includes("opens uncompensated"))).toEqual([
+      "D1.fcs was saved compensated and opens uncompensated, so its gates count the stored values: " +
+        "The spillover matrix applies to flow data, and this file is read as CyTOF (chosen by hand), so it was not compensated.",
+    ]);
+    expect(stateOf(opened.sample)).toMatchObject({ activeLayer: "original", compensationEnabled: false });
   });
 
   // Since #1031 the headless reader computes a profile layer kept by reference on opening; it was
@@ -361,15 +378,23 @@ describe("compensation invariant: values already compensated (flow)", () => {
     expectFlowGatesOn(r, COMP_M1);
   });
 
-  // Fixed: the headless reader refuses compensationOn over a file Sample.storedCompensation marks.
-  it("CI-3: a workspace that compensates a file carrying GATELABR_COMPENSATED_VALUES on opening is refused, naming the keyword", async () => {
+  // Fixed: the headless reader does not compensate a file Sample.storedCompensation marks; since
+  // David's decision 7 (2026-12-16) such a workspace opens as stored, with a warning, not refused.
+  it("CI-3: a workspace that compensates a file carrying GATELABR_COMPENSATED_VALUES on opening opens it as stored, with a warning naming the keyword", async () => {
     const fcs = rCompensatedFcs();
     const s = openFlow(fcs);
     // GateLab no longer turns compensation on over it, so the record is written as an earlier
     // GateLab, or a hand-edited file, wrote it: compensationOn true.
     const { workspace } = savedV2(s, fcs);
     const on = packWorkspaceReference({ ...workspace, samples: workspace.samples.map((w) => ({ ...w, compensationOn: true })) });
-    await expect(reopen(on, fcs)).rejects.toThrow(/D1\.fcs was saved compensated[\s\S]*GATELABR_COMPENSATED_VALUES/);
+    const [opened] = await openWorkspace(on, "ws.gatelab", [{ name: "D1.fcs", path: "D1.fcs", bytes: fcs }]);
+    expect(opened.notes.join("\n")).toMatch(
+      /D1\.fcs was saved with compensation on, but its values are already compensated \(its FCS keyword GATELABR_COMPENSATED_VALUES is "compensated: the assay `compcounts`[^"]*"\): it opens on its values as stored, not compensated again/);
+    expect(stateOf(opened.sample)).toMatchObject({ activeLayer: "original", compensationEnabled: false, storedCompensated: "GATELABR_COMPENSATED_VALUES" });
+    expectFlowGatesOn(opened.sample, COMP_M1);
+    // Compensation stays refused for further steps.
+    expect(() => opened.sample.setCompensation(true)).toThrow(/GATELABR_COMPENSATED_VALUES/);
+    expectFlowGatesOn(opened.sample, COMP_M1);
     // Saved with compensation off, it opens on the values as stored, marked compensated.
     const off = await reopen(savedV2(s, fcs).bytes, fcs);
     expect(stateOf(off)).toMatchObject({ activeLayer: "original", compensationEnabled: false, storedCompensated: "GATELABR_COMPENSATED_VALUES" });

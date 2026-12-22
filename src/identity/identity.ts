@@ -86,6 +86,55 @@ export function filesNamed<T>(files: readonly T[], name: string, nameOf: (file: 
 }
 
 /**
+ * A file name without its last extension, in one Unicode form and without case: how a waveform
+ * file (.cvw) names the FCS whose cell images it holds. Any last extension goes, so "D1.cvw" and
+ * "D1.fcs" share the stem "d1"; nothing is trimmed.
+ */
+export function fileStemKey(name: string): string {
+  return name.replace(/\.[^.]*$/, "").normalize("NFC").toLocaleLowerCase();
+}
+
+/**
+ * The files whose stem, by fileStemKey, is that of `name`, in the order given. Where a .cvw chosen
+ * in the open dialog is attached to a loaded file, the first of these takes it: the stem is all
+ * that is compared, and no recorded acquisition is (App attachCvwFromOpen).
+ */
+export function filesWithStem<T>(files: readonly T[], name: string, nameOf: (file: T) => string = (file) => (file as { name: string }).name): T[] {
+  const key = fileStemKey(name);
+  return files.filter((file) => fileStemKey(nameOf(file)) === key);
+}
+
+/** A sample as a saved hosted workspace records it: its id, if any, and the name it was saved under. */
+export interface SavedHostedSample {
+  readonly sampleId?: string;
+  readonly fileName?: string;
+}
+
+/**
+ * The saved sample whose state a reopened SCE sample takes: the one saved with the sample's id
+ * (`<dataset id>:<sample id>`); else the first saved under the sample's label as its file name,
+ * compared exactly; else the one saved at the sample's place in the list, only when that one has no
+ * id, so that no sample takes another's state by its place. An object reopened under another R name
+ * has another dataset id, and then the label decides. The hosted restore pairs saved samples so
+ * (hostedRestore.ts savedSampleIdMap; host/hostedWorkspace.ts hostedSamples and
+ * remapCanonicalWorkspaceV3 write the same rule under the engine freeze).
+ */
+export function savedHostedSampleFor<T extends SavedHostedSample>(
+  saved: readonly T[],
+  sample: { readonly id: string; readonly label: string },
+  datasetId: string,
+  index: number,
+): T | undefined {
+  const id = `${datasetId}:${sample.id}`;
+  const positional = saved[index];
+  return (
+    saved.find((candidate) => candidate.sampleId === id) ??
+    saved.find((candidate) => candidate.fileName === sample.label) ??
+    (positional && !positional.sampleId ? positional : undefined)
+  );
+}
+
+/**
  * What a file's keywords say of an acquisition a record holds: the comparison, or null when the
  * record holds none. A record without an identity was saved before identities were, and neither
  * confirms nor contradicts a file.

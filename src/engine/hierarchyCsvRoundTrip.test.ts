@@ -149,6 +149,27 @@ describe("hierarchy CSV membership round trip", () => {
     expectSameMembership(before, after, ws.names);
   });
 
+  it("population names holding \"<\", \"=\", \"under\" or a leading quote, and a spreadsheet's padding, keep every event (drawn and counted)", () => {
+    // Until 2026-12 "Cells under 5" was read back as "Cells" under a parent "5 < All Events", and
+    // a rectangle line padded to "y -1..100,,," was refused with every population using it.
+    const ws = mixedWorkspace(sample);
+    const rename: Record<string, string> = { Cells: "Cells under 5", Alive: "Alive < Cells = 1", "194Pt+": '"194Pt+" by hand' };
+    for (const p of Object.values(ws.populations)) if (rename[p.name]) p.name = rename[p.name];
+    const names = ws.names.map((n) => rename[n] ?? n);
+    const before = membership(ws.gates, ws.populations, ws.root, sample);
+    const out = exportHierarchyCsv(ws.gates, ws.populations, ws.root, "test", { context: sample, cofactor: sample.arcsinhCofactor });
+    expect(out.notes).toEqual([]);
+    expect(out.csv).toContain('# population: "Alive < Cells = 1" < "Cells under 5" = Live');
+    const padded = out.csv.split("\n").map((l) => (l ? `${l},,,` : l)).join("\n");
+    for (const csv of [out.csv, padded]) {
+      const again = resolveBarcodeScheme(parseBarcodeTable(csv), sample.channels);
+      expect(again.problems).toEqual([]);
+      const rebuilt = buildBarcodeGating(again, bareTemplate(), sample.arcsinhCofactor, { qc: true, channels: sample.channels });
+      expect(rebuilt.qc.skipped).toEqual([]);
+      expectSameMembership(before, membership(Object.values(rebuilt.gates), rebuilt.populations, rebuilt.root_population_id, sample), names);
+    }
+  });
+
   it("rescales a file written at one cofactor onto a sample displayed at another", () => {
     const ws = mixedWorkspace(sample);
     const before = membership(ws.gates, ws.populations, ws.root, sample);

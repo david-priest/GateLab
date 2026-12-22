@@ -19,6 +19,19 @@ export interface AssayData {
 export interface GateAssayData {
   n: number;
   forGate(gate: Gate): AssayData;
+  /**
+   * A channel's measured value (linear, on the active layer), for whether an event was measured on
+   * a gate's axis at all; undefined when the file lacks the channel. A NaN here is an event not
+   * evaluated by the gate: in neither its population nor the population of its complement
+   * (applyGatingStrategy). Absent, the gate's own columns are read for it.
+   */
+  measured?(channel: string): ArrayLike<number> | undefined;
+  /**
+   * Whether that measured column holds any NaN, when the provider already knows (a Sample
+   * remembers it per column); undefined when the file lacks the channel. Absent, the gating walk
+   * finds out by reading the column, on every evaluation.
+   */
+  measuredHasNaN?(channel: string): boolean | undefined;
 }
 
 /** Accepts either form: a plain AssayData means "the same columns for every gate". */
@@ -391,11 +404,14 @@ function float32Side(max: number, moved: number, dir: 1 | -1): number {
 
 /**
  * Whether a rectangle coordinate stands for no bound: the importer holds a bound a Gating-ML file
- * leaves out as ±1e9 (gatingml.ts), the Gating-ML hardening branch as the largest finite double,
- * and Infinity is none either.
+ * leaves out as the largest finite double (gatingml.ts; ±1e9 until 2026-09), and Infinity is none
+ * either.
  */
 function isOpenBound(v: number): boolean {
-  return !(Math.abs(v) < Number.MAX_VALUE) || Math.abs(v) === 1e9;
+  // Only a coordinate at or beyond the largest double, as gateMaskRectangle reads one (UNBOUNDED):
+  // a bound of exactly ±1e9 is counted as a bound, so it is written as one (E15). The importer's
+  // old ±1e9 for a bound a Gating-ML file left out was counted as a bound too.
+  return !(Math.abs(v) < Number.MAX_VALUE);
 }
 
 /**

@@ -32,7 +32,7 @@ import { PlotRemoveButton } from "./ui/PlotRemoveButton";
 import { GatingPlotResizeHandle } from "./ui/GatingPlotResizeHandle";
 import { MAX_GATING_PLOTS, ONE_GATING_PLOT, addGatingPlot, plotGridLayout, plotGridShape, removeGatingPlot, selectGatingPlot, type GatingPlots } from "./ui/gatingPlotViews";
 import { startPanSession, zoomAnchored } from "./plots/panGesture";
-import { buildPlotGates, ellipseMeanFromPlot, gateVerticesFromPlot, plotGatesInPlotOrientation, type PlotGate } from "./plots/gatePayload";
+import { buildPlotGates, ellipseMeanFromPlot, fitWithSlab, gateVerticesFromPlot, plotGatesInPlotOrientation, polygonSlabParts, polygonWithoutVertex, polygonWithVertexAdded, quadrantCenterFromPlot, rectangleSideFromDisplay, type PlotGate } from "./plots/gatePayload";
 import { HistogramPlot, type RangeEdit } from "./plots/HistogramPlot";
 import type { AxisTicks } from "./engine/ticks";
 import {
@@ -90,7 +90,8 @@ import { ContextMenu, DISMISS_MENUS_EVENT, type ContextMenuState } from "./ui/Co
 import { ColourPopover } from "./ui/ColourPopover";
 import { snapGatesToBorders } from "./engine/borderSnap";
 import { quadrantPopulationNames, shortChannelLabel, type QuadrantNaming } from "./engine/quadrantNames";
-import { covarianceFromAxes, ellipseBoundary } from "./engine/ellipse";
+import { ellipseFromDisplayHandles } from "./plots/ellipseHandles";
+import { gateFitPoints } from "./plots/gateFitPoints";
 import { ChannelScales } from "./engine/channelScales";
 import { restoreChannelScales } from "./engine/restoreChannelScales";
 import { fitChannelAxisRange, includePlotGatesInAxisRange } from "./engine/axisRange";
@@ -226,7 +227,7 @@ import { cloneHierarchyTree, fileHierarchyId, isCopyRef, newHierarchyId, uniqueH
 import { gatesMissingChannels, savedFileTreeGates } from "./engine/workspaceChannelKeys";
 import { briefReason, describeUnpaired, distinctFileNames, filesToHold, isPaired, namesInBrief, openTreeIndex, plannedFlowJoOpen, reasonWasCut, tiedDataSetsNote, workspaceFilesInFolder, type ChosenTree, type SkippedFile } from "./engine/flowjoOpen";
 import { compareIdentity, describeAgreement, describeContradiction, identityKeywords, sameFileName } from "./engine/fileIdentity";
-import { channelKeyForLabel, fileFitsDeclaration, fileNameKey, filesNamed, sameNameIgnoringCase } from "./identity/identity";
+import { channelKeyForLabel, fileFitsDeclaration, fileNameKey, filesNamed, filesWithStem, sameNameIgnoringCase } from "./identity/identity";
 import type { TailoredFile } from "./engine/tailoredImport";
 import { describeDiffering, planOneTreeImport, sameStructure } from "./engine/oneTreeImport";
 import { commitGatingImport, planGatingImport } from "./workflows/gatingImport";
@@ -370,7 +371,8 @@ import { DivisionTab, type DivisionProfile } from "./ui/DivisionTab";
 import { parseMetadataTable, lookupMetadataRow, sampleDisplayId, type MetadataColumn } from "./engine/metadata";
 import { DEFAULT_CONTOUR_THRESHOLD, DEFAULT_DISPLAY_MODE, DEFAULT_MAX_EVENTS } from "./workspaceRecords";
 import { editRecordFor, fileGateTransforms, withCopiedPopulationMetadata, withEditRecords, withTransformCopyReasons } from "./gating/cytofGateTransforms";
-import { DEFAULT_POINT_ALPHA, DEFAULT_POINT_SIZE, applySessionWith, emptySession, savedSettingsDeps, sessionFromWorkspace, type SavedSettings, type WorkspaceSession, type WorkspaceSessionSetters } from "./workflows/workspaceSession";
+import { keepLegacyTransforms } from "./gating/legacyTransformChange";
+import { DEFAULT_CONTROL_ALPHA, DEFAULT_POINT_ALPHA, DEFAULT_POINT_SIZE, applySessionWith, emptySession, savedSettingsDeps, sessionFromWorkspace, type SavedSettings, type WorkspaceSession, type WorkspaceSessionSetters } from "./workflows/workspaceSession";
 import { remapSampleIds, savedSampleIdMap } from "./hostedRestore";
 import { hostedCompensatedAssayNote } from "./hostedCompensatedAssayNote";
 import { hostedSourceAssayMatches, hostedSourceAssayNotice, hostedSourceAssayRefusal, type HostedSourceAssayMismatch } from "./hostedSourceAssay";
@@ -520,7 +522,7 @@ import type { ImageService } from "./imaging/imageService";
 import type { CellImageView, CellInspectorEntry } from "./imaging/CellInspector";
 import type { ImagesClassBy, ImagesMeasure } from "./imaging/ImagesTab";
 import type { Classification } from "./imaging/imageService";
-import type { PlottedPoints } from "./engine/sample";
+import type { GateSpaceRef, PlottedPoints } from "./engine/sample";
 import { createCellHoverStore, type HoveredCell } from "./engine/cellHoverStore";
 import { imagedEventFlags } from "./engine/imagedEvents";
 import { CELL_CLASS_LABELS, cellReasonLabels, classifyCells, type CellClasses } from "./engine/cellClass";
@@ -2170,7 +2172,7 @@ export default function App({ hostProposals = null }: {
   /** The file drawn in grey beneath the plot, as a control to place gates against (Display → Control beneath). */
   const [controlFileId, setControlFileId] = useState<string | null>(null);
   /** The control's opacity (loadPlots: underlay_alpha); saved with the view, as the control is (workspaceViewState.ts). */
-  const [controlAlpha, setControlAlpha] = useState(0.3);
+  const [controlAlpha, setControlAlpha] = useState(DEFAULT_CONTROL_ALPHA);
   /** This render's per-file counts, for the check made just after an import is applied. */
   const fileCountsRef = useRef<() => FileCounts[]>(() => []);
   useEffect(() => {
@@ -2952,8 +2954,11 @@ export default function App({ hostProposals = null }: {
     restoredGatingPlotsRef.current = null;
     const tab = TABS.find(({ id }) => id === view.activeTab)?.id;
     if (tab && (tab !== "layout" || LAYOUT_TAB_AVAILABLE)) setActiveTab(tab);
-    const known = view.selectedSampleIds?.filter((id) => opened.entries.some((entry) => entry.id === id));
-    if (known?.length) setExcludedSampleIds(new Set(opened.entries.filter(({ id }) => !known.includes(id)).map(({ id }) => id)));
+    // A saved list names the files that were checked: none is a choice, and reopens with none
+    // checked (U4). A list naming only files the workspace no longer has leaves every file checked.
+    const saved = view.selectedSampleIds;
+    const known = saved?.filter((id) => opened.entries.some((entry) => entry.id === id));
+    if (saved && (saved.length === 0 || known!.length)) setExcludedSampleIds(new Set(opened.entries.filter(({ id }) => !known!.includes(id)).map(({ id }) => id)));
     if (view.pooled !== undefined) setPoolSelection(view.pooled && opened.entries.length > 1);
     const colour = view.colourBy;
     if (colour) {
@@ -3974,6 +3979,25 @@ export default function App({ hostProposals = null }: {
       miflowcytAuthor: setMiflowcytAuthor,
       titrationRecord: setTitrationRecord,
       transformCopiesNote: setTransformCopiesNote,
+      activeTab: (tab) => setActiveTab(TABS.find(({ id }) => id === tab)?.id ?? "gating"),
+      poolSelection: setPoolSelection,
+      excludedSampleIds: setExcludedSampleIds,
+      overlayBy: setOverlayBy,
+      overlayChannelKey: setOverlayChannelKey,
+      overlayColDataColumn: setOverlayColDataColumn,
+      overlayPalette: setOverlayPalette,
+      overlayMarkerPalette: setOverlayMarkerPalette,
+      markerColorPower: setMarkerColorPower,
+      controlFileId: setControlFileId,
+      controlAlpha: setControlAlpha,
+      sizeByKey: setSizeByKey,
+      sizeByClass: setSizeByClass,
+      gatingPlots: setGatingPlots,
+      gatingPlotSide: setGatingPlotSide,
+      histogramView: setHistogramView,
+      chorusSource: setChorusSource,
+      chorusImport: setChorusImport,
+      flowJoReferences: setFlowJoReferences,
     };
     applySessionWith(setters, session);
   }
@@ -4008,8 +4032,6 @@ export default function App({ hostProposals = null }: {
       setImageService(null);
     }
     setActiveSampleId(null);
-    setExcludedSampleIds(new Set());
-    setPoolSelection(false);
     setPendingScopes({});
     setSampleManagerOpen(false);
     setSampleManagerSelection([]);
@@ -4020,7 +4042,6 @@ export default function App({ hostProposals = null }: {
     setCompensationApplyStatus(null);
 
     setDrawMode("navigate");
-    setActiveTab("gating");
 
     pendingFitOnLoad.current = null;
     openingScalesRef.current = null;
@@ -4031,9 +4052,6 @@ export default function App({ hostProposals = null }: {
     fittedAxisPairs.current.clear();
     setScalesVersion((version) => version + 1);
     setPanelVersion((version) => version + 1);
-    setOverlayBy("none");
-    setOverlayChannelKey(null);
-    setOverlayPalette("default");
 
     illustConfigRef.current = null;
     strategyConfigRef.current = null;
@@ -4253,7 +4271,10 @@ export default function App({ hostProposals = null }: {
     setClearGatingConfirmOpen(false);
     if (!sample) return;
     dispatch({ type: "clearGating", nEvents: sample.fcs.nEvents });
-    setPopulationMetadata({});
+    // The population annotations stay, keyed by population id, as they do when one population is
+    // deleted: Undo brings the populations back under the same ids, and their annotations (a
+    // barcode scheme's output file names among them) with them (U5). Clearing the map outside the
+    // undo history lost them.
     setHierarchyActionMessage(null);
     setChorusImport(null);
     markWorkspaceDirty();
@@ -5297,7 +5318,7 @@ export default function App({ hostProposals = null }: {
         ? populationTreeOrder(d.populations, rootId).filter(({ popId }) => popId !== rootId).map(({ popId, depth }) => {
             const pop = d.populations[popId];
             const parent = pop.parent_id && pop.parent_id !== rootId ? d.populations[pop.parent_id] : null;
-            return { name: pop.name, depth, parentName: parent?.name ?? null, events: pop.event_count ?? 0, percentParent: pop.percent_of_parent };
+            return { name: pop.name, depth, parentName: parent?.name ?? null, events: pop.event_count, percentParent: pop.percent_of_parent };
           })
         : [];
       out.push({
@@ -7668,6 +7689,11 @@ export default function App({ hostProposals = null }: {
           hostSource: { ...entry.hostSource, assayId: hosted.assayId, assayRevision: hosted.assayRevision },
         };
       });
+      // A legacy CyTOF gate keeps the transform it is read in now where a sample's cofactor or
+      // instrument changes with the assay (TI-1, TI-2, gating/legacyTransformChange.ts).
+      if (next.some((entry, i) => entry.sample.instrument !== samples[i].sample.instrument || entry.sample.arcsinhCofactor !== samples[i].sample.arcsinhCofactor)) {
+        keepLegacyTransformsBefore(`drawing ${assay.id}`);
+      }
       setSamples(next);
       replaced = true;
       // The figure tabs' prepared sources still hold each file's previous sample, with every
@@ -8060,8 +8086,11 @@ export default function App({ hostProposals = null }: {
           expectedAssayRevision: entry.hostSource!.assayRevision,
           activeLayer: "compensated" as const,
         }));
-        const hosted = existingHostAssay
-          ? await host.compensation.adoptExistingAssay({
+        // The R host can refuse the Apply (GateLabR, H-D4: counts it cannot tell are uncompensated).
+        // Its message is shown as it comes, by the catch below; nothing has been applied yet, so
+        // the status line stops saying the Apply is running, and GateLab does not solve it itself.
+        const hosted = await (existingHostAssay
+          ? host.compensation.adoptExistingAssay({
               contractVersion:
                 GATELAB_HOST_COMPENSATION_CONTRACT_VERSION,
               datasetId,
@@ -8070,7 +8099,7 @@ export default function App({ hostProposals = null }: {
               expectedOutputAssayRevision: existingHostAssay.revision,
               targets,
             })
-          : await (() => {
+          : (() => {
               const controller = new AbortController();
               hostCompensationAbortRef.current = controller;
               return host.compensation!.applyProfile({
@@ -8081,7 +8110,13 @@ export default function App({ hostProposals = null }: {
                 targets,
                 workerCount: compensationWorkerCount,
               }, controller.signal, progressHandler);
-            })();
+            })()
+        ).catch((cause: unknown) => {
+          if (!(cause instanceof CompensationCancelledError)) {
+            setImportMsg(t("Compensation not applied in R · previous assay unchanged"));
+          }
+          throw cause;
+        });
         if (
           hosted.application.profile.profileId !==
             authoritativeProfile.profileId ||
@@ -8503,21 +8538,45 @@ export default function App({ hostProposals = null }: {
     cancelCompensationSweepManagers("Cancelled by the user.");
   }, [cancelCompensationSweepManagers]);
 
+  /**
+   * Before a file's cofactor or instrument changes: every legacy CyTOF gate, in the gating and in the
+   * saved gating states, records the transform the files read it in now, so its events do not move
+   * (TI-1, TI-2). One undo entry and one line naming the gates; nothing when no gate lacks one.
+   */
+  function keepLegacyTransformsBefore(change: string): string | null {
+    const kept = keepLegacyTransforms(state, gatingStates, samples.map((entry) => entry.id), samples.map((entry) => fileGateTransforms(entry.id, entry.name, entry.sample)), change);
+    if (!kept.note) return null;
+    if (kept.state !== state) dispatch({ type: "adoptStrategy", base: state, next: kept.state });
+    if (kept.gatingStates.some((saved, i) => saved !== gatingStates[i])) setGatingStates(kept.gatingStates);
+    if (kept.tailored.length) {
+      setPopulationMetadata((current) => withCopiedPopulationMetadata(current, kept.tailored));
+      setTailoringReasons((current) => withTransformCopyReasons(current, kept.tailored));
+    }
+    markWorkspaceDirty();
+    setImportMsg(kept.note);
+    return kept.note;
+  }
+
   // Force the active sample's instrument mode (recovery for a mis-detect). Rebuilds the
   // display/gating transforms, so ranges + the derived masks re-derive (instrumentMode is a
   // dep of both the recompute and the payload memo below).
   function changeInstrumentMode(mode: "auto" | "flow" | "cytof") {
     if (!sample) return;
+    const instrument = mode === "auto" ? sample.detectedInstrument : mode;
+    // A legacy CyTOF gate keeps the transform it is read in now (TI-2, gating/legacyTransformChange.ts).
+    const keptNote = instrument !== sample.instrument ? keepLegacyTransformsBefore(`switching ${activeEntry?.name ?? "the file"} to ${instrument === "cytof" ? "CyTOF" : "Flow"}`) : null;
     const wasCompensated = sample.compensationEnabled;
     sample.setInstrumentMode(mode);
     setInstrumentMode(mode);
     // The compensated layer fits one instrument; the file leaves it, or returns to it, out loud (CI-1).
     const file = activeEntry?.name ?? t("The file");
     const kind = sample.instrument === "cytof" ? "CyTOF" : t("flow");
+    // Both lines stay when the switch also gave legacy gates their transform (TI-2).
+    const withKept = (line: string) => (keptNote ? `${keptNote} ${line}` : line);
     if (wasCompensated && !sample.compensationEnabled) {
-      setImportMsg(t("{file} is now read as {kind} data, which its compensation does not fit, so it shows its uncompensated values. Switching the instrument back compensates it again.", { file, kind }));
+      setImportMsg(withKept(t("{file} is now read as {kind} data, which its compensation does not fit, so it shows its uncompensated values. Switching the instrument back compensates it again.", { file, kind })));
     } else if (!wasCompensated && sample.compensationEnabled) {
-      setImportMsg(t("{file} is read as {kind} data again and is compensated again, with the layer it had before.", { file, kind }));
+      setImportMsg(withKept(t("{file} is read as {kind} data again and is compensated again, with the layer it had before.", { file, kind })));
     }
     setXRange(null);
     setYRange(null);
@@ -9383,8 +9442,10 @@ export default function App({ hostProposals = null }: {
             setPanelVersion((version) => version + 1);
             setActiveSampleId(entries[activeIdx].id);
             const opened = sessionFromWorkspace(workspace, entries, { activeIdx, identity: { workspaceId: nextWorkspaceId, wsHandle: null, driveTarget: null, wsName: dataset.label, wsStorage: "reference" }, from: { kind: "hosted", hostMetadata: hostedMetadata, hostColumns: metadataNames } });
-            // The compensation state was set above, before the samples' saved settings were applied.
-            const { workspaceCompensation: _setAbove, ...hostedSession } = opened.session;
+            // The compensation state was set above, before the samples' saved settings were applied,
+            // and so was the pooled view (an SCE of mass cytometry opens pooled); the saved view
+            // below may change it.
+            const { workspaceCompensation: _setAbove, poolSelection: _pooledAbove, ...hostedSession } = opened.session;
             applySession(hostedSession);
             // The reasons were read from the SCE before the restore; the copies opening made for
             // gates read at another cofactor give theirs under them (a reason already saved wins).
@@ -10142,6 +10203,7 @@ export default function App({ hostProposals = null }: {
       setSamples((prev) => prev.map((e) => (e.id === entryId ? { ...e, images } : e)));
       if (first) showImagesByDefault();
       if (handle) void rememberHandle(imageHandleKey("cvw", entry.name), handle);
+      markWorkspaceDirty();
       setImportMsg(`Cell images attached to ${entry.name}: ${file.name}, ${images.eventCount.toLocaleString()} events.`);
     } catch (cause) {
       setError(`Cell images not attached: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -10177,6 +10239,7 @@ export default function App({ hostProposals = null }: {
       setSamples((prev) => prev.map((e) => (e.id === entryId ? { ...e, images } : e)));
       if (first) showImagesByDefault();
       if (input.handle) void rememberDirectoryHandle(imageHandleKey("tiff", entry.name), input.handle);
+      markWorkspaceDirty();
       setImportMsg(`Cell images attached to ${entry.name}: ${input.folderName}, ${images.imageCount.toLocaleString()} imaged events.`);
     } catch (cause) {
       setError(`Cell images not attached: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -10189,6 +10252,9 @@ export default function App({ hostProposals = null }: {
     const { images, ...rest } = entry;
     void images;
     setSamples((prev) => prev.map((e) => (e.id === entry.id ? rest : e)));
+    // The workspace records each file's images (workspaceRecords.ts), and the dirty effect's sample
+    // revision key does not change with them, so attaching, replacing and detaching mark it here (U6).
+    markWorkspaceDirty();
     setImportMsg(`Cell images detached from ${entry.name}.`);
   }
 
@@ -10230,13 +10296,20 @@ export default function App({ hostProposals = null }: {
     // workflows/buildWorkspace.ts; the input is read here, from this render and the refs, at each call.
     return buildWorkspaceFileFrom({
       session: {
-        workspaceId, mode, maxEvents, contourThreshold, contourLevels, densityColorPower, branchGatesOnly,
-        showUnownedGates, colouredGates, gateLineWidth, gateLabelBackground, matrixNumbers, pointAlpha,
-        pointSize, gatingFontSizes, xIdx, yIdx, leftWidth, sideWidth, globalScales, lockScalesBetweenFiles,
-        scalesForContext, axisScaleContextKey, illustration: illustConfigRef.current, illustrationPresets,
-        strategy: strategyConfigRef.current, layoutWorkspace, savedPlottingState, plottingCharts, figureStyle,
-        metadata, metadataColumns, populationMetadata, populationMetaColumns, divisionProfiles, gatingStates,
-        tailoringReasons, titrationRecord, miflowcytAuthor, minEvents,
+        workspaceId, wsHandle, driveTarget, wsName, wsStorage, instrumentMode, mode, maxEvents,
+        contourThreshold, contourLevels, densityColorPower, branchGatesOnly, showUnownedGates, colouredGates,
+        gateLineWidth, gateLabelBackground, matrixNumbers, pointAlpha, pointSize, gatingFontSizes, xIdx, yIdx,
+        xRange, yRange, lockScalesBetweenFiles, leftWidth, sideWidth, autoSizePopulations, illustrationPresets,
+        layoutWorkspace, figureStyle, metadata, metadataColumns, populationMetadata, populationMetaColumns,
+        divisionProfiles, gatingStates, tailoringReasons, titrationRecord, miflowcytAuthor, minEvents,
+        workspaceCompensation, transformCopiesNote,
+        activeTab, poolSelection, excludedSampleIds, overlayBy, overlayChannelKey, overlayColDataColumn,
+        overlayPalette, overlayMarkerPalette, markerColorPower, controlFileId, controlAlpha, sizeByKey,
+        sizeByClass, gatingPlots, gatingPlotSide, histogramView, chorusSource, chorusImport, flowJoReferences,
+      },
+      live: {
+        globalScales, scalesForContext, axisScaleContextKey, illustration: illustConfigRef.current,
+        strategy: strategyConfigRef.current, savedPlottingState, plottingCharts,
         view: {
           activeTab, poolSelection, excludedSampleIds, overlayBy, overlayColDataColumn, overlayChannelKey,
           overlayPalette, overlayMarkerPalette, markerColorPower, controlFileId, controlAlpha, sizeByKey,
@@ -10246,7 +10319,6 @@ export default function App({ hostProposals = null }: {
       entries: { samples, sample, activeSampleId },
       core: { state },
       compensation: {
-        workspaceCompensation,
         compensationPending: compensationPendingRef.current,
         hostedCompensationBindings: hostedCompensationBindingsRef.current,
         hostedAsSavedBindings: hostedAsSavedBindingsRef.current,
@@ -11312,8 +11384,7 @@ export default function App({ hostProposals = null }: {
    * it goes, rather than that it is not a workspace.
    */
   async function attachCvwFromOpen(file: File, handle: FileSystemFileHandle | null): Promise<void> {
-    const stem = (name: string) => name.replace(/\.[^.]*$/, "").normalize("NFC").toLocaleLowerCase();
-    const target = samples.find((entry) => stem(entry.name) === stem(file.name));
+    const target = filesWithStem(samples, file.name)[0];
     if (!target) {
       setError(
         `${file.name} holds a file's cell images, not a workspace. Open the FCS of the same name first ` +
@@ -11850,14 +11921,11 @@ export default function App({ hostProposals = null }: {
       }
       replaceScalesForNextNamespace(restoredScaleMaps);
       setSamples(entries);
-      setPoolSelection(false);
       const opened = sessionFromWorkspace(ws, entries, { activeIdx, identity: { workspaceId: nextWorkspaceId, wsHandle: wsH, driveTarget: driveTarget ?? null, wsName: wsFileName, wsStorage: storage }, from: { kind: "file", metadata: nextMetadata, divisionProfiles: nextDivision, fileHierarchies: nextFileHierarchies, fileGroups: nextFileGroups, currentKey } });
       applySession({ ...opened.session, miflowcytAuthor: readMiflowcytAuthor(raw), titrationRecord: titrationRecordFromWorkspace(ws), minEvents: readMinEvents(raw), gatingStates: gatingStatesOnChannels(savedGatingStates, channelKeyRemap), tailoringReasons: withTransformCopyReasons(readTailoringReasons(raw), opened.transformCopies) });
       setActiveSampleId(entries[activeIdx].id);
       illustConfigRef.current = ws.illustration ?? null;
       strategyConfigRef.current = ws.strategy ?? null;
-      // An opened workspace's tree is not the one an earlier FlowJo import's counts describe.
-      setFlowJoReferences([]);
       setIllustVersion((v) => v + 1); // remount the Illustration and Strategy tabs so they re-read the restored configs
       setLayoutEpoch((epoch) => epoch + 1);
       layoutUndoSeedRef.current = null;
@@ -12997,8 +13065,11 @@ export default function App({ hostProposals = null }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.populations, state.root_population_id, state.gate_version, derived]);
   // The Compensation tab's Matrices list (vault note "GateLab — Compensation Matrices panel
-  // (2026-10-23)"): each flow file's embedded matrix, read and hashed once per Sample.
-  const embeddedMatrixCacheRef = useRef(new WeakMap<Sample, Promise<EmbeddedFlowMatrix | null>>());
+  // (2026-10-23)"): each flow file's embedded matrix, read and hashed once per Sample and
+  // compensation revision. An import installs its matrix in place on the file's Sample, which moves
+  // the revision but not the file list.
+  const embeddedMatrixCacheRef = useRef(new WeakMap<Sample, { revision: number; pending: Promise<EmbeddedFlowMatrix | null> }>());
+  const compensationRevisions = samples.map((entry) => entry.sample.compensationRevision).join(",");
   const [embeddedMatrices, setEmbeddedMatrices] = useState<ReadonlyMap<string, EmbeddedFlowMatrix>>(() => new Map());
   /** The file list embeddedMatrices was read for: a file whose matrix could not be read has no entry. */
   const [embeddedMatricesFor, setEmbeddedMatricesFor] = useState<readonly unknown[] | null>(null);
@@ -13007,12 +13078,13 @@ export default function App({ hostProposals = null }: {
     let cancelled = false;
     const cache = embeddedMatrixCacheRef.current;
     void Promise.all(samples.map(async (entry) => {
-      let pending = cache.get(entry.sample);
-      if (!pending) {
-        pending = embeddedFlowMatrixOf(entry.sample, entry.name).catch(() => null);
-        cache.set(entry.sample, pending);
+      const revision = entry.sample.compensationRevision;
+      let cached = cache.get(entry.sample);
+      if (!cached || cached.revision !== revision) {
+        cached = { revision, pending: embeddedFlowMatrixOf(entry.sample, entry.name).catch(() => null) };
+        cache.set(entry.sample, cached);
       }
-      return [entry.id, await pending] as const;
+      return [entry.id, await cached.pending] as const;
     })).then((pairs) => {
       if (cancelled) return;
       setEmbeddedMatrices(new Map(pairs.flatMap(([id, matrix]) => (matrix ? [[id, matrix] as const] : []))));
@@ -13021,7 +13093,8 @@ export default function App({ hostProposals = null }: {
     return () => {
       cancelled = true;
     };
-  }, [samples]);
+    // compensationRevisions: a matrix installed on an open file is read again.
+  }, [samples, compensationRevisions]);
   // The list shows the matrices of the viewed file's kind: a CyTOF file's are the workspace's CyTOF
   // matrices, every one applied and every version of it kept.
   const libraryKind = sample?.instrument === "cytof" ? "cytof-spillover" : "flow-spillover";
@@ -15316,7 +15389,8 @@ export default function App({ hostProposals = null }: {
     // The gate as the viewed file has it, whose events the fit is of.
     const gate = viewedGates.get(gateId)?.gate ?? state.gates[gateId];
     if (!sample || !gate) return null;
-    return fitGateToEvents(gate, sample, derived.activeMask, settings);
+    // A raw polygon fitted onto a biex floor holds the events drawn there through its slab.
+    return fitWithSlab(sample, fitGateToEvents(gate, sample, derived.activeMask, settings), derived.activeMask);
   }, [sample, state.gates, viewedGates, derived.activeMask]);
   const openFitGate = (gateId: string, at: [number, number], box?: [number, number, number, number]) => {
     const gate = drawnGateOf(gateId);
@@ -15325,7 +15399,7 @@ export default function App({ hostProposals = null }: {
     // what kind of shape it is; the slider is there for more or fewer.
     const settings = clampFitSettings({
       ...FIT_GATE_DEFAULTS,
-      maxVertices: gate.gate_type === "polygon" ? gate.vertices.length : FIT_GATE_DEFAULTS.maxVertices,
+      maxVertices: gate.gate_type === "polygon" ? polygonSlabParts(gate.vertices).outline.length : FIT_GATE_DEFAULTS.maxVertices,
     });
     setFitGate({
       gateId,
@@ -15639,12 +15713,8 @@ export default function App({ hostProposals = null }: {
         for (const axis of ["x", "y"] as const) {
           const channel = axis === "x" ? gate.x_channel : gate.y_channel;
           if (channel !== key) continue;
-          // A spider quadrant reaches its arms' ends, where its handles are.
-          const points = gate.gate_type === "quadrant"
-            ? (gate.arms ? [gate.center, gate.arms.down, gate.arms.right, gate.arms.up, gate.arms.left] : [gate.center])
-            : gate.gate_type === "ellipse"
-              ? ellipseBoundary(gate, 16)
-              : (gate.vertices as [number, number][]);
+          // A spider quadrant's arm ends; an ellipse at the plot's own sampling (gateFitPoints).
+          const points = gateFitPoints(gate);
           for (const point of points) {
             if (!point) continue;
             const value = axis === "x" ? point[0] : point[1];
@@ -15959,6 +16029,41 @@ export default function App({ hostProposals = null }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sample, activeSampleId, activeDataRevision, activeDisplayContextKey, xIdx, yIdx, state.active_population_id, panelVersion, scalesVersion],
   );
+  /**
+   * The display transforms each recent interaction token was painted under, as a display-space
+   * gate reference: what a drag that ended on that canvas meant in data units. Recorded while the
+   * token is current; kept for the last few tokens only.
+   */
+  const tokenCoordinatesRef = useRef(new Map<string, GateSpaceRef>());
+  useEffect(() => {
+    if (!plotInteractionToken || !sample) return;
+    try {
+      const map = tokenCoordinatesRef.current;
+      map.delete(plotInteractionToken);
+      map.set(plotInteractionToken, sample.newGateSpaceFields("display", sample.channels[xIdx].key, sample.channels[yIdx].key));
+      while (map.size > 8) map.delete(map.keys().next().value!);
+    } catch {
+      // A channel the transform cannot describe: edits from that canvas are refused, as before.
+    }
+  }, [plotInteractionToken, sample, xIdx, yIdx]);
+  /**
+   * For an edit made on a canvas painted under `fromToken` while the plot's token has since moved
+   * on: a map from that canvas's display coordinates to the current ones, when only the data (its
+   * revision or layer) or a display transform changed -- the same file, axes, population and panel
+   * -- so the drag is placed where it was released in data units. Null otherwise: a drag across a
+   * change of file, axes or population (the gate is no longer on the plot) is refused.
+   */
+  const staleEditCoordinates = (fromToken: string | undefined): ((channel: string, v: number) => number) | null => {
+    if (!fromToken || !plotInteractionToken || !sample) return null;
+    let from: unknown[], now: unknown[];
+    try { from = JSON.parse(fromToken); now = JSON.parse(plotInteractionToken); } catch { return null; }
+    // [sampleId, dataRevision, displayTransformContextKey, x key, y key, x binding, y binding, population, panel]
+    if (![0, 3, 4, 7, 8].every((k) => from[k] === now[k])) return null;
+    const painted = tokenCoordinatesRef.current.get(fromToken);
+    if (!painted) return null;
+    return (channel, v) => sample.rawToDisplay(channel, sample.gateToRaw(painted, channel, v));
+  };
+
   const plotInteractionIsCurrent = () =>
     plotInteractionToken !== null && plotInteractionToken === plotInteractionTokenFor(
       sample,
@@ -15981,7 +16086,10 @@ export default function App({ hostProposals = null }: {
           })} · ${t("axes from {name}", { name: fileName })}`
         : `${fileName} — ${t("{count} events", { count: sample.fcs.nEvents.toLocaleString() })}`} · ${sample.channels.length < sample.fcs.channels.length
         ? t("{shown} of {total} channels", { shown: sample.channels.length, total: sample.fcs.channels.length })
-        : t("{count} channels", { count: sample.channels.length })}`;
+        : t("{count} channels", { count: sample.channels.length })}${sample.storedDisplayCofactor !== null
+        // GateLab's own display export opened again: its values are drawn as stored (decision 6).
+        ? ` · ${t("display values at arcsinh cofactor {cofactor}, drawn as stored", { cofactor: sample.storedDisplayCofactor })}`
+        : ""}`;
 
   return (
     // Every tab reads the gates' look from here (gateInk.ts).
@@ -17201,7 +17309,7 @@ export default function App({ hostProposals = null }: {
                   <span className="gl-scales-label">{t("Control")}</span>
                 {/* Another file's events in grey beneath the plot, through the same gates: a control to place gates against. */}
                 <label className="gl-field-inline gl-control-file" title={t("This file's events, through the same gates, drawn in grey beneath every other file's plot: an unstimulated or FMO control to place gates against.")}>
-                  <select aria-label={t("Control beneath")} value={controlFileId ?? ""} onChange={(e) => setControlFileId(e.target.value || null)}>
+                  <select aria-label={t("Control beneath")} value={controlFileId ?? ""} onChange={(e) => { setControlFileId(e.target.value || null); markWorkspaceDirty(); }}>
                     <option value="">{t("None")}</option>
                     {samples.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
                   </select>
@@ -17216,7 +17324,7 @@ export default function App({ hostProposals = null }: {
                     step={0.05}
                     disabled={!controlEntry}
                     value={controlAlpha}
-                    onChange={(e) => setControlAlpha(+e.target.value)}
+                    onChange={(e) => { setControlAlpha(+e.target.value); markWorkspaceDirty(); }}
                     style={{ width: 72 }}
                   />
                   <output className="gl-tabular-nums">{controlAlpha.toFixed(2)}</output>
@@ -17958,12 +18066,20 @@ export default function App({ hostProposals = null }: {
                   });
                   setDrawMode("navigate"); // drawing done → back to navigate (like GateLabR)
                 }}
-                onGateEdit={(e) => {
-                  if (!plotInteractionIsCurrent()) return;
+                canCommitFrom={(token) => staleEditCoordinates(token) !== null}
+                onGateEdit={(edit, fromToken) => {
+                  const stale = !plotInteractionIsCurrent();
+                  const restate = stale ? staleEditCoordinates(fromToken) : null;
+                  if (stale && !restate) return;
                   // Dragged poly/rect vertices come back in DISPLAY space on the current axes;
                   // convert to gating space via the drawn gate's channel keys, then persist.
-                  const g = drawnGateOf(e.gate_id);
+                  const g = drawnGateOf(edit.gate_id);
                   if (!g || g.gate_type === "quadrant") return;
+                  // Released on a canvas painted before the data or its transform changed: its
+                  // coordinates are restated in the current ones first.
+                  const e = restate
+                    ? { ...edit, vertices: edit.vertices.map(([x, y]): [number, number] => [restate(g.x_channel, x), restate(g.y_channel, y)]) }
+                    : edit;
                   if (g.gate_type === "ellipse") {
                     // The plot presents an ellipse as its sampled boundary; a body drag is a
                     // uniform display-space translation of those points. Only the mean moves —
@@ -17980,40 +18096,34 @@ export default function App({ hostProposals = null }: {
                   if (!plotInteractionIsCurrent()) return;
                   const g = drawnGateOf(e.gate_id);
                   if (!g || g.gate_type !== "ellipse") return;
-                  // The handles worked in DISPLAY coordinates; the gate stores its covariance in
-                  // its own space. Handles are only offered when the gate→display map is affine
-                  // (the payload checks numerically), so the mean maps pointwise and the
-                  // covariance maps as K·Σ·K with the per-axis slopes — computed here from the
-                  // same displayToGate the mean uses, so the two can never disagree.
-                  const mean: [number, number] = [
-                    sample.displayToGate(g, g.x_channel, e.mean[0]),
-                    sample.displayToGate(g, g.y_channel, e.mean[1]),
-                  ];
-                  const slope = (ch: string, at: number, span: number): number => {
-                    const h = Math.max(Math.abs(span), 1e-6) * 0.01;
-                    return (sample.displayToGate(g, ch, at + h) - sample.displayToGate(g, ch, at - h)) / (2 * h);
-                  };
-                  const kx = slope(g.x_channel, e.mean[0], e.major);
-                  const ky = slope(g.y_channel, e.mean[1], e.major);
-                  const covD = covarianceFromAxes(e.major, e.minor, e.angle, g.distance_square);
+                  // Each axis's slope is taken over a step in that axis's own display units
+                  // (plots/ellipseHandles.ts); a result that is not a finite ellipse is not stored.
+                  const shaped = ellipseFromDisplayHandles(sample, g, e);
+                  if (!shaped) {
+                    setError(t("That handle drag did not give a valid ellipse, so the gate was left as it was."));
+                    return;
+                  }
                   dispatchPlotGateMove({
                     type: "reshapeEllipse",
                     gateId: e.gate_id,
-                    mean,
-                    covariance: [
-                      [covD[0][0] * kx * kx, covD[0][1] * kx * ky],
-                      [covD[1][0] * ky * kx, covD[1][1] * ky * ky],
-                    ],
+                    mean: shaped.mean,
+                    covariance: shaped.covariance,
                   });
                 }}
-                onQuadrantMove={(e) => {
-                  if (!plotInteractionIsCurrent()) return;
-                  const g = drawnGateOf(e.gate_id);
+                onQuadrantMove={(move, fromToken) => {
+                  const stale = !plotInteractionIsCurrent();
+                  const restate = stale ? staleEditCoordinates(fromToken) : null;
+                  if (stale && !restate) return;
+                  const g = drawnGateOf(move.gate_id);
                   if (!g || g.gate_type !== "quadrant") return;
+                  const e = restate ? { ...move, center: [restate(g.x_channel, move.center[0]), restate(g.y_channel, move.center[1])] as [number, number] } : move;
+                  // An axis the handle was not moved on keeps its stored coordinate, and a straight
+                  // raw quadrant's divider dropped on a biex floor stays below every event drawn
+                  // there (quadrantCenterFromPlot).
                   dispatchPlotGateMove({
                     type: "moveQuadrantCenter",
                     gateId: e.gate_id,
-                    center: [sample.displayToGate(g, g.x_channel, e.center[0]), sample.displayToGate(g, g.y_channel, e.center[1])],
+                    center: quadrantCenterFromPlot(sample, g, e.center),
                   });
                 }}
                 onQuadrantCurl={(e) => {
@@ -18104,15 +18214,18 @@ export default function App({ hostProposals = null }: {
                   // A polygon's vertex or edge leads with its own item; both go through the edit a
                   // dragged vertex makes: one Undo step, membership recomputed, the label's
                   // percentage updated. A polygon keeps three vertices.
+                  // The plot's vertex and edge indices are the outline's, without a raw polygon's
+                  // slab, which the edit rebuilds for the edges it changes (gatePayload.ts).
                   const shapeItems: MenuEntry[] = [];
+                  const outlineCount = g.gate_type === "polygon" ? polygonSlabParts(g.vertices).outline.length : 0;
                   if (!e.body && g.gate_type === "polygon" && e.vertex !== undefined) {
                     const index = e.vertex;
                     shapeItems.push({
                       label: t("Delete vertex"),
                       danger: true,
-                      disabled: g.vertices.length <= 3,
-                      title: g.vertices.length <= 3 ? t("A polygon keeps at least three vertices") : t("Remove this vertex; the gate keeps its others"),
-                      onClick: () => dispatchGateEdit({ type: "editGate", gateId: g.gate_id, vertices: g.vertices.filter((_, i) => i !== index) }),
+                      disabled: outlineCount <= 3,
+                      title: outlineCount <= 3 ? t("A polygon keeps at least three vertices") : t("Remove this vertex; the gate keeps its others"),
+                      onClick: () => dispatchGateEdit({ type: "editGate", gateId: g.gate_id, vertices: polygonWithoutVertex(sample, g, index) }),
                     });
                   } else if (!e.body && g.gate_type === "polygon" && e.edge !== undefined && e.point) {
                     const edge = e.edge, point = e.point;
@@ -18120,9 +18233,8 @@ export default function App({ hostProposals = null }: {
                       label: t("Add vertex here"),
                       title: t("A new vertex on this edge, at the point clicked, between its two ends"),
                       onClick: () => {
-                        const vertices = [...g.vertices];
-                        vertices.splice(edge + 1, 0, [sample.displayToGate(g, g.x_channel, point[0]), sample.displayToGate(g, g.y_channel, point[1])]);
-                        dispatchGateEdit({ type: "editGate", gateId: g.gate_id, vertices });
+                        const at: [number, number] = [sample.displayToGate(g, g.x_channel, point[0]), sample.displayToGate(g, g.y_channel, point[1])];
+                        dispatchGateEdit({ type: "editGate", gateId: g.gate_id, vertices: polygonWithVertexAdded(sample, g, edge, at) });
                       },
                     });
                   }
@@ -18219,14 +18331,15 @@ export default function App({ hostProposals = null }: {
                       if (!g || g.gate_type !== "rectangle" || g.x_channel !== g.y_channel) return [];
                       // The interval the gate holds, in its own space (both axes, as the mask reads
                       // them); an end the drag did not move keeps its stored value, so an end with
-                      // no bound stays unbounded.
+                      // no bound stays unbounded. A moved end is converted as a rectangle's side is,
+                      // so one dropped on a biex floor or ceiling is stored unbounded.
                       const ch = g.x_channel;
                       const xs = g.vertices.map((v) => v[0]);
                       const ys = g.vertices.map((v) => v[1]);
                       let lo = Math.max(Math.min(...xs), Math.min(...ys));
                       let hi = Math.min(Math.max(...xs), Math.max(...ys));
-                      if (e.lo !== undefined) lo = sample.displayToGate(g, ch, e.lo);
-                      if (e.hi !== undefined) hi = sample.displayToGate(g, ch, e.hi);
+                      if (e.lo !== undefined) lo = rectangleSideFromDisplay(sample, g, ch, e.lo);
+                      if (e.hi !== undefined) hi = rectangleSideFromDisplay(sample, g, ch, e.hi);
                       if (lo > hi) [lo, hi] = [hi, lo];
                       return [{ gateId: g.gate_id, vertices: [[lo, lo], [hi, lo], [hi, hi], [lo, hi]] as [number, number][] }];
                     });

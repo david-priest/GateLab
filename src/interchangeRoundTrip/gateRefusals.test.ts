@@ -1,10 +1,11 @@
+// @vitest-environment jsdom
 // Every writer gives, for each gate, its written form or a refusal naming the gate and the reason
 // (gateExportResult.ts; design note "GateLab architecture changes against recurring defects",
 // pattern 1). On the round trip's synthetic workspace, each refusal names the gate by id and name,
 // and its message is what the export says to the user.
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { FILES, openForCase, treeFor, type Axis, type GateKind } from "./harness";
+import { eventsByPath, FILES, openForCase, treeFor, type Axis, type GateKind } from "./harness";
 import { exportFlowJoWorkspace } from "../engine/flowjoExport";
 import { exportFlowJo11Workbench } from "../engine/flowjo11Export";
 import { exportChorusExperiment } from "../engine/chorusExport";
@@ -12,7 +13,7 @@ import { exportHierarchyCsv } from "../engine/barcodeScheme";
 import { exportGatingML } from "../engine/gatingmlExport";
 import { unhandledGate, type GateRefusal } from "../engine/gateExportResult";
 import { newGateRef, newPopulation, linkChildToParent, type Gate } from "../engine/models";
-import type { GatingTree } from "../headless/headless";
+import { importGatingOnto, type GatingTree } from "../headless/headless";
 
 const sample = () => openForCase(FILES[0], "none");
 const key = (pnn: string) => sample().channels.find((ch) => ch.pnn === pnn)!.key;
@@ -51,6 +52,28 @@ describe("FlowJo 10 workspace: written or refused per gate", () => {
   it("refuses a gate held to a Gating-ML bound, by name", () => {
     const r = flowJo10(tree("rectangle", "logBound"));
     expectRefused(r.gateRefusals, r.warnings, "rectangle", "bound");
+  });
+  /** The tree with one more population under the root, on the given gate references. */
+  const withPopulation = (t: GatingTree, name: string, refs: ReturnType<typeof newGateRef>[]): GatingTree => {
+    const p = newPopulation(name, refs, t.root_population_id, "and");
+    return { ...t, populations: linkChildToParent({ ...t.populations, [p.population_id]: p }, p.population_id, t.root_population_id) };
+  };
+  it("writes a population whose second gate the tree does not hold from its other gate, as GateLab counts it, and says so", () => {
+    const t = withPopulation(tree("polygon", "linear"), "Both", [newGateRef("g_polygon", true), newGateRef("g_nowhere", true)]);
+    const r = flowJo10(t);
+    expect(r.gateRefusals).toEqual([]);
+    expect(r.warnings).toContain('"Both" refers to a gate the gating does not hold (g_nowhere); it is written from its other gate, as GateLab counts it.');
+    const back = importGatingOnto(sample(), FILES[0].name, r.xml, "missing.wsp");
+    const counted = eventsByPath(sample(), t).get("Both")!;
+    expect(counted.length).toBeGreaterThan(0);
+    expect(eventsByPath(back.sample, back.tree).get("Both")).toEqual(counted);
+  });
+  it("refuses a population whose every gate the tree does not hold, naming the gate", () => {
+    const t = withPopulation(tree("polygon", "linear"), "Nowhere", [newGateRef("g_nowhere", true), newGateRef("g_elsewhere", true)]);
+    const r = flowJo10(t);
+    const message = '"Nowhere" has no gate; it and the populations beneath it were left out.';
+    expect(r.gateRefusals).toEqual([{ gate_id: "g_nowhere", name: "g_nowhere", reason: "no-gate", message }]);
+    expect(r.warnings).toContain(message);
   });
 });
 

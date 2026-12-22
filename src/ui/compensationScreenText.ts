@@ -36,6 +36,8 @@ export function screenSupport(pair: ScreenPair): Readonly<{ text: string; values
       return { text: "{lower} to {bound}", values: { lower, bound } };
     case "too-dim":
       return { text: "readable from {limit}", values: { limit: screenPercent(pair.detectionLimit) } };
+    case "unreadable":
+      return { text: "not read", values: {} };
     case "consistent":
       return pair.coefficient > 0
         ? { text: "{lower} to {bound}", values: { lower, bound } }
@@ -52,6 +54,7 @@ export function screenReading(pair: ScreenPair): ScreenReading {
     bound: floor ? screenPercent(floor.upperBound) : "",
     limit: pair.detectionLimit !== null ? screenPercent(pair.detectionLimit) : "",
     route: pair.interaction,
+    events: pair.unmeasuredEvents !== undefined ? pair.unmeasuredEvents.toLocaleString("en-US") : "",
   };
   switch (pair.verdict) {
     case "above-data":
@@ -97,6 +100,16 @@ export function screenReading(pair: ScreenPair): ScreenReading {
           : floor && pair.floorLower !== null && pair.coefficient >= pair.floorLower && pair.coefficient <= floor.upperBound
             ? "The matrix value ({matrix}) lies within what these events support ({lower} to {bound})."
             : "The matrix value ({matrix}) is outside what these events support ({lower} to {bound}), but by less than the screen's margin.",
+        values,
+      };
+    case "unreadable":
+      // Asks for a look, as a disagreement does: the screen could not read the pair, so it says nothing for the matrix value.
+      return {
+        tone: "above",
+        label: "Not read",
+        detail: pair.unmeasuredEvents !== undefined
+          ? "The receiver has no value on {events} of the source's events, so this pair is not read and says nothing for the matrix value ({matrix})."
+          : "These events give no fit for this pair, so it is not read and says nothing for the matrix value ({matrix}).",
         values,
       };
     case "too-dim":

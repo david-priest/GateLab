@@ -139,7 +139,8 @@ export function transformFromSpec(spec: TransformSpec): ChannelTransform {
     kind: "logicle",
     forward: (v) => {
       const x = lg.scale(v);
-      return x === -1 || !Number.isFinite(x) ? fallback.forward(v) : x;
+      // Logicle.scale gives NaN for a value it cannot place; -1 is a coordinate like any other (E13).
+      return !Number.isFinite(x) ? fallback.forward(v) : x;
     },
     inverse: (v) => lg.inverse(v),
   };
@@ -644,20 +645,77 @@ function freezeTransformBinding(
 
 /**
  * An FCS file GateLab wrote with "Transformed display values" (fcsExport.ts, GATELAB_ASSAY=display),
- * opened again. Its values are already arcsinh, logicle or biex of the measurements, and the file
- * records neither the cofactor nor the transform of each channel, so GateLab can neither show them
- * as they are (every gate, statistic and export reads linear values) nor take them back to linear
- * without guessing. Opened as a measurement file they were transformed a second time (T-D1).
+ * opened again, that does not record the transform of each of its channels (an export written before
+ * 2026-12-16, or a pooled one whose files were shown at different cofactors). Its values are already
+ * arcsinh, logicle or biex of the measurements, so GateLab can neither show them as they are (every
+ * gate, statistic and export reads linear values) nor take them back to linear without guessing.
+ * Opened as a measurement file they were transformed a second time (T-D1).
  */
 export class DisplayValuesFcsError extends Error {
-  constructor() {
+  constructor(message?: string) {
     super(
-      "This file holds GateLab's transformed display values (GATELAB_ASSAY=display), not measurements, " +
-        "and does not record the transform to undo; GateLab would transform them a second time, so it is not opened. " +
-        "Export the population again with Original or Compensated values to gate it in GateLab.",
+      message ??
+        "This file holds GateLab's transformed display values (GATELAB_ASSAY=display), not measurements, " +
+          "and does not record the transform to undo; GateLab would transform them a second time, so it is not opened. " +
+          "Export the population again with Original or Compensated values to gate it in GateLab.",
     );
     this.name = "DisplayValuesFcsError";
   }
+}
+
+/**
+ * The parameter keyword (P{n}GATELAB_TRANSFORM, "{n}" the parameter's number) in which a display
+ * export records the transform each channel's values are in (David, 2026-12-16, decision 6).
+ */
+export const DISPLAY_TRANSFORM_KEYWORD = "GATELAB_TRANSFORM";
+
+/** How a display export writes a channel's transform: "linear", "asinh(5)", or the spec as JSON. */
+export function displayTransformToken(spec: TransformSpec): string {
+  if (spec.kind === "identity" && !spec.bounds) return "linear";
+  if (spec.kind === "asinh") return `asinh(${spec.cofactor})`;
+  return JSON.stringify(spec);
+}
+
+/**
+ * A display export's columns put back to linear values through the transform each channel records,
+ * and the arcsinh cofactor they were shown at; null for any other file. Only mass cytometry is read
+ * back (one cofactor on the arcsinh channels, the others linear), which the Sample's own display then
+ * gives again exactly: an arcsinh channel is held in double precision as cofactor × sinh(value), and
+ * asinh of that rounds back to the stored float32 value. Refused, naming the evidence, where a
+ * channel records no transform or one GateLab cannot show this way.
+ */
+function displayExportValues(fcs: FcsFile): { fcs: FcsFile; cofactor: number; specs: TransformSpec[] } | null {
+  if ((fcs.keywords["GATELAB_ASSAY"] ?? "").trim().toLowerCase() !== "display") return null;
+  const tokens = fcs.channels.map((_, j) => fcs.keywords[`P${j + 1}${DISPLAY_TRANSFORM_KEYWORD}`]?.trim());
+  if (tokens.some((token) => !token)) throw new DisplayValuesFcsError();
+  const refuse = (why: string) => new DisplayValuesFcsError(
+    `This file holds GateLab's transformed display values (GATELAB_ASSAY=display), and ${why}, ` +
+      "so it is not opened. Export the population again with Original or Compensated values to gate it in GateLab.",
+  );
+  if (fcs.instrument !== "cytof") {
+    throw refuse(`it is a flow cytometry file (${fcs.channels[0]?.name ?? "its first channel"}: ${tokens[0]}); GateLab reads display values back on mass cytometry files only`);
+  }
+  const specs: TransformSpec[] = [];
+  let cofactor: number | null = null;
+  tokens.forEach((token, j) => {
+    const name = fcs.channels[j].name;
+    const asinh = /^asinh\(\s*([0-9.eE+-]+)\s*\)$/.exec(token!);
+    if (token === "linear") specs.push({ kind: "identity" });
+    else if (asinh && Number.isFinite(Number(asinh[1])) && Number(asinh[1]) > 0) {
+      const c = Number(asinh[1]);
+      if (cofactor !== null && c !== cofactor) throw refuse(`${name} records ${token} where another channel records asinh(${cofactor}); a mass cytometry file is shown at one cofactor`);
+      cofactor = c;
+      specs.push({ kind: "asinh", cofactor: c });
+    } else throw refuse(`${name} records the transform ${token}, which GateLab does not read back`);
+  });
+  const c = cofactor ?? 5;
+  const columns = fcs.columns.map((column, j) => {
+    if (specs[j].kind !== "asinh") return column;
+    const linear = new Float64Array(column.length);
+    for (let i = 0; i < column.length; i++) linear[i] = c * Math.sinh(column[i]);
+    return linear;
+  });
+  return { fcs: { ...fcs, columns }, cofactor: c, specs };
 }
 
 /**
@@ -1017,11 +1075,15 @@ export class Sample {
     this.setCompensation(true);
   }
 
-  constructor(fcs: FcsFile, opts: SampleOpts = {}) {
-    if ((fcs.keywords["GATELAB_ASSAY"] ?? "").trim().toLowerCase() === "display") throw new DisplayValuesFcsError();
+  constructor(given: FcsFile, opts: SampleOpts = {}) {
+    // GateLab's own display export: put back to linear through the transforms it records, and
+    // drawn as stored, or refused (T-D1; decision 6).
+    const display = displayExportValues(given);
+    const fcs = display?.fcs ?? given;
     this._fcs = fcs;
     this.detectedInstrument = fcs.instrument;
-    this.cytofCofactor = opts.cytofCofactor ?? 5;
+    this.cytofCofactor = display?.cofactor ?? opts.cytofCofactor ?? 5;
+    this.storedDisplayCofactor = display ? display.cofactor : null;
     this.hostedAssay = opts.hostedAssay ?? null;
     this.channels = resolveChannels(fcs);
     this.channels.forEach((c, i) => this.byName.set(c.key, i));
@@ -1058,7 +1120,27 @@ export class Sample {
         this._spilloverOrigin = Object.freeze({ kind: "fcs" as const, droppedChannels: Object.freeze(dropped) });
       }
     }
+    // Each channel is then shown in the transform the export records, or the file is refused:
+    // display, gating and export agree.
+    if (display) {
+      this.channels.forEach((c, i) => {
+        const shown = this.transformSpec(c.key);
+        if (JSON.stringify(shown) !== JSON.stringify(display.specs[c.columnIndex] ?? display.specs[i])) {
+          throw new DisplayValuesFcsError(
+            `This file holds GateLab's transformed display values (GATELAB_ASSAY=display), and ${c.pnn || c.key} records ` +
+              `${displayTransformToken(display.specs[c.columnIndex] ?? display.specs[i])}, where GateLab shows it as ${displayTransformToken(shown)}, ` +
+              "so it is not opened. Export the population again with Original or Compensated values to gate it in GateLab.",
+          );
+        }
+      });
+    }
   }
+
+  /**
+   * The arcsinh cofactor of GateLab's own display export opened again (its values put back to
+   * linear and drawn as stored, at this cofactor, which stays); null for any other file.
+   */
+  readonly storedDisplayCofactor: number | null;
 
   // ── Compensation ────────────────────────────────────────────────────────────
   private _activeLayer: AssayLayer = "original";
@@ -2695,12 +2777,12 @@ export class Sample {
       const perValueRescue = asinhTransform(150);
       const healthy = [0, tv * 0.5, tv].every((v) => {
         const s = lg.scale(v);
-        return Number.isFinite(s) && s !== -1;
+        return Number.isFinite(s);
       });
       t = healthy
         ? {
             kind: "logicle",
-            forward: (v) => { const s = lg.scale(v); return s === -1 || !Number.isFinite(s) ? perValueRescue.forward(v) : s; },
+            forward: (v) => { const s = lg.scale(v); return !Number.isFinite(s) ? perValueRescue.forward(v) : s; },
             inverse: (v) => lg.inverse(v),
           }
         : asinhTransform(this.currentFluorCofactor(idx));
@@ -2736,6 +2818,8 @@ export class Sample {
     // An assay drawn as stored is in its own arcsinh: the cofactor is the assay's, and a Gating-ML
     // file or a saved setting at another cofactor would draw other values than the stored ones.
     if (this.hostedAssay?.space === "display") return;
+    // So is a display export opened again (storedDisplayCofactor).
+    if (this.storedDisplayCofactor !== null) return;
     const previousActiveLayer = this._activeLayer;
     const previousLayerStatus = this.compensatedLayerStatusKey();
     this.cytofCofactor = cofactor;
@@ -3481,7 +3565,43 @@ export class Sample {
    * display-space gate count zero events — its arcsinh vertices were compared with raw values.
    */
   gateAssayData(): GateAssayData {
-    return { n: this.fcs.nEvents, forGate: (gate) => this.gatingDataFor(gate) };
+    return {
+      n: this.fcs.nEvents,
+      forGate: (gate) => this.gatingDataFor(gate),
+      measured: (channel) => {
+        const idx = this.index(channel);
+        return idx === undefined ? undefined : this.rawColumnData(idx);
+      },
+      measuredHasNaN: (channel) => {
+        const idx = this.index(channel);
+        return idx === undefined ? undefined : this.columnHasNaN(this.rawColumnData(idx));
+      },
+    };
+  }
+
+  /**
+   * Whether a stored column holds a NaN, found by one pass and then remembered for that column.
+   *
+   * The gating walk asks this for every gated channel on every evaluation of the tree. Walking
+   * each column every time made the evaluation about a third slower (many-samples benchmark,
+   * 2026-12-21), so the answer is kept per column. It is keyed by the column itself: a sample's
+   * stored columns are replaced, never written, after they are stored (a compensated layer brings
+   * new columns, as does a derived channel given new values), and a replaced column is a new key.
+   * An integer column cannot hold a NaN.
+   */
+  private readonly nanByColumn = new WeakMap<NumericColumn, boolean>();
+  private columnHasNaN(column: NumericColumn): boolean {
+    let known = this.nanByColumn.get(column);
+    if (known === undefined) {
+      known = false;
+      if (column instanceof Float32Array || column instanceof Float64Array) {
+        for (let i = 0; i < column.length; i++) {
+          if (Number.isNaN(column[i])) { known = true; break; }
+        }
+      }
+      this.nanByColumn.set(column, known);
+    }
+    return known;
   }
 
   /**
@@ -3566,9 +3686,11 @@ export class Sample {
     const forward = transformFromSpec(spec).forward;
     const y = forward(v);
     // Gating-ML's own flog has no value at or below zero. A vertex dragged there is placed as
-    // far down as flog goes rather than becoming NaN, which no gate could hold.
+    // far down as flog goes rather than becoming NaN, which no gate could hold. That is the flog of
+    // the smallest positive double, taken in log space: forward(Number.MIN_VALUE) divides by T first,
+    // which underflows to 0 and gives log10(0) = -Infinity, a coordinate no workspace can save.
     if (!Number.isFinite(y) && Number.isFinite(v) && spec.kind === "flog" && spec.standard) {
-      return forward(Number.MIN_VALUE);
+      return (Math.log10(Number.MIN_VALUE) - Math.log10(spec.T)) / spec.M + 1;
     }
     return y;
   }

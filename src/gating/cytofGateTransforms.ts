@@ -95,6 +95,8 @@ export interface LegacyCytofTransformsResult {
   load: LoadWorkspaceAction;
   /** Gates that took a transform, counted once per tree that holds them. */
   recorded: number;
+  /** The names of the gates that took a transform, each once, in the trees' order. */
+  recordedGates: string[];
   tailored: TailoredForTransform[];
   /** The sentence the open shows when files were given their own copies; null otherwise. */
   note: string | null;
@@ -211,7 +213,7 @@ export function recordLegacyCytofTransforms(
   load: LoadWorkspaceAction,
   files: readonly FileGateTransforms[],
 ): LegacyCytofTransformsResult {
-  const unchanged: LegacyCytofTransformsResult = { load, recorded: 0, tailored: [], note: null };
+  const unchanged: LegacyCytofTransformsResult = { load, recorded: 0, recordedGates: [], tailored: [], note: null };
   if (!files.some((f) => f.instrument === "cytof")) return unchanged;
   const hierarchies: HierarchyRef[] = load.hierarchies?.length
     ? load.hierarchies
@@ -234,6 +236,7 @@ export function recordLegacyCytofTransforms(
   const treeOfFile = (fileId: string) => fileHierarchyId(assignments[fileId], hierarchies);
 
   let recorded = 0;
+  const recordedGates: string[] = [];
   const newGates = new Map<string, Record<string, Gate>>();
   const copies: StoredHierarchy[] = [];
   const tailored: TailoredForTransform[] = [];
@@ -277,6 +280,7 @@ export function recordLegacyCytofTransforms(
     for (const id of legacy) gates[id] = withTransforms(tree.gates[id], treeTransform);
     newGates.set(tree.ref.id, gates);
     recorded += legacy.length;
+    for (const id of legacy) if (!recordedGates.includes(tree.gates[id].name)) recordedGates.push(tree.gates[id].name);
     if (!tree.root_population_id || !tree.populations[tree.root_population_id]) continue;
     // Each file gated under the tree that reads a channel in another transform: a copy of its own.
     for (const f of assigned) {
@@ -348,7 +352,7 @@ export function recordLegacyCytofTransforms(
     ? `${listed(fileNames)} ${fileNames.length === 1 ? "is" : "are"} shown at another arcsinh cofactor than the other files, so ` +
       `${fileNames.length === 1 ? "it now has" : "each now has"} its own copy of ${listed(gateNames)}, read at its own cofactor; no count changes.`
     : null;
-  return { load: next, recorded, tailored, note };
+  return { load: next, recorded, recordedGates, tailored, note };
 }
 
 /**

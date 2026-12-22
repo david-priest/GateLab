@@ -586,4 +586,49 @@ describe("createShinySceHost", () => {
     expect((await apply(undefined)).notes).toBeUndefined();
     expect((await apply([])).notes).toBeUndefined();
   });
+  // H-D4 (David, 2026-12-16, decision 3): GateLabR refuses Apply on counts CATALYST may have
+  // compensated in place with the error response every failed Apply sends, in place of the first
+  // progress message and before any chunk. GateLab gives R's text as it comes, reads no chunk, and
+  // keeps no application for the profile.
+  it("passes GateLabR's refusal of an Apply on as it comes, reading nothing", async () => {
+    const handlers = new Map<string, (message: unknown) => void>();
+    const setInputValue = vi.fn();
+    const fetchImpl = vi.fn(async () => new Response(new Float32Array([7.5, 8.5]), { status: 200 }));
+    window.Shiny = {
+      addCustomMessageHandler(type, handler) { handlers.set(type, handler); },
+      setInputValue,
+      shinyapp: { isConnected: () => true },
+    };
+    const host = createShinySceHost({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    host.lifecycle?.mounted?.();
+    handlers.get("gatelabr-host-manifest")!({
+      contractVersion: 1,
+      datasets: [descriptor],
+      resources: [{ datasetId: "sce", sampleId: "sample-0", eventIndexUrl: "session/events", assayUrls: { counts: "session/counts" } }],
+    } satisfies GateLabShinyManifest);
+    const profile = await hostCompensationProfile();
+    const onProgress = vi.fn();
+    const pending = host.compensation!.applyProfile({
+      contractVersion: GATELAB_HOST_COMPENSATION_CONTRACT_VERSION,
+      datasetId: "sce",
+      profile,
+      targets: [{ sampleId: "sample-0", sourceAssayId: "counts", expectedAssayRevision: 0, activeLayer: "compensated" }],
+    }, undefined, onProgress);
+    const request = [...setInputValue.mock.calls].reverse().find(([name]) => name === "gatelabr_host_request")?.[1] as { requestId: string; operation: string };
+    expect(request.operation).toBe("apply-compensation");
+    const text = "Compensation Apply refused: the source assay 'counts' is taken as uncompensated from its name alone, and " +
+      "metadata(sce)$spillover holds a spillover matrix. In mass cytometry data that is what CATALYST::compCytof(overwrite = TRUE) " +
+      "leaves after compensating 'counts' in place, so its values may be compensated already, and an Apply would compensate them twice. " +
+      "State what it is with metadata(sce)$gatelabr_assay_roles <- list(`counts` = \"counts\") for uncompensated values, or \"compensated\". " +
+      "Then apply again if it is uncompensated.";
+    const fetchesBefore = fetchImpl.mock.calls.length;
+    handlers.get("gatelabr-host-response")!({ requestId: request.requestId, ok: false, result: null, error: text });
+    const refusal = await pending.then(() => null, (e: unknown) => e);
+    expect(refusal).toBeInstanceOf(Error);
+    expect(refusal).not.toMatchObject({ name: "CompensationCancelledError" });
+    expect((refusal as Error).message).toBe(text);
+    expect(onProgress).not.toHaveBeenCalled();
+    expect(fetchImpl.mock.calls.length).toBe(fetchesBefore);
+    await expect(host.compensation!.readStoredApplication("sce", profile.profileId)).resolves.toBeNull();
+  });
 });

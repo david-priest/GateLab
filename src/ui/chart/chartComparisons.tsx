@@ -207,8 +207,8 @@ export function panelTests(slots: readonly ComparisonSlot[], options: Comparison
 
 /** The pairs with the number Holm adjusted over (holmAdjust counts the pairs with a p) set on each pair tested. */
 function withAdjustedOver(pairs: PanelComparison[]): PanelComparison[] {
-  const n = pairs.filter((pair) => pair.p !== null).length;
-  for (const pair of pairs) if (pair.p !== null) pair.adjustedOver = n;
+  const n = pairs.filter((pair) => pair.p !== null && Number.isFinite(pair.p)).length;
+  for (const pair of pairs) if (pair.p !== null && Number.isFinite(pair.p)) pair.adjustedOver = n;
   return pairs;
 }
 

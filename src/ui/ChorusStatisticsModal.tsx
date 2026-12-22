@@ -43,6 +43,7 @@ export function ChorusStatisticsModal({ stats, comparison, record, onClose }: Pr
       case "chorus-only": return t("in the export, not in this tree");
       case "gatelab-only": return t("in this tree, not in the export");
       case "unknown": return t("not a gate of the Chorus import, so its axes are not known");
+      case "not-available": return t("not available on this file: a gate it uses needs a channel the file lacks");
     }
   };
 

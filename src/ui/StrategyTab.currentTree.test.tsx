@@ -93,7 +93,7 @@ describe("the Strategy tab after another tree is made current", () => {
   // Fault left for a later step: a saved selection of several populations of the tree left is
   // dropped from the strategy without a word, and the workspace then saves it empty. The tab
   // should say which tree the selection was made on, as the Plotting tab and the Layout do.
-  it.fails("says which tree a selection of several populations was made on, rather than dropping it without a word", async () => {
+  it.fails("[XF:STRAT-TREE-1] says which tree a selection of several populations was made on, rather than dropping it without a word", async () => {
     const { before, moved, cd4, cd8, mainName } = twoTrees();
     const configRef: { current: StrategyConfig | null } = { current: null };
     renderTab(before, configRef);

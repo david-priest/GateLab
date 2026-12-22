@@ -26,6 +26,7 @@ import {
 import {
   migrateWorkspaceToV2,
   validateWorkspace,
+  validateWorkspaceGates,
   WORKSPACE_FORMAT,
   type WorkspaceFile,
   type WorkspaceStorage,
@@ -353,6 +354,11 @@ function assertPackableV3(workspace: WorkspaceFileV3): void {
   ) {
     throw new Error("Invalid GateLab workspace v3: cannot pack malformed state.");
   }
+  // The gates are held to version 2's check before anything is written. JSON writes a coordinate
+  // that is not finite as null, and validateWorkspaceV3 refuses that file on reopen: the save has to
+  // fail here, naming the gate, rather than write a workspace that cannot be opened again.
+  const gates = workspace.gating?.gates;
+  if (isRecord(gates)) validateWorkspaceGates(gates);
 }
 
 /** Pack an already validated v3 workspace and its original FCS byte sources. */

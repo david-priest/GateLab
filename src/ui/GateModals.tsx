@@ -20,7 +20,7 @@ import {
   type QuadrantNaming,
 } from "../engine/quadrantNames";
 import { useI18n } from "./i18n";
-import { rectangleSideFromDisplay } from "../plots/gatePayload";
+import { polygonFromDisplay, quadrantCenterFromDisplay, rectangleSideFromDisplay } from "../plots/gatePayload";
 
 interface Props {
   pending: NewGate;
@@ -68,10 +68,6 @@ export function GateModals({
   const spaceFields = gateSpace
     ? sample.newGateSpaceFields(gateSpace, pending.x_channel, pending.y_channel)
     : {};
-  const toGating = (v: Vertex): Vertex => [
-    sample.displayToGate(spaceFields, pending.x_channel, v[0]),
-    sample.displayToGate(spaceFields, pending.y_channel, v[1]),
-  ];
 
   if (pending.gate_type === "quadrant") {
     // A curly quadrant bends in the space it is drawn in, so like an ellipse it is created in
@@ -149,10 +145,12 @@ export function GateModals({
           const curly = armStyle === "curly";
           const fields = armStyle !== "straight" ? curlySpaceFields : spaceFields;
           const v = pending.vertices[0];
-          const c: Vertex = [
-            sample.displayToGate(fields, pending.x_channel, v[0]),
-            sample.displayToGate(fields, pending.y_channel, v[1]),
-          ];
+          // A straight crosshair's divider drawn on a biex floor stays below every event drawn
+          // there (quadrantCenterFromDisplay); a curly or spider quadrant is in display space.
+          const centreAt = armStyle === "straight"
+            ? (channel: string, d: number) => quadrantCenterFromDisplay(sample, fields, channel, d)
+            : (channel: string, d: number) => sample.displayToGate(fields, channel, d);
+          const c: Vertex = [centreAt(pending.x_channel, v[0]), centreAt(pending.y_channel, v[1])];
           rememberQuadrantNaming(naming);
           onConfirm({
             type: "addQuadrant",
@@ -223,13 +221,14 @@ export function GateModals({
       onConfirm={(nameInput, createPop, popNameInput, parentId) => {
         let gateName = nameInput.trim() || `Gate_${nGates + 1}`;
         if (createPop) gateName = appendSuffix(gateName, "gate");
-        // A rectangle side drawn at or below a biex axis's floor holds the events drawn there.
+        // A rectangle side drawn at or below a biex axis's floor holds the events drawn there; a
+        // raw polygon holds them through a slab under its edges along the floor (polygonFromDisplay).
         const vertices = pending.gate_type === "rectangle"
           ? pending.vertices.map((v): Vertex => [
             rectangleSideFromDisplay(sample, spaceFields, pending.x_channel, v[0]),
             rectangleSideFromDisplay(sample, spaceFields, pending.y_channel, v[1]),
           ])
-          : pending.vertices.map(toGating);
+          : polygonFromDisplay(sample, { ...spaceFields, x_channel: pending.x_channel, y_channel: pending.y_channel }, pending.vertices);
         onConfirm({
           type: "addGate",
           gateType: pending.gate_type as "polygon" | "rectangle",

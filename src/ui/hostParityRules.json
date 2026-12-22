@@ -1,0 +1,8 @@
+{
+  "comment": "The rule the nightly host-parity check (tools/host-parity/check.mjs, development tree only) applies to the served page: text that names files, and the sentences about real files that may. A copy, because the public release tree ships src/ without tools/host-parity; tools/host-parity/patterns.test.mjs fails when the two differ.",
+  "namesFiles": "\\bfiles?\\b|\\bFCS\\b|filename|\\$Pn",
+  "aboutRealFiles": {
+    "source": "\\.wsp|\\.cef|\\.gatelab|\\.fcs\\b|\\.xml|\\.csv|\\bCSV\\b|\\bTSV\\b|Gating-?ML|FlowJo|FACSChorus|FACSDiva|FACSDiscover|Cytobank|\\bzip\\b|\\bPDF\\b|\\bSVG\\b|\\bPNG\\b|FCS export|Export FCS|\\{file\\}|Import gates recorded in the loaded files",
+    "flags": "i"
+  }
+}

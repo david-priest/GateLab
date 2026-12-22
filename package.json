@@ -1,6 +1,6 @@
 {
   "name": "gatelab",
-  "version": "0.11.6",
+  "version": "0.11.7",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "lint:baseline": "node tools/eslint-baseline/check.mjs",
     "test:interop": "node tools/interop/run.mjs",
     "headless": "node tools/headless/gatelab-headless.mjs",
     "test:standalone": "npm run build && node tools/validation/standalone-smoke.mjs",
@@ -31,8 +32,11 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "jsdom": "^29.1.1",
     "typescript": "^5.6.3",
+    "typescript-eslint": "^8.76.0",
     "vite": "^6.0.7",
     "vitest": "^4.1.10",
     "ws": "^8.22.0"

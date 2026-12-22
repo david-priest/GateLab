@@ -419,10 +419,14 @@ interface Difference {
   missing: boolean;
 }
 
-export function runCase(c: Case): Outcome {
+/**
+ * One case, on the tree treeFor builds for it, or on `ownTree`: a test's own tree on the same
+ * files (its gate of interest named gateName(c.gate)), which may set the files' display first.
+ */
+export function runCase(c: Case, ownTree?: (key: (pnn: string) => string, originals: Sample[]) => GatingTree): Outcome {
   const originals = FILES.map((f) => openForCase(f, c.comp));
   const key = (pnn: string) => originals[0].channels.find((ch) => ch.pnn === pnn)!.key;
-  const tree = treeFor(c.gate, c.axis, key);
+  const tree = ownTree ? ownTree(key, originals) : treeFor(c.gate, c.axis, key);
   const before = originals.map((s) => eventsByPath(s, tree));
   const said: string[] = [];
   const files: ReadBack[] = [];

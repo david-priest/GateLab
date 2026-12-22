@@ -690,6 +690,108 @@ export function patchStaleDeferredAfterEdit(src: string): string {
   return out;
 }
 
+/**
+ * A gate held on Gating-ML 2.0's standard flog is drawn as it is counted: at or above the display
+ * place of raw 0 on each flog axis, which the payload gives as `flog_floor` (gatePayload.ts). Flog
+ * has no value at or below raw 0, so an event below it is in no flog gate (biex.ts flogTransform,
+ * gates.ts), and a gate whose side reached below zero was drawn holding events it does not count.
+ * A rectangle's or polygon's paths are clipped at the floor (its vertex handles are not, so every
+ * vertex stays reachable), and a rectangle's side at or below it, open or not, is stroked on it
+ * (drawn once per redraw: during a drag it stays where it was until the gate is redrawn); a
+ * straight quadrant's lines stop at it, and the box they span, whose
+ * lower-left corner is the floor, is drawn as a spider quadrant's box is (dashed, `q-spider-box`).
+ * Runs after the curly-quadrant and open-rectangle patches, whose code it hooks into.
+ */
+export function patchFlogFloor(src: string): string {
+  const marker = "// GateLab: gates on a standard flog axis are drawn at or above raw 0.";
+  if (src.includes(marker)) return src;
+  const helperAnchor = "    function _drawQuadrantGate(gl, gate, zx, zy, isFlipped, isSel) {\n";
+  const helpers =
+    `    ${marker}\n` +
+    "    // The floor's pixel on each plot axis, null where the gate has none (flog_floor is in the\n" +
+    "    // gate's own orientation; a flipped gate's x is the plot's y).\n" +
+    "    var _flogClipTag = Math.random().toString(36).slice(2, 8), _flogClipSeq = 0;\n" +
+    "    function _flogFloorPx(gate, zx, zy, isFlipped) {\n" +
+    "        var f = gate.flog_floor || [null, null];\n" +
+    "        var fx = isFlipped ? f[1] : f[0], fy = isFlipped ? f[0] : f[1];\n" +
+    "        var px = fx == null || !isFinite(fx) ? null : zx(fx), py = fy == null || !isFinite(fy) ? null : zy(fy);\n" +
+    "        return { x: px !== null && isFinite(px) ? px : null, y: py !== null && isFinite(py) ? py : null };\n" +
+    "    }\n" +
+    "    // A clip path over the half-planes at or above the floor (pixel y grows downward), in the\n" +
+    "    // gate layer, which every redraw empties; its url, or null.\n" +
+    "    function _flogFloorClip(gl, gate, zx, zy, isFlipped) {\n" +
+    "        var p = _flogFloorPx(gate, zx, zy, isFlipped);\n" +
+    "        if (p.x === null && p.y === null) return null;\n" +
+    "        var id = 'gl-flog-clip-' + _flogClipTag + '-' + (++_flogClipSeq);\n" +
+    "        var x0 = p.x === null ? -1e6 : p.x, y1 = p.y === null ? 1e6 : p.y;\n" +
+    "        gl.append('clipPath').attr('id', id).attr('class', 'flog-floor-clip').append('rect')\n" +
+    "            .attr('x', x0).attr('y', -1e6).attr('width', 2e6).attr('height', y1 + 1e6);\n" +
+    "        return 'url(#' + id + ')';\n" +
+    "    }\n" +
+    "    // A straight quadrant's lines stop at the floor, and the box they span is drawn dashed.\n" +
+    "    function _flogQuadrantBox(gg, gate, vline, hline, zx, zy, isFlipped, color) {\n" +
+    "        var p = _flogFloorPx(gate, zx, zy, isFlipped);\n" +
+    "        if (p.x === null && p.y === null) return;\n" +
+    "        var bx = p.x === null ? -10 : p.x, by = p.y === null ? H + 10 : p.y;\n" +
+    "        vline.attr('y2', Math.min(H, by));\n" +
+    "        hline.attr('x1', Math.max(0, bx));\n" +
+    "        // Its top and right edges lie past the frame, so only the floor's sides show.\n" +
+    "        gg.append('rect').attr('class', 'q-spider-box q-flog-box')\n" +
+    "            .attr('x', bx).attr('y', -10)\n" +
+    "            .attr('width', Math.max(0, W + 10 - bx)).attr('height', Math.max(0, by + 10))\n" +
+    "            .attr('fill', 'none').attr('stroke', color).attr('stroke-width', 1).attr('stroke-opacity', 0.6)\n" +
+    "            .attr('stroke-dasharray', '4,3').attr('clip-path', 'url(#cytof-clip)').style('pointer-events', 'none');\n" +
+    "    }\n\n";
+  const quadNeedle = "        var armH = null, armV = null, armHpx = null, armVpx = null, armHandleSel = [];\n";
+  const quadPatch =
+    "        if (gate.flog_floor && !arms) _flogQuadrantBox(gg, gate, vline, hline, zx, zy, isFlipped, color);\n" +
+    quadNeedle;
+  const gateNeedle = "            if (gate.unbounded) gg.attr('clip-path', 'url(#cytof-clip)');\n";
+  const gatePatch =
+    gateNeedle +
+    "            if (gate.flog_floor) {\n" +
+    "                var _flc = _flogFloorClip(gl, gate, zx, zy, isFlipped), _flp = _flogFloorPx(gate, zx, zy, isFlipped);\n" +
+    "                if (_flc) gg.attr('data-flog-clip', _flc).attr('data-flog-rect', gate.gate_type === 'rectangle' ? '1' : '0')\n" +
+    "                    .attr('data-flog-x', _flp.x === null ? '' : _flp.x).attr('data-flog-y', _flp.y === null ? '' : _flp.y);\n" +
+    "            }\n";
+  const liftNeedle = "        // ── Lift all gate labels to a top layer ──────────────────────────────\n";
+  const liftPatch =
+    "        // GateLab: a gate on a standard flog axis has its paths clipped at raw 0 (flog_floor);\n" +
+    "        // its vertex handles are not, so each stays reachable.\n" +
+    "        gl.selectAll('.saved-gate[data-flog-clip]').each(function () {\n" +
+    "            var url = this.getAttribute('data-flog-clip'), sel = d3.select(this);\n" +
+    "            sel.selectAll('path.gate-hit, path.gate-fill, path.gate-outline, path.gate-bow').attr('clip-path', url);\n" +
+    "            // A rectangle's side at or below the floor is drawn on it: the clip alone leaves it unstroked.\n" +
+    "            var outline = sel.select('path.gate-outline');\n" +
+    "            var pts = this.getAttribute('data-flog-rect') === '1' && !outline.empty() ? outline.datum() : null;\n" +
+    "            if (!pts || pts.length < 2) return;\n" +
+    "            var fx = this.getAttribute('data-flog-x'), fy = this.getAttribute('data-flog-y');\n" +
+    "            fx = fx === '' || fx === null ? null : Number(fx); fy = fy === '' || fy === null ? null : Number(fy);\n" +
+    "            var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });\n" +
+    "            var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);\n" +
+    "            var side = function (ax, ay, bx, by) {\n" +
+    "                sel.insert('line', '.gate-label').attr('class', 'gate-flog-side')\n" +
+    "                    .attr('x1', ax).attr('y1', ay).attr('x2', bx).attr('y2', by)\n" +
+    "                    .attr('stroke', outline.attr('stroke')).attr('stroke-width', outline.attr('stroke-width'))\n" +
+    "                    .attr('clip-path', url).style('pointer-events', 'none');\n" +
+    "            };\n" +
+    "            if (fx !== null && x0 < fx && x1 > fx) side(fx, y0, fx, fy !== null ? Math.min(y1, fy) : y1);\n" +
+    "            if (fy !== null && y0 < fy && y1 > fy) side(fx !== null ? Math.max(x0, fx) : x0, fy, x1, fy);\n" +
+    "        });\n\n" +
+    liftNeedle;
+  const needles = [helperAnchor, quadNeedle, gateNeedle, liftNeedle];
+  const missing = needles.filter((n) => src.split(n).length !== 2);
+  if (missing.length) {
+    console.warn(`[GateLab] cytof flog-floor patch matched ${needles.length - missing.length} of ${needles.length} sites -- a gate on a standard flog axis is drawn below raw 0.`);
+    return src;
+  }
+  return src
+    .replace(helperAnchor, helpers + helperAnchor)
+    .replace(quadNeedle, quadPatch)
+    .replace(gateNeedle, gatePatch)
+    .replace(liftNeedle, liftPatch);
+}
+
 export function patchCytofForGateLab(src: string): string {
   let out = src;
   if (!out.includes("var _glEll = ")) out = ELLIPSE_PIXEL_GEOMETRY_SRC + out;
@@ -1068,7 +1170,7 @@ export function patchCytofForGateLab(src: string): string {
       "        _plotData.gates.forEach(function (g) { if (g && g.gate_id === wanted) gate = g; });\n" +
       "        if (!gate || !orient(gate) || gate.vertices.length < 3 || (gate.gate_type !== 'polygon' && gate.gate_type !== 'rectangle')) return false;\n" +
       "        var pts = gate.vertices.map(function (v) { return toPx(gate, v); });\n" +
-      "        var n = pts.length;\n" +
+      "        var n = pts.length;\n" +      "        var start = pts;\n" +
       "        var centroid = function (q) { var c = [0, 0]; q.forEach(function (p) { c[0] += p[0] / q.length; c[1] += p[1] / q.length; }); return c; };\n" +
       "        var segDist = function (p, a, b) {\n" +
       "            var ex = b[0] - a[0], ey = b[1] - a[1], L = ex * ex + ey * ey;\n" +
@@ -1132,7 +1234,7 @@ export function patchCytofForGateLab(src: string): string {
       "        var along = function (p, L) { return meet({ p: p, u: L.d }, L) || p; };\n" +
       "        // One pass: the way each edge faces, the runs of edges facing one way, per run the line its\n" +
       "        // edges land on and the direction they travel, then each corner where its two lines meet.\n" +
-      "        var settle = function (pts, prev) {\n" +
+      "        var settle = function (pts, prev, crossed) {\n" +
       "            var c0 = centroid(pts);\n" +
       "            var edges = pts.map(function (a, i) {\n" +
       "                var b = pts[(i + 1) % n], ex = b[0] - a[0], ey = b[1] - a[1], len = Math.hypot(ex, ey);\n" +
@@ -1160,7 +1262,11 @@ export function patchCytofForGateLab(src: string): string {
       "            };\n" +
       "            runs.forEach(function (run) {\n" +
       "                var d = run.d, best = null, hits = [];\n" +
-      "                var note = function (t, w, p) { if (t === null) return; if (t < -BEHIND && !behindWall(p, w)) return; hits.push({ t: t, wall: w }); if (!best || t < best.t) best = { t: t, wall: w }; };\n" +
+      "                // A neighbour the first pass grew over (crossed) stops the side even from behind it.\n" +
+      "                // Only past the gate's own extent that way: a neighbour beside another side is that side's.\n" +
+      "                var startFar = -Infinity; start.forEach(function (q) { startFar = Math.max(startFar, q[0] * d[0] + q[1] * d[1]); });\n" +
+      "                var stops = function (w) { return crossed && crossed.indexOf(w.poly) !== -1 && Math.min(w.a[0] * d[0] + w.a[1] * d[1], w.b[0] * d[0] + w.b[1] * d[1]) >= startFar - 0.5; };\n" +
+      "                var note = function (t, w, p) { if (t === null) return; if (t < -BEHIND && !behindWall(p, w) && !stops(w)) return; hits.push({ t: t, wall: w }); if (!best || t < best.t) best = { t: t, wall: w }; };\n" +
       "                var far = -Infinity;\n" +
       "                // A neighbour touching the side only at a corner does not block it when the side\n" +
       "                // adjacent at that corner lies on the neighbour's line (as the previous pass placed\n" +
@@ -1206,7 +1312,37 @@ export function patchCytofForGateLab(src: string): string {
       "        };\n" +
       "        // Twice: a side measured before a neighbouring side moved is measured again after it did,\n" +
       "        // and a corner resting on a neighbour can slide once its adjacent side's line is known.\n" +
-      "        var pass1 = settle(pts, null), out = settle(pass1.pts, pass1.lines).pts;\n" +
+      "        // GateLab: a neighbour past a corner is in front of neither side, so both sides ran to the\n" +
+      "        // plot's edge and the corner swept over it (the B3 geometry check, extend-over-diagonal-\n" +
+      "        // sibling). A neighbour the first pass came to overlap, and the gate did not before, is a\n" +
+      "        // stop for the second pass even though it is behind the side, which brings the sides that\n" +
+      "        // swept over it back to its facing edges.\n" +
+      "        var segsCross = function (a, b, c, e) {\n" +
+      "            var d1 = (e[0] - c[0]) * (a[1] - c[1]) - (e[1] - c[1]) * (a[0] - c[0]);\n" +
+      "            var d2 = (e[0] - c[0]) * (b[1] - c[1]) - (e[1] - c[1]) * (b[0] - c[0]);\n" +
+      "            var d3 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);\n" +
+      "            var d4 = (b[0] - a[0]) * (e[1] - a[1]) - (b[1] - a[1]) * (e[0] - a[0]);\n" +
+      "            return d1 * d2 < 0 && d3 * d4 < 0;\n" +
+      "        };\n" +
+      "        var overlaps = function (P, Q) {\n" +
+      "            var shrink = function (R) { var c = centroid(R); return R.map(function (p) { return [c[0] + (p[0] - c[0]) * 0.999, c[1] + (p[1] - c[1]) * 0.999]; }); };\n" +
+      "            var p = shrink(P), q = shrink(Q);\n" +
+      "            if (p.some(function (v) { return inside(v, q); }) || q.some(function (v) { return inside(v, p); })) return true;\n" +
+      "            for (var i = 0; i < p.length; i++) for (var j = 0; j < q.length; j++) if (segsCross(p[i], p[(i + 1) % p.length], q[j], q[(j + 1) % q.length])) return true;\n" +
+      "            return false;\n" +
+      "        };\n" +
+      "        var pass1 = settle(pts, null);\n" +
+      "        var crossed = [], out = null;\n" +
+      "        var cross = function (shape) {\n" +
+      "            var more = false;\n" +
+      "            walls.forEach(function (w) { if (crossed.indexOf(w.poly) === -1 && overlaps(shape, w.poly) && !overlaps(pts, w.poly)) { crossed.push(w.poly); more = true; } });\n" +
+      "            return more;\n" +
+      "        };\n" +
+      "        cross(pass1.pts);\n" +
+      "        for (var round = 0; round < 3; round++) {\n" +
+      "            out = settle(pass1.pts, pass1.lines, crossed).pts;\n" +
+      "            if (!cross(out)) break;\n" +
+      "        }\n" +
       "        // Two sides that met on one line leave a corner twice over; keep one.\n" +
       "        var tidy = [];\n" +
       "        out.forEach(function (p) { var last = tidy[tidy.length - 1]; if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.5) tidy.push(p); });\n" +
@@ -1288,6 +1424,8 @@ export function patchCytofForGateLab(src: string): string {
       "        // One line per group; a vertex names every line it must lie on, and a vertex on two lines\n" +
       "        // goes to their intersection, so a corner shared by two closed gaps closes both.\n" +
       "        var lines = [], onLines = entries.map(function (e) { return e.px.map(function () { return []; }); });\n" +
+      "        // GateLab: the line each edge (by its first vertex) was put on, for the vertex split below.\n" +
+      "        var edgeLine = entries.map(function (e) { return e.px.map(function () { return -1; }); });\n" +
       "        Object.keys(groups).forEach(function (key) {\n" +
       "            var group = groups[key];\n" +
       "            if (group.length < 2) return;\n" +
@@ -1307,10 +1445,16 @@ export function patchCytofForGateLab(src: string): string {
       "                ux = Math.cos(theta); uy = Math.sin(theta);\n" +
       "            }\n" +
       "            var li = lines.push({ mx: mx, my: my, ux: ux, uy: uy }) - 1;\n" +
-      "            group.forEach(function (e) { onLines[e.g][e.i].push(li); onLines[e.g][e.j].push(li); });\n" +
+      "            group.forEach(function (e) { onLines[e.g][e.i].push(li); onLines[e.g][e.j].push(li); edgeLine[e.g][e.i] = li; });\n" +
       "        });\n" +
       "        var project = function (p, L) { var t = (p[0] - L.mx) * L.ux + (p[1] - L.my) * L.uy; return [L.mx + t * L.ux, L.my + t * L.uy]; };\n" +
+      "        // GateLab: a polygon vertex between two edges on two nearly parallel lines (a side running\n" +
+      "        // over two neighbours) has no intersection to go to. Put on the first line only, the next\n" +
+      "        // edge left its neighbour's line, leaving a gap and an overlap there; it is split instead,\n" +
+      "        // one point on each line, so each edge lies on its own neighbour's line.\n" +
+      "        var split = entries.map(function (e) { return e.px.map(function () { return null; }); });\n" +
       "        entries.forEach(function (entry, gi) {\n" +
+      "            var n = entry.px.length;\n" +
       "            entry.px.forEach(function (p, i) {\n" +
       "                var ids = onLines[gi][i]; if (!ids.length) return;\n" +
       "                var seen = {}, own = ids.filter(function (id) { if (seen[id]) return false; seen[id] = true; return true; });\n" +
@@ -1320,6 +1464,13 @@ export function patchCytofForGateLab(src: string): string {
       "                    if (Math.abs(cross) > 0.05) {\n" +
       "                        var t = ((B.mx - A.mx) * B.uy - (B.my - A.my) * B.ux) / cross;\n" +
       "                        q = [A.mx + t * A.ux, A.my + t * A.uy];\n" +
+      "                    } else if (entry.gate.gate_type === 'polygon') {\n" +
+      "                        var before = edgeLine[gi][(i - 1 + n) % n], after = edgeLine[gi][i];\n" +
+      "                        if (before >= 0 && after >= 0 && before !== after) {\n" +
+      "                            q = project(p, lines[before]);\n" +
+      "                            var q2 = project(p, lines[after]);\n" +
+      "                            if (Math.hypot(q2[0] - q[0], q2[1] - q[1]) > 0.5) { split[gi][i] = q2; entry.changed = true; }\n" +
+      "                        }\n" +
       "                    }\n" +
       "                }\n" +
       "                if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-6) { entry.px[i] = q; entry.changed = true; }\n" +
@@ -1337,7 +1488,7 @@ export function patchCytofForGateLab(src: string): string {
       "            group.forEach(function (e) {\n" +
       "                var entry = entries[e.g];\n" +
       "                if (entry.gate.gate_type !== 'polygon' || !entry.gate.outline) return;\n" +
-      "                var a = entry.px[e.i], b = entry.px[e.j], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);\n" +
+      "                var a = split[e.g][e.i] || entry.px[e.i], b = entry.px[e.j], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);\n" +
       "                if (L < 1e-6) return;\n" +
       "                group.forEach(function (o) {\n" +
       "                    if (o.g === e.g) return;\n" +
@@ -1351,10 +1502,11 @@ export function patchCytofForGateLab(src: string): string {
       "            });\n" +
       "        });\n" +
       "        entries.forEach(function (entry, gi) {\n" +
-      "            if (!added[gi].some(function (list) { return list.length; })) return;\n" +
+      "            if (!added[gi].some(function (list) { return list.length; }) && !split[gi].some(function (q) { return q; })) return;\n" +
       "            var out = [];\n" +
       "            entry.px.forEach(function (p, i) {\n" +
       "                out.push(p);\n" +
+      "                if (split[gi][i]) out.push(split[gi][i]);\n" +
       "                added[gi][i].sort(function (u, v) { return u.t - v.t; }).forEach(function (q) {\n" +
       "                    var last = out[out.length - 1];\n" +
       "                    if (Math.hypot(q.p[0] - last[0], q.p[1] - last[1]) > 0.5) out.push(q.p);\n" +
@@ -2263,6 +2415,9 @@ ${applyModeNeedle}`,
       console.warn("[GateLab] cytof open-rectangle clip patch: needle not found — open sides draw past the plot.");
     }
   }
+
+  // After the curly-quadrant and open-rectangle patches, whose code it hooks into.
+  out = patchFlogFloor(out);
 
   // The channel picker opens UPWARD when there is no room below it.
   //

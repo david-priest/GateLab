@@ -11,6 +11,7 @@
 // P pass, N noted, R refused.
 
 import { describe, expect, it } from "vitest";
+import { xfId } from "../expectedFailures/xfId";
 import { AXES, COMPENSATIONS, GATE_KINDS, caseName, runCase, type Case, type Format, type GateKind, type Status } from "./harness";
 
 export type Expectation = "pass" | "noted" | "refused" | { fails: string };
@@ -126,7 +127,7 @@ export function roundTripSuite(format: Format): void {
       const name = `${caseName(c)}${ids.length ? ` (${ids.join(", ")})` : ""}`;
       if (typeof e === "object") {
         // A silent change on master: this fails until it is fixed.
-        it.fails(`${name}: changes silently today (${e.fails})`, () => {
+        it.fails(`${xfId("RT", format, gate, axis, comp)} ${name}: changes silently today (${e.fails})`, () => {
           const o = runCase(c);
           expect(o.status, o.detail).not.toBe("changed");
         });

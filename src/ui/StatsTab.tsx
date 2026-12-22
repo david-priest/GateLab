@@ -228,7 +228,9 @@ export function StatsTab({ samples, activeSampleId, state, derived, defaultChann
         if (view.notEvaluated.has(popId)) return null;
         if (compareMetric === "count") return view.stats.event_count[popId] ?? null;
         const src = compareMetric === "pct_parent" ? view.stats.percent_of_parent : view.stats.percent_of_total;
-        return depth === 0 ? 100 : src[popId] ?? null;
+        // The root is 100% of itself, except in a file with no events, where it is not available.
+        if (depth === 0) return view.stats.event_count[popId] === 0 ? null : 100;
+        return src[popId] ?? null;
       }),
     }));
     return { sampleNames: samples.map((e) => e.name), rows, notes: views.flatMap((view) => view.notes) };

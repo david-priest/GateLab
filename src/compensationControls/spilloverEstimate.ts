@@ -45,7 +45,14 @@ export type EstimateWarning =
   /** The median of the positive events is at the top of the range: the detector was saturated, and there is no row. */
   | Readonly<{ code: "saturated" }>
   /** The positive events are not above the negative events in the control's own channel: no row. */
-  | Readonly<{ code: "no-signal" }>;
+  | Readonly<{ code: "no-signal" }>
+  /**
+   * A receiving channel measured (a finite value) on fewer than MIN_EVENTS positive or negative
+   * events: its coefficient is not estimated, and the matrix holds 0 for it (I03).
+   */
+  | Readonly<{ code: "receiver-not-measured"; receiver: string; positive: number; negative: number }>
+  /** A receiving channel measured on fewer than FEW_EVENTS positive or negative events: its coefficient is less sure. */
+  | Readonly<{ code: "few-receiver-events"; receiver: string; positive: number; negative: number }>;
 
 export interface ControlRow {
   readonly channel: string;
@@ -142,7 +149,9 @@ export function estimateSpillover(
     const spec = specByChannel.get(channel);
     const control = spec ? controlRow(files, channels, i, spec) : null;
     if (control?.calculated) {
-      matrix.push(control.calculated.map((value, j) => (j === i ? 1 : Math.max(0, value))));
+      // A coefficient that could not be estimated (NaN, receiver-not-measured) is held as 0 and
+      // named in the row's warnings: NaN never enters the matrix.
+      matrix.push(control.calculated.map((value, j) => (j === i ? 1 : Number.isFinite(value) ? Math.max(0, value) : 0)));
       rows.push(control);
       return;
     }
@@ -189,9 +198,22 @@ function controlRow(
   // Per channel: the difference of the two medians, and about one standard error of it.
   const error = (sorted: Float64Array): number => (1.2533 * robustCentre(sorted).rsd) / Math.sqrt(sorted.length);
   const differenceError: number[] = [];
-  const difference = channels.map((channel) => {
+  // Each receiver is read on its own finite values: a channel the instrument did not measure on
+  // most events (NaN) gives no coefficient rather than one from a reading or two (I03).
+  const unmeasured = new Set<number>();
+  const difference = channels.map((channel, j) => {
     const positive = sortedValues(column(positiveFile, channel), positiveEvents);
     const negative = sortedValues(column(negativeFile, channel), negativeEvents);
+    if (j !== i && (positive.length < MIN_EVENTS || negative.length < MIN_EVENTS)) {
+      unmeasured.add(j);
+      warnings.push({ code: "receiver-not-measured", receiver: channel, positive: positive.length, negative: negative.length });
+      differenceError.push(NaN);
+      return NaN;
+    }
+    if (j !== i && (positive.length < FEW_EVENTS || negative.length < FEW_EVENTS) &&
+      (positive.length < positiveEvents.length || negative.length < negativeEvents.length)) {
+      warnings.push({ code: "few-receiver-events", receiver: channel, positive: positive.length, negative: negative.length });
+    }
     differenceError.push(Math.hypot(error(positive), error(negative)));
     return medianSorted(positive) - medianSorted(negative);
   });
@@ -214,9 +236,9 @@ function controlRow(
     if (fraction > SATURATED_FRACTION) warnings.push({ code: "positive-at-top-of-range", fraction });
   }
 
-  const calculated = difference.map((value, j) => (j === i ? 1 : value / difference[i]));
+  const calculated = difference.map((value, j) => (j === i ? 1 : unmeasured.has(j) ? NaN : value / difference[i]));
   const uncertainty = calculated.map((value, j) =>
-    (j === i ? 0 : Math.hypot(differenceError[j], value * differenceError[i]) / difference[i]));
+    (j === i ? 0 : unmeasured.has(j) ? NaN : Math.hypot(differenceError[j], value * differenceError[i]) / difference[i]));
   let lowest = -1;
   let negatives = 0;
   calculated.forEach((value, j) => {
@@ -260,6 +282,9 @@ export function compareSpillover(
     calculated.channels.forEach((receiver, j) => {
       const rj = referenceIndex.get(receiver);
       if (i === j || rj === undefined) return;
+      // A coefficient not estimated (its receiver not measured) is held as 0 in the matrix; it is
+      // not a calculated value to set against the reference.
+      if (!Number.isFinite(calculated.rows?.[i]?.calculated?.[j] ?? 0)) return;
       const value = calculated.matrix[i][j];
       const other = reference.matrix[ri][rj];
       out.push({
